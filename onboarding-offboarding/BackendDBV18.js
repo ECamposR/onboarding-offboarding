@@ -298,6 +298,16 @@ function ctxCabecerasV18_(ctx, tabla) {
 
 function ctxLeerTablaV18_(ctx, tabla) {
 
+  return perfV18CargaContexto_(
+    tabla,
+    () => ctxLeerTablaInternaV18_(ctx, tabla)
+  );
+
+}
+
+
+function ctxLeerTablaInternaV18_(ctx, tabla) {
+
   if (
     Object.prototype.hasOwnProperty.call(
       ctx.tables,

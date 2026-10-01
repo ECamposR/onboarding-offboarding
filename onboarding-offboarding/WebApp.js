@@ -652,11 +652,26 @@ function webPersonasActivas_(
 
 function apiWebBootstrap() {
 
-  const ctx = ctxCrearV18_();
+  return perfV18Ejecutar_(
+    'apiWebBootstrap',
+    () => apiWebBootstrapInternoV18_()
+  );
 
-  const perfil = authPerfilContextoV18_(ctx);
+}
 
-  return webBootstrapRespuestaV18_(ctx, perfil);
+
+function apiWebBootstrapInternoV18_() {
+
+  const ctx = ctxCrearV18_({
+    metricas: !!PERF_DIAGNOSTICO_V18_ACTUAL_
+  });
+
+  try {
+    const perfil = authPerfilContextoV18_(ctx);
+    return webBootstrapRespuestaV18_(ctx, perfil);
+  } finally {
+    perfV18AdjuntarMetricasDB_(ctx);
+  }
 
 }
 
@@ -669,11 +684,26 @@ function apiWebBootstrap() {
 
 function apiWebDashboard() {
 
-  const ctx = ctxCrearV18_();
+  return perfV18Ejecutar_(
+    'apiWebDashboard',
+    () => apiWebDashboardInternoV18_()
+  );
 
-  const perfil = authPerfilContextoV18_(ctx);
+}
 
-  return webDashboardRespuestaV18_(ctx, perfil);
+
+function apiWebDashboardInternoV18_() {
+
+  const ctx = ctxCrearV18_({
+    metricas: !!PERF_DIAGNOSTICO_V18_ACTUAL_
+  });
+
+  try {
+    const perfil = authPerfilContextoV18_(ctx);
+    return webDashboardRespuestaV18_(ctx, perfil);
+  } finally {
+    perfV18AdjuntarMetricasDB_(ctx);
+  }
 
 }
 
@@ -685,6 +715,18 @@ function apiWebDashboard() {
  */
 
 function apiWebDetalleMovimiento(
+  movimientoId
+) {
+
+  return perfV18Ejecutar_(
+    'apiWebDetalleMovimiento',
+    () => apiWebDetalleMovimientoInternoV18_(movimientoId)
+  );
+
+}
+
+
+function apiWebDetalleMovimientoInternoV18_(
   movimientoId
 ) {
 
@@ -791,6 +833,18 @@ function apiWebCrearOffboarding(
  */
 
 function apiWebCambiarEstadoTarea(
+  entrada
+) {
+
+  return perfV18Ejecutar_(
+    'apiWebCambiarEstadoTarea',
+    () => apiWebCambiarEstadoTareaInternoV18_(entrada)
+  );
+
+}
+
+
+function apiWebCambiarEstadoTareaInternoV18_(
   entrada
 ) {
 

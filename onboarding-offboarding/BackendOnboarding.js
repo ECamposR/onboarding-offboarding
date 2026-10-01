@@ -2516,6 +2516,22 @@ function apiDetalleOnboarding(
   movimientoId
 ) {
 
+  return perfV18Ejecutar_(
+    'apiDetalleOnboarding',
+    () => perfV18Fase_(
+      'reconstruccionDetalle',
+      () => apiDetalleOnboardingInternoV18_(movimientoId),
+      'detailMs'
+    )
+  );
+
+}
+
+
+function apiDetalleOnboardingInternoV18_(
+  movimientoId
+) {
+
   const id =
     onbTexto_(
       movimientoId,

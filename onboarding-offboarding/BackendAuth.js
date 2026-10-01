@@ -96,6 +96,18 @@ function authOperacionExiste_(operacionId) {
  */
 function authPerfil_() {
 
+  const marca = perfV18FaseInicio_('auth');
+  try {
+    return authPerfilInternoV18_();
+  } finally {
+    perfV18FaseFin_(marca);
+  }
+
+}
+
+
+function authPerfilInternoV18_() {
+
   const email = authEmailActual_();
 
   const usuario = dbPorId_(
@@ -179,6 +191,18 @@ function authPerfil_() {
  * No acepta identidad desde argumentos públicos del navegador.
  */
 function authPerfilContextoV18_(ctx) {
+
+  const marca = perfV18FaseInicio_('auth');
+  try {
+    return authPerfilContextoInternoV18_(ctx);
+  } finally {
+    perfV18FaseFin_(marca);
+  }
+
+}
+
+
+function authPerfilContextoInternoV18_(ctx) {
 
   return authConstruirPerfilContextoV18_(
     ctx,

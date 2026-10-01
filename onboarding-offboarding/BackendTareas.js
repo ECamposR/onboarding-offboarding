@@ -265,6 +265,27 @@ function tareaActualizarSinLock_(
   cambios
 ) {
 
+  return perfV18Fase_(
+    'escritura',
+    () => tareaActualizarSinLockInternoV18_(
+      tabla,
+      campoId,
+      valorId,
+      cambios
+    ),
+    'writesMs'
+  );
+
+}
+
+
+function tareaActualizarSinLockInternoV18_(
+  tabla,
+  campoId,
+  valorId,
+  cambios
+) {
+
   const localizado =
     tareaBuscarFilaUnica_(
       tabla,
@@ -364,6 +385,33 @@ function tareaRegistrarAuditoriaSinLock_(
   anterior,
   nuevo,
   motivo = ''
+) {
+
+  return perfV18Fase_(
+    'escrituraAuditoria',
+    () => tareaRegistrarAuditoriaInternoV18_(
+      usuario,
+      entidad,
+      entidadId,
+      accion,
+      anterior,
+      nuevo,
+      motivo
+    ),
+    'writesMs'
+  );
+
+}
+
+
+function tareaRegistrarAuditoriaInternoV18_(
+  usuario,
+  entidad,
+  entidadId,
+  accion,
+  anterior,
+  nuevo,
+  motivo
 ) {
 
   const evento = {
@@ -913,6 +961,25 @@ function tareaRecalcularMovimientoSinLock_(
   motivo
 ) {
 
+  return perfV18Fase_(
+    'recalculo',
+    () => tareaRecalcularMovimientoSinLockInternoV18_(
+      movimientoId,
+      usuario,
+      motivo
+    ),
+    'recalcMs'
+  );
+
+}
+
+
+function tareaRecalcularMovimientoSinLockInternoV18_(
+  movimientoId,
+  usuario,
+  motivo
+) {
+
   const movimiento =
     tareaMovimiento_(
       movimientoId
@@ -1337,6 +1404,18 @@ function apiCambiarEstadoTarea(
   entrada
 ) {
 
+  return perfV18Ejecutar_(
+    'apiCambiarEstadoTarea',
+    () => apiCambiarEstadoTareaInternoV18_(entrada)
+  );
+
+}
+
+
+function apiCambiarEstadoTareaInternoV18_(
+  entrada
+) {
+
   if (
     !entrada ||
     typeof entrada !== 'object' ||
@@ -1529,9 +1608,15 @@ function apiCambiarEstadoTarea(
   const lock =
     LockService.getScriptLock();
 
-  if (
-    !lock.tryLock(30000)
-  ) {
+  const marcaLock = perfV18FaseInicio_('lockWait');
+  let lockObtenido = false;
+  try {
+    lockObtenido = lock.tryLock(30000);
+  } finally {
+    perfV18FaseFin_(marcaLock, 'lockWaitMs');
+  }
+
+  if (!lockObtenido) {
 
     throw new Error(
       'El sistema está procesando otra operación.'

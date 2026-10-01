@@ -330,6 +330,16 @@ function dbObjetoFila_(tabla, objeto) {
  */
 function dbLeer_(tabla) {
 
+  return perfV18CargaTabla_(
+    tabla,
+    () => dbLeerInternoV18_(tabla)
+  );
+
+}
+
+
+function dbLeerInternoV18_(tabla) {
+
   const sh =
     dbHoja_(tabla);
 

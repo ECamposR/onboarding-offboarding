@@ -3868,9 +3868,15 @@ function apiRecalcularOffboarding(
   const lock =
     LockService.getScriptLock();
 
-  if (
-    !lock.tryLock(30000)
-  ) {
+  const marcaLock = perfV18FaseInicio_('lockWait');
+  let lockObtenido = false;
+  try {
+    lockObtenido = lock.tryLock(30000);
+  } finally {
+    perfV18FaseFin_(marcaLock, 'lockWaitMs');
+  }
+
+  if (!lockObtenido) {
 
     throw new Error(
       'El sistema está procesando otra operación.'
@@ -3881,14 +3887,18 @@ function apiRecalcularOffboarding(
   try {
 
     const resultado =
-      offRecalcularMovimientoSinLock_(
+      perfV18Fase_(
+        'recalculoOffboarding',
+        () => offRecalcularMovimientoSinLock_(
 
-        id,
+          id,
 
-        perfil.email,
+          perfil.email,
 
-        'Recalculo manual del offboarding'
+          'Recalculo manual del offboarding'
 
+        ),
+        'recalcMs'
       );
 
     SpreadsheetApp.flush();
@@ -4012,6 +4022,19 @@ function apiAgregarTareaManualOffboarding(
  */
 
 function apiDetalleOffboarding(
+  movimientoId
+) {
+
+  return perfV18Fase_(
+    'reconstruccionDetalle',
+    () => apiDetalleOffboardingInternoPerfV18_(movimientoId),
+    'detailMs'
+  );
+
+}
+
+
+function apiDetalleOffboardingInternoPerfV18_(
   movimientoId
 ) {
 
