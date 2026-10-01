@@ -1,0 +1,8853 @@
+<!DOCTYPE html>
+<html>
+<head>
+
+  <base target="_top">
+
+  <meta charset="UTF-8">
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  >
+
+  <title>
+    Onboarding / Offboarding
+  </title>
+
+
+  <style>
+
+    :root {
+
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+
+      --border: #e2e6ea;
+      --border-strong: #d2d8df;
+
+      --text: #202124;
+      --muted: #667085;
+
+      --primary: #1769e0;
+      --primary-soft: #eaf2ff;
+
+      --success: #147d4c;
+      --success-soft: #eaf7f0;
+
+      --warning: #9a6700;
+      --warning-soft: #fff5d6;
+
+      --danger: #b42318;
+      --danger-soft: #fff0ee;
+
+      --shadow:
+        0 10px 35px rgba(0,0,0,.10);
+
+      --radius: 14px;
+
+    }
+
+
+    * {
+      box-sizing: border-box;
+    }
+
+
+    body {
+
+      margin: 0;
+
+      font-family:
+        Arial,
+        Helvetica,
+        sans-serif;
+
+      background:
+        var(--bg);
+
+      color:
+        var(--text);
+
+    }
+
+
+    button,
+    input,
+    select,
+    textarea {
+
+      font: inherit;
+
+    }
+
+
+    button {
+      cursor: pointer;
+    }
+
+
+    button:disabled {
+
+      cursor: not-allowed;
+
+      opacity: .65;
+
+    }
+
+
+    .hidden {
+      display: none !important;
+    }
+
+
+    .app {
+      min-height: 100vh;
+    }
+
+
+    /* ======================================================
+       HEADER
+       ====================================================== */
+
+    .topbar {
+
+      min-height: 68px;
+
+      background:
+        var(--surface);
+
+      border-bottom:
+        1px solid var(--border);
+
+      display: flex;
+
+      align-items: center;
+
+      justify-content:
+        space-between;
+
+      padding:
+        12px 24px;
+
+      gap: 18px;
+
+      position: sticky;
+
+      top: 0;
+
+      z-index: 50;
+
+    }
+
+
+    .brand {
+
+      display: flex;
+
+      align-items: center;
+
+      gap: 12px;
+
+    }
+
+
+    .brand-icon {
+
+      width: 38px;
+
+      height: 38px;
+
+      border-radius: 10px;
+
+      background:
+        var(--primary);
+
+      color: white;
+
+      display: flex;
+
+      align-items: center;
+
+      justify-content: center;
+
+      font-weight: bold;
+
+      font-size: 17px;
+
+    }
+
+
+    .brand h1 {
+
+      margin: 0;
+
+      font-size: 19px;
+
+    }
+
+
+    .brand small {
+
+      display: block;
+
+      color:
+        var(--muted);
+
+      margin-top: 3px;
+
+    }
+
+
+    .user-area {
+
+      display: flex;
+
+      align-items: center;
+
+      gap: 10px;
+
+    }
+
+
+    .user-chip {
+      text-align: right;
+    }
+
+
+    .user-chip strong {
+
+      display: block;
+
+      font-size: 13px;
+
+    }
+
+
+    .user-chip small {
+      color:
+        var(--muted);
+    }
+
+
+    /* ======================================================
+       MAIN
+       ====================================================== */
+
+    main {
+
+      max-width: 1450px;
+
+      margin: 0 auto;
+
+      padding:
+        28px 24px 60px;
+
+    }
+
+
+    .hero {
+
+      display: flex;
+
+      align-items: flex-start;
+
+      justify-content:
+        space-between;
+
+      gap: 20px;
+
+      margin-bottom: 24px;
+
+    }
+
+
+    .hero h2 {
+
+      margin:
+        0 0 6px;
+
+      font-size: 27px;
+
+    }
+
+
+    .hero p {
+
+      margin: 0;
+
+      color:
+        var(--muted);
+
+    }
+
+
+    .hero-actions {
+
+      display: flex;
+
+      gap: 10px;
+
+      flex-wrap: wrap;
+
+    }
+
+
+    /* ======================================================
+       BUTTONS
+       ====================================================== */
+
+    .btn {
+
+      border:
+        1px solid transparent;
+
+      border-radius: 9px;
+
+      padding:
+        9px 14px;
+
+      background:
+        var(--surface);
+
+      color:
+        var(--text);
+
+      font-weight: 600;
+
+    }
+
+
+    .btn:hover:not(:disabled) {
+
+      background:
+        #f2f4f7;
+
+    }
+
+
+    .btn-primary {
+
+      background:
+        var(--primary);
+
+      color: white;
+
+      border-color:
+        var(--primary);
+
+    }
+
+
+    .btn-primary:hover:not(:disabled) {
+
+      background:
+        #0e5bc8;
+
+    }
+
+
+    .btn-secondary {
+
+      border-color:
+        var(--border);
+
+      background:
+        white;
+
+    }
+
+
+    .btn-success {
+
+      color:
+        var(--success);
+
+      background:
+        var(--success-soft);
+
+      border-color:
+        #c7ead6;
+
+    }
+
+
+    .btn-warning {
+
+      color:
+        var(--warning);
+
+      background:
+        var(--warning-soft);
+
+      border-color:
+        #f0df99;
+
+    }
+
+
+    .btn-danger {
+
+      color:
+        var(--danger);
+
+      background:
+        var(--danger-soft);
+
+      border-color:
+        #ffd1cb;
+
+    }
+
+
+    .btn-small {
+
+      padding:
+        6px 10px;
+
+      font-size: 12px;
+
+    }
+
+
+    .btn-icon {
+
+      width: 40px;
+
+      height: 40px;
+
+      padding: 0;
+
+    }
+
+
+    /* ======================================================
+       STATS
+       ====================================================== */
+
+    .stats {
+
+      display: grid;
+
+      grid-template-columns:
+        repeat(5, minmax(0, 1fr));
+
+      gap: 14px;
+
+      margin-bottom: 28px;
+
+    }
+
+
+    .stat {
+
+      background:
+        var(--surface);
+
+      border:
+        1px solid var(--border);
+
+      border-radius:
+        var(--radius);
+
+      padding: 17px;
+
+    }
+
+
+    .stat-value {
+
+      font-size: 27px;
+
+      font-weight: 700;
+
+      margin-bottom: 5px;
+
+    }
+
+
+    .stat-label {
+
+      font-size: 12px;
+
+      color:
+        var(--muted);
+
+      text-transform:
+        uppercase;
+
+    }
+
+
+    /* ======================================================
+       SECTIONS
+       ====================================================== */
+
+    .section {
+      margin-top: 30px;
+    }
+
+
+    .section-header {
+
+      display: flex;
+
+      justify-content:
+        space-between;
+
+      align-items: center;
+
+      gap: 15px;
+
+      margin-bottom: 14px;
+
+    }
+
+
+    .section-header h3 {
+
+      margin: 0;
+
+      font-size: 19px;
+
+    }
+
+
+    .section-header p {
+
+      margin:
+        4px 0 0;
+
+      color:
+        var(--muted);
+
+      font-size: 13px;
+
+    }
+
+
+    .filters {
+
+      display: flex;
+
+      gap: 8px;
+
+    }
+
+
+    .filter {
+
+      border:
+        1px solid var(--border);
+
+      border-radius: 8px;
+
+      padding:
+        7px 10px;
+
+      background:
+        white;
+
+    }
+
+
+    /* ======================================================
+       CARDS
+       ====================================================== */
+
+    .grid {
+
+      display: grid;
+
+      grid-template-columns:
+        repeat(
+          auto-fill,
+          minmax(300px, 1fr)
+        );
+
+      gap: 14px;
+
+    }
+
+
+    .card {
+
+      background:
+        white;
+
+      border:
+        1px solid var(--border);
+
+      border-radius:
+        var(--radius);
+
+      padding: 17px;
+
+    }
+
+
+    .card.clickable {
+      cursor: pointer;
+    }
+
+
+    .card.clickable:hover {
+
+      box-shadow:
+        0 5px 18px rgba(0,0,0,.07);
+
+    }
+
+
+    .card-top {
+
+      display: flex;
+
+      justify-content:
+        space-between;
+
+      gap: 10px;
+
+      margin-bottom: 10px;
+
+    }
+
+
+    .card-title {
+
+      font-weight: 700;
+
+      font-size: 15px;
+
+    }
+
+
+    .card-subtitle {
+
+      color:
+        var(--muted);
+
+      font-size: 13px;
+
+      margin-top: 4px;
+
+    }
+
+
+    .card-meta {
+
+      display: flex;
+
+      flex-wrap: wrap;
+
+      gap: 6px;
+
+      margin-top: 12px;
+
+    }
+
+
+    /* ======================================================
+       COMPACT LIST
+       ====================================================== */
+
+    .compact-list {
+
+      background:
+        white;
+
+      border:
+        1px solid var(--border);
+
+      border-radius:
+        var(--radius);
+
+      overflow: hidden;
+
+    }
+
+
+    .compact-row {
+
+      display: grid;
+
+      grid-template-columns:
+        minmax(220px, 2fr)
+        minmax(160px, 1.3fr)
+        120px
+        100px;
+
+      gap: 15px;
+
+      align-items: center;
+
+      padding:
+        12px 15px;
+
+      border-bottom:
+        1px solid var(--border);
+
+      cursor: pointer;
+
+    }
+
+
+    .compact-row:last-child {
+      border-bottom: 0;
+    }
+
+
+    .compact-row:hover {
+      background:
+        var(--surface-soft);
+    }
+
+
+    .compact-main strong {
+
+      display: block;
+
+      font-size: 13px;
+
+    }
+
+
+    .compact-main small,
+    .compact-cell {
+
+      color:
+        var(--muted);
+
+      font-size: 12px;
+
+    }
+
+
+    /* ======================================================
+       BADGES
+       ====================================================== */
+
+    .badge {
+
+      display: inline-flex;
+
+      align-items: center;
+
+      border-radius: 999px;
+
+      padding:
+        4px 8px;
+
+      font-size: 11px;
+
+      font-weight: 700;
+
+      background:
+        #eef1f4;
+
+      color:
+        #475467;
+
+      white-space: nowrap;
+
+    }
+
+
+    .badge-primary {
+
+      background:
+        var(--primary-soft);
+
+      color:
+        var(--primary);
+
+    }
+
+
+    .badge-success {
+
+      background:
+        var(--success-soft);
+
+      color:
+        var(--success);
+
+    }
+
+
+    .badge-warning {
+
+      background:
+        var(--warning-soft);
+
+      color:
+        var(--warning);
+
+    }
+
+
+    .badge-danger {
+
+      background:
+        var(--danger-soft);
+
+      color:
+        var(--danger);
+
+    }
+
+
+    /* ======================================================
+       PROGRESS
+       ====================================================== */
+
+    .progress {
+
+      height: 7px;
+
+      border-radius:
+        999px;
+
+      background:
+        #e8ebef;
+
+      overflow: hidden;
+
+      margin-top: 14px;
+
+    }
+
+
+    .progress > div {
+
+      height: 100%;
+
+      background:
+        var(--primary);
+
+    }
+
+
+    /* ======================================================
+       GENERAL
+       ====================================================== */
+
+    .empty {
+
+      padding: 30px;
+
+      border:
+        1px dashed #ccd2da;
+
+      border-radius:
+        var(--radius);
+
+      color:
+        var(--muted);
+
+      text-align: center;
+
+    }
+
+
+    .form-grid {
+
+      display: grid;
+
+      grid-template-columns:
+        repeat(2, minmax(0, 1fr));
+
+      gap: 14px;
+
+    }
+
+
+    .field {
+
+      display: flex;
+
+      flex-direction: column;
+
+      gap: 6px;
+
+    }
+
+
+    .field.full {
+      grid-column:
+        1 / -1;
+    }
+
+
+    .field label {
+
+      font-size: 12px;
+
+      font-weight: 700;
+
+      color:
+        #475467;
+
+    }
+
+
+    .field input,
+    .field select,
+    .field textarea {
+
+      width: 100%;
+
+      border:
+        1px solid #cfd4dc;
+
+      border-radius: 8px;
+
+      padding:
+        9px 10px;
+
+      background:
+        white;
+
+    }
+
+
+    .field textarea {
+
+      min-height: 90px;
+
+      resize: vertical;
+
+    }
+
+
+    .checkboxes {
+
+      display: flex;
+
+      flex-wrap: wrap;
+
+      gap: 8px;
+
+    }
+
+
+    .check {
+
+      display: inline-flex;
+
+      align-items: center;
+
+      gap: 7px;
+
+      padding:
+        7px 10px;
+
+      background:
+        var(--surface-soft);
+
+      border:
+        1px solid var(--border);
+
+      border-radius: 8px;
+
+      font-size: 12px;
+
+      cursor: pointer;
+
+    }
+
+
+    .check input {
+
+      width: auto;
+
+      margin: 0;
+
+    }
+
+
+    /* ======================================================
+       MODAL
+       ====================================================== */
+
+    .modal-backdrop {
+
+      position: fixed;
+
+      inset: 0;
+
+      background:
+        rgba(16,24,40,.54);
+
+      z-index: 100;
+
+      padding: 24px;
+
+      display: flex;
+
+      align-items: flex-start;
+
+      justify-content: center;
+
+      overflow-y: auto;
+
+    }
+
+
+    .modal {
+
+      width:
+        min(1120px, 100%);
+
+      background:
+        white;
+
+      border-radius: 16px;
+
+      box-shadow:
+        var(--shadow);
+
+      margin:
+        20px auto 80px;
+
+      overflow: hidden;
+
+    }
+
+
+    .modal.medium {
+
+      width:
+        min(780px, 100%);
+
+    }
+
+
+    .modal-header {
+
+      display: flex;
+
+      align-items: center;
+
+      justify-content:
+        space-between;
+
+      padding:
+        18px 22px;
+
+      border-bottom:
+        1px solid var(--border);
+
+      background:
+        white;
+
+      position: sticky;
+
+      top: 0;
+
+      z-index: 5;
+
+    }
+
+
+    .modal-header h3 {
+      margin: 0;
+    }
+
+
+    .modal-body {
+      padding: 22px;
+    }
+
+
+    .modal-footer {
+
+      border-top:
+        1px solid var(--border);
+
+      padding:
+        16px 22px;
+
+      display: flex;
+
+      justify-content:
+        flex-end;
+
+      gap: 10px;
+
+      background:
+        var(--surface-soft);
+
+    }
+
+
+    /* ======================================================
+       DETAIL
+       ====================================================== */
+
+    .detail-summary {
+
+      display: grid;
+
+      grid-template-columns:
+        repeat(4, minmax(0, 1fr));
+
+      gap: 12px;
+
+      margin-bottom: 18px;
+
+    }
+
+
+    .detail-box {
+
+      background:
+        var(--surface-soft);
+
+      border-radius: 10px;
+
+      padding: 12px;
+
+    }
+
+
+    .detail-box span {
+
+      display: block;
+
+      color:
+        var(--muted);
+
+      font-size: 11px;
+
+      text-transform: uppercase;
+
+      margin-bottom: 5px;
+
+    }
+
+
+    .detail-box strong {
+      font-size: 14px;
+    }
+
+
+    .detail-tabs {
+
+      display: flex;
+
+      gap: 3px;
+
+      border-bottom:
+        1px solid var(--border);
+
+      margin:
+        0 -22px 20px;
+
+      padding:
+        0 22px;
+
+    }
+
+
+    .detail-tab {
+
+      border: 0;
+
+      border-bottom:
+        2px solid transparent;
+
+      background: none;
+
+      padding:
+        11px 14px;
+
+      font-weight: 700;
+
+      color:
+        var(--muted);
+
+    }
+
+
+    .detail-tab.active {
+
+      color:
+        var(--primary);
+
+      border-bottom-color:
+        var(--primary);
+
+    }
+
+
+    .tab-panel {
+      display: none;
+    }
+
+
+    .tab-panel.active {
+      display: block;
+    }
+
+
+    .info-panel {
+
+      border:
+        1px solid var(--border);
+
+      border-radius: 10px;
+
+      padding: 14px;
+
+      background:
+        var(--surface-soft);
+
+      margin-bottom: 14px;
+
+    }
+
+
+    .info-panel-header {
+
+      display: flex;
+
+      justify-content:
+        space-between;
+
+      gap: 12px;
+
+      align-items: center;
+
+    }
+
+
+    .info-panel small {
+
+      display: block;
+
+      color:
+        var(--muted);
+
+      margin-top: 4px;
+
+    }
+
+
+    .responsibility-grid {
+
+      display: grid;
+
+      grid-template-columns:
+        repeat(3, 1fr);
+
+      gap: 10px;
+
+      margin-top: 15px;
+
+    }
+
+
+    .responsibility {
+
+      border:
+        1px solid var(--border);
+
+      border-radius: 9px;
+
+      padding: 10px;
+
+    }
+
+
+    .responsibility span {
+
+      display: block;
+
+      color:
+        var(--muted);
+
+      font-size: 10px;
+
+      text-transform: uppercase;
+
+      margin-bottom: 4px;
+
+    }
+
+
+    .responsibility strong {
+
+      font-size: 12px;
+
+      overflow-wrap: anywhere;
+
+    }
+
+
+    /* ======================================================
+       TASKS
+       ====================================================== */
+
+    .task-list {
+
+      display: flex;
+
+      flex-direction: column;
+
+      gap: 8px;
+
+    }
+
+
+    .task {
+
+      border:
+        1px solid var(--border);
+
+      border-radius: 10px;
+
+      padding:
+        11px 12px;
+
+    }
+
+
+    .task.mine {
+
+      border-color:
+        #a7c8ff;
+
+      background:
+        #f8fbff;
+
+    }
+
+
+    .task-header {
+
+      display: flex;
+
+      justify-content:
+        space-between;
+
+      gap: 12px;
+
+    }
+
+
+    .task-name {
+
+      font-size: 13px;
+
+      font-weight: 700;
+
+    }
+
+
+    .task-code {
+
+      color:
+        var(--muted);
+
+      font-size: 11px;
+
+      margin-top: 3px;
+
+    }
+
+
+    .task-actions {
+
+      margin-top: 9px;
+
+      display: flex;
+
+      flex-wrap: wrap;
+
+      gap: 6px;
+
+      align-items: center;
+
+    }
+
+
+    .structured-note {
+
+      font-size: 11px;
+
+      color:
+        var(--muted);
+
+      padding:
+        6px 8px;
+
+      background:
+        var(--surface-soft);
+
+      border-radius: 7px;
+
+    }
+
+
+    /* ======================================================
+       ACCESS MATRIX
+       ====================================================== */
+
+    .access-toolbar {
+
+      display: flex;
+
+      justify-content:
+        space-between;
+
+      align-items: center;
+
+      gap: 12px;
+
+      flex-wrap: wrap;
+
+      padding:
+        11px 12px;
+
+      border:
+        1px solid var(--border);
+
+      border-radius: 10px;
+
+      background:
+        var(--surface-soft);
+
+      margin-bottom: 12px;
+
+    }
+
+
+    .access-toolbar-actions {
+
+      display: flex;
+
+      gap: 8px;
+
+      flex-wrap: wrap;
+
+    }
+
+
+    .access-list {
+
+      display: flex;
+
+      flex-direction: column;
+
+      gap: 8px;
+
+    }
+
+
+    .access-row {
+
+      display: grid;
+
+      grid-template-columns:
+        70px
+        minmax(180px, 1fr)
+        minmax(140px, .8fr)
+        80px;
+
+      gap: 12px;
+
+      align-items: center;
+
+      padding:
+        11px 12px;
+
+      border:
+        1px solid var(--border);
+
+      border-radius: 10px;
+
+      background:
+        white;
+
+    }
+
+
+    .access-heading {
+
+      color:
+        var(--muted);
+
+      font-size: 10px;
+
+      font-weight: 700;
+
+      text-transform: uppercase;
+
+      background:
+        var(--surface-soft);
+
+    }
+
+
+    .access-row-name strong {
+
+      display: block;
+
+      font-size: 13px;
+
+    }
+
+
+    .access-row-name small {
+
+      display: block;
+
+      color:
+        var(--muted);
+
+      margin-top: 3px;
+
+      font-size: 11px;
+
+    }
+
+
+    .access-check {
+
+      display: flex;
+
+      align-items: center;
+
+      justify-content: center;
+
+    }
+
+
+    .access-check input {
+
+      width: 17px;
+
+      height: 17px;
+
+      margin: 0;
+
+    }
+
+
+    .access-done {
+
+      color:
+        var(--success);
+
+      font-weight: bold;
+
+      font-size: 16px;
+
+    }
+
+
+    .access-na {
+      color:
+        var(--muted);
+    }
+
+
+    /* ======================================================
+       RESOURCES
+       ====================================================== */
+
+    .split-grid {
+
+      display: grid;
+
+      grid-template-columns:
+        minmax(0, 1.4fr)
+        minmax(300px, .8fr);
+
+      gap: 22px;
+
+    }
+
+
+    .subsection h4 {
+
+      margin:
+        0 0 12px;
+
+    }
+
+
+    .row-list {
+
+      display: flex;
+
+      flex-direction: column;
+
+      gap: 8px;
+
+    }
+
+
+    .data-row {
+
+      padding: 11px 12px;
+
+      border:
+        1px solid var(--border);
+
+      border-radius: 10px;
+
+      display: flex;
+
+      justify-content:
+        space-between;
+
+      gap: 12px;
+
+      align-items: center;
+
+    }
+
+
+    .data-row-main strong {
+
+      display: block;
+
+      font-size: 13px;
+
+    }
+
+
+    .data-row-main small {
+
+      display: block;
+
+      color:
+        var(--muted);
+
+      margin-top: 3px;
+
+    }
+
+
+    .manual-panel {
+
+      margin-top: 12px;
+
+      padding: 14px;
+
+      border:
+        1px solid var(--border);
+
+      border-radius: 10px;
+
+      background:
+        var(--surface-soft);
+
+    }
+
+
+    /* ======================================================
+       LOADING / TOAST
+       ====================================================== */
+
+    .toast {
+
+      position: fixed;
+
+      right: 22px;
+
+      bottom: 22px;
+
+      z-index: 300;
+
+      max-width: 380px;
+
+      background:
+        #202124;
+
+      color: white;
+
+      padding:
+        12px 16px;
+
+      border-radius: 10px;
+
+      box-shadow:
+        var(--shadow);
+
+    }
+
+
+    .toast.error {
+      background:
+        #8f1d14;
+    }
+
+
+    .loading {
+
+      position: fixed;
+
+      inset: 0;
+
+      background:
+        rgba(255,255,255,.72);
+
+      z-index: 500;
+
+      display: flex;
+
+      align-items: center;
+
+      justify-content: center;
+
+    }
+
+
+    .loading-box {
+
+      background: white;
+
+      border:
+        1px solid var(--border);
+
+      box-shadow:
+        var(--shadow);
+
+      border-radius: 12px;
+
+      padding:
+        18px 24px;
+
+      font-weight: 700;
+
+    }
+
+
+    .error-screen {
+
+      max-width: 650px;
+
+      margin:
+        80px auto;
+
+      background:
+        white;
+
+      padding: 30px;
+
+      border-radius:
+        var(--radius);
+
+      border:
+        1px solid var(--border);
+
+    }
+
+
+    /* ======================================================
+       RESPONSIVE
+       ====================================================== */
+
+    @media (
+      max-width: 950px
+    ) {
+
+      .stats {
+
+        grid-template-columns:
+          repeat(2, 1fr);
+
+      }
+
+
+      .detail-summary {
+
+        grid-template-columns:
+          repeat(2, 1fr);
+
+      }
+
+
+      .split-grid {
+
+        grid-template-columns:
+          1fr;
+
+      }
+
+
+      .responsibility-grid {
+
+        grid-template-columns:
+          1fr;
+
+      }
+
+
+      .compact-row {
+
+        grid-template-columns:
+          1fr;
+
+      }
+
+    }
+
+
+    @media (
+      max-width: 620px
+    ) {
+
+      .topbar {
+        padding:
+          10px 14px;
+      }
+
+
+      .user-chip {
+        display: none;
+      }
+
+
+      main {
+        padding:
+          20px 14px 50px;
+      }
+
+
+      .form-grid {
+        grid-template-columns:
+          1fr;
+      }
+
+
+      .field.full {
+        grid-column:
+          auto;
+      }
+
+
+      .modal-backdrop {
+        padding: 0;
+      }
+
+
+      .modal,
+      .modal.medium {
+
+        margin: 0;
+
+        min-height: 100vh;
+
+        border-radius: 0;
+
+      }
+
+
+      .detail-tabs {
+        overflow-x: auto;
+      }
+
+
+      .detail-tab {
+        white-space: nowrap;
+      }
+
+
+      .access-row {
+
+        grid-template-columns:
+          54px 1fr 95px 65px;
+
+        gap: 6px;
+
+        padding:
+          9px 8px;
+
+      }
+
+    }
+
+  </style>
+
+</head>
+
+
+<body>
+
+
+<div
+  id="loading"
+  class="loading"
+>
+
+  <div class="loading-box">
+    Cargando aplicación…
+  </div>
+
+</div>
+
+
+<div
+  id="app"
+  class="app hidden"
+>
+
+  <header class="topbar">
+
+    <div class="brand">
+
+      <div class="brand-icon">
+        OO
+      </div>
+
+      <div>
+
+        <h1>
+          Onboarding / Offboarding
+        </h1>
+
+        <small id="appVersion">
+        </small>
+
+      </div>
+
+    </div>
+
+
+    <div class="user-area">
+
+      <div
+        id="userChip"
+        class="user-chip"
+      >
+      </div>
+
+      <button
+        id="refreshBtn"
+        class="btn btn-icon"
+        title="Actualizar"
+      >
+        ↻
+      </button>
+
+    </div>
+
+  </header>
+
+
+  <main>
+
+    <section class="hero">
+
+      <div>
+
+        <h2>
+          Movimientos de personal
+        </h2>
+
+        <p>
+          Altas, bajas y tareas pendientes
+          de las operaciones autorizadas.
+        </p>
+
+      </div>
+
+
+      <div
+        id="heroActions"
+        class="hero-actions"
+      >
+
+        <button
+          class="btn btn-primary"
+          data-create="ONBOARDING"
+        >
+          + Nuevo onboarding
+        </button>
+
+        <button
+          class="btn btn-secondary"
+          data-create="OFFBOARDING"
+        >
+          + Nuevo offboarding
+        </button>
+
+      </div>
+
+    </section>
+
+
+    <section
+      id="stats"
+      class="stats"
+    >
+    </section>
+
+
+    <section class="section">
+
+      <div class="section-header">
+
+        <div>
+
+          <h3>
+            Mis tareas
+          </h3>
+
+          <p>
+            Acciones pendientes asignadas
+            directamente a tu usuario.
+          </p>
+
+        </div>
+
+      </div>
+
+      <div id="myTasks">
+      </div>
+
+    </section>
+
+
+    <section class="section">
+
+      <div class="section-header">
+
+        <div>
+
+          <h3>
+            Movimientos abiertos
+          </h3>
+
+          <p>
+            Onboardings y offboardings
+            actualmente en proceso.
+          </p>
+
+        </div>
+
+
+        <div class="filters">
+
+          <select
+            id="filterOperation"
+            class="filter"
+          >
+
+            <option value="">
+              Todas las operaciones
+            </option>
+
+          </select>
+
+
+          <select
+            id="filterType"
+            class="filter"
+          >
+
+            <option value="">
+              Todos
+            </option>
+
+            <option value="ONBOARDING">
+              Onboarding
+            </option>
+
+            <option value="OFFBOARDING">
+              Offboarding
+            </option>
+
+          </select>
+
+        </div>
+
+      </div>
+
+      <div
+        id="movements"
+        class="grid"
+      >
+      </div>
+
+    </section>
+
+  </main>
+
+</div>
+
+
+<div
+  id="modalRoot"
+  class="hidden"
+>
+</div>
+
+
+<div
+  id="toast"
+  class="toast hidden"
+>
+</div>
+
+
+<script>
+
+  const STATE = {
+
+    bootstrap: null,
+
+    dashboard: null,
+
+    personasActivas: [],
+
+    detalle: null,
+
+    activeDetailTab:
+      'summary',
+
+    filtroOperacion: '',
+
+    filtroTipo: '',
+
+    dashboardDirty:
+      false
+
+  };
+
+
+  /* ==========================================================
+     SERVER
+     ========================================================== */
+
+  function server(
+    functionName,
+    argument
+  ) {
+
+    return new Promise(
+      (resolve, reject) => {
+
+        const runner =
+          google.script.run
+            .withSuccessHandler(
+              resolve
+            )
+            .withFailureHandler(
+              error => {
+
+                reject(
+                  new Error(
+                    error &&
+                    error.message
+                      ? error.message
+                      : String(error)
+                  )
+                );
+
+              }
+            );
+
+
+        if (
+          argument === undefined
+        ) {
+
+          runner[
+            functionName
+          ]();
+
+        } else {
+
+          runner[
+            functionName
+          ](
+            argument
+          );
+
+        }
+
+      }
+    );
+
+  }
+
+
+  /* ==========================================================
+     HELPERS
+     ========================================================== */
+
+  function esc(
+    value
+  ) {
+
+    return String(
+      value == null
+        ? ''
+        : value
+    )
+      .replace(
+        /&/g,
+        '&amp;'
+      )
+      .replace(
+        /</g,
+        '&lt;'
+      )
+      .replace(
+        />/g,
+        '&gt;'
+      )
+      .replace(
+        /"/g,
+        '&quot;'
+      )
+      .replace(
+        /'/g,
+        '&#039;'
+      );
+
+  }
+
+
+  function initialLoading(
+    show
+  ) {
+
+    document
+      .getElementById(
+        'loading'
+      )
+      .classList
+      .toggle(
+        'hidden',
+        !show
+      );
+
+  }
+
+
+  function toast(
+    message,
+    error = false
+  ) {
+
+    const el =
+      document.getElementById(
+        'toast'
+      );
+
+
+    el.textContent =
+      message;
+
+
+    el.classList.toggle(
+      'error',
+      error
+    );
+
+
+    el.classList.remove(
+      'hidden'
+    );
+
+
+    clearTimeout(
+      toast.timer
+    );
+
+
+    toast.timer =
+      setTimeout(
+        () => {
+
+          el.classList.add(
+            'hidden'
+          );
+
+        },
+        4200
+      );
+
+  }
+
+
+  function setButtonBusy(
+    button,
+    busy,
+    busyText = 'Guardando…'
+  ) {
+
+    if (!button) {
+      return;
+    }
+
+
+    if (busy) {
+
+      if (
+        !button.dataset
+          .originalText
+      ) {
+
+        button.dataset
+          .originalText =
+            button.textContent;
+
+      }
+
+
+      button.disabled =
+        true;
+
+
+      button.textContent =
+        busyText;
+
+    } else {
+
+      button.disabled =
+        false;
+
+
+      if (
+        button.dataset
+          .originalText
+      ) {
+
+        button.textContent =
+          button.dataset
+            .originalText;
+
+      }
+
+    }
+
+  }
+
+
+  function todayISO() {
+
+    const d =
+      new Date();
+
+
+    return (
+
+      d.getFullYear() +
+
+      '-' +
+
+      String(
+        d.getMonth() + 1
+      ).padStart(
+        2,
+        '0'
+      ) +
+
+      '-' +
+
+      String(
+        d.getDate()
+      ).padStart(
+        2,
+        '0'
+      )
+
+    );
+
+  }
+
+
+  function formatDate(
+    iso
+  ) {
+
+    if (!iso) {
+      return '—';
+    }
+
+
+    const parts =
+      String(
+        iso
+      ).split(
+        '-'
+      );
+
+
+    if (
+      parts.length !== 3
+    ) {
+      return iso;
+    }
+
+
+    return (
+
+      parts[2] +
+
+      '/' +
+
+      parts[1] +
+
+      '/' +
+
+      parts[0]
+
+    );
+
+  }
+
+
+  function isResolved(
+    state
+  ) {
+
+    return (
+
+      state ===
+        'COMPLETADA' ||
+
+      state ===
+        'NO_APLICA'
+
+    );
+
+  }
+
+
+  function currentUserEmail() {
+
+    return STATE.bootstrap
+      .usuario
+      .email;
+
+  }
+
+
+  function isAdmin() {
+
+    return STATE.bootstrap
+      .usuario
+      .admin_global === true;
+
+  }
+
+
+  function hasRole(
+    role,
+    operationId
+  ) {
+
+    if (
+      isAdmin()
+    ) {
+      return true;
+    }
+
+
+    return STATE.bootstrap
+      .usuario
+      .permisos
+      .some(
+        permiso =>
+
+          permiso.rol ===
+            role &&
+
+          (
+            permiso.operacion_id ===
+              '*' ||
+
+            permiso.operacion_id ===
+              operationId
+          )
+      );
+
+  }
+
+
+  function operationName(
+    id
+  ) {
+
+    const operation =
+      STATE.bootstrap
+        .operaciones
+        .find(
+          item =>
+            item.operacion_id ===
+            id
+        );
+
+
+    return operation
+      ? operation.nombre
+      : id;
+
+  }
+
+
+  function systemById(
+    id
+  ) {
+
+    return STATE.bootstrap
+      .sistemas
+      .find(
+        system =>
+          system.sistema_id ===
+          id
+      );
+
+  }
+
+
+  function statusBadge(
+    state
+  ) {
+
+    let css =
+      'badge-primary';
+
+
+    if (
+      [
+        'COMPLETADA',
+        'COMPLETADO',
+        'DEVUELTO',
+        'REVOCADO',
+        'HABILITADO'
+      ].includes(
+        state
+      )
+    ) {
+
+      css =
+        'badge-success';
+
+    } else if (
+      [
+        'BLOQUEADA',
+        'EN_BAJA'
+      ].includes(
+        state
+      )
+    ) {
+
+      css =
+        'badge-danger';
+
+    } else if (
+      [
+        'EN_PROCESO',
+        'ESPERANDO_CREDENCIALES',
+        'REPORTADO',
+        'BAJA_SOLICITADA'
+      ].includes(
+        state
+      )
+    ) {
+
+      css =
+        'badge-warning';
+
+    }
+
+
+    return (
+
+      '<span class="badge ' +
+        css +
+      '">' +
+
+        esc(
+          String(
+            state || ''
+          ).replace(
+            /_/g,
+            ' '
+          )
+        ) +
+
+      '</span>'
+
+    );
+
+  }
+
+
+  /* ==========================================================
+     V1.7.3 - LOCAL DETAIL UPDATE
+     ========================================================== */
+
+  function credentialTaskForSystem(
+    systemId
+  ) {
+
+    if (
+      !STATE.detalle
+    ) {
+      return null;
+    }
+
+
+    return STATE.detalle
+      .tareas
+      .find(
+        task =>
+
+          task.sistema_id ===
+            systemId &&
+
+          (
+            String(
+              task.codigo_catalogo ||
+              ''
+            ).startsWith(
+              'ON-005-'
+            ) ||
+
+            String(
+              task.codigo_catalogo ||
+              ''
+            ).startsWith(
+              'ON-030-'
+            )
+          )
+      ) ||
+      null;
+
+  }
+
+
+  function localAccessForSystem(
+    systemId
+  ) {
+
+    return (
+      STATE.detalle
+        .accesos ||
+      []
+    )
+      .find(
+        access =>
+          access.sistema_id ===
+          systemId
+      ) ||
+      null;
+
+  }
+
+
+  function ensureLocalAccess(
+    systemId
+  ) {
+
+    if (
+      !Array.isArray(
+        STATE.detalle.accesos
+      )
+    ) {
+
+      STATE.detalle.accesos =
+        [];
+
+    }
+
+
+    let access =
+      localAccessForSystem(
+        systemId
+      );
+
+
+    if (!access) {
+
+      access = {
+
+        acceso_id:
+          'LOCAL-' +
+          systemId,
+
+        persona_id:
+          STATE.detalle
+            .persona
+            .persona_id,
+
+        sistema_id:
+          systemId,
+
+        usuario_sistema:
+          '',
+
+        estado:
+          'REPORTADO',
+
+        movimiento_alta_id:
+          STATE.detalle
+            .movimiento
+            .movimiento_id,
+
+        fecha_alta:
+          '',
+
+        movimiento_baja_id:
+          '',
+
+        fecha_revocacion:
+          '',
+
+        confirmado_por:
+          currentUserEmail()
+
+      };
+
+
+      STATE.detalle
+        .accesos
+        .push(
+          access
+        );
+
+    }
+
+
+    return access;
+
+  }
+
+
+  function recalculateLocalSummary() {
+
+    const tasks =
+      STATE.detalle.tareas ||
+      [];
+
+
+    const total =
+      tasks.length;
+
+
+    const resolved =
+      tasks.filter(
+        task =>
+          isResolved(
+            task.estado
+          )
+      ).length;
+
+
+    const mandatory =
+      tasks.filter(
+        task =>
+          task.obligatoria === true
+      );
+
+
+    const pendingMandatory =
+      mandatory.filter(
+        task =>
+          !isResolved(
+            task.estado
+          )
+      ).length;
+
+
+    const criticalPending =
+      tasks.filter(
+        task =>
+          task.critica_preingreso ===
+            true &&
+          !isResolved(
+            task.estado
+          )
+      ).length;
+
+
+    const credentialPending =
+      tasks.filter(
+        task =>
+
+          task.categoria ===
+            'CREDENCIALES' &&
+
+          !isResolved(
+            task.estado
+          )
+      ).length;
+
+
+    const blocked =
+      tasks.filter(
+        task =>
+          task.estado ===
+          'BLOQUEADA'
+      ).length;
+
+
+    const started =
+      tasks.filter(
+        task =>
+          task.estado !==
+          'PENDIENTE'
+      ).length;
+
+
+    STATE.detalle.resumen = {
+
+      ...STATE.detalle.resumen,
+
+      total:
+        total,
+
+      obligatorias:
+        mandatory.length,
+
+      pendientes_obligatorias:
+        pendingMandatory,
+
+      criticas_pendientes:
+        criticalPending,
+
+      credenciales_pendientes:
+        credentialPending,
+
+      bloqueadas:
+        blocked,
+
+      resueltas:
+        resolved,
+
+      iniciadas:
+        started,
+
+      progreso:
+        total > 0
+          ? Math.round(
+              (
+                resolved /
+                total
+              ) *
+              100
+            )
+          : 0
+
+    };
+
+
+    updateLocalMovementState();
+
+  }
+
+
+  function updateLocalMovementState() {
+
+    const movement =
+      STATE.detalle
+        .movimiento;
+
+
+    if (
+      !movement.codigo
+        .startsWith(
+          'ONB-'
+        )
+    ) {
+
+      return;
+
+    }
+
+
+    const tasks =
+      STATE.detalle
+        .tareas ||
+      [];
+
+
+    const credentials =
+      tasks.filter(
+        task =>
+          task.categoria ===
+          'CREDENCIALES'
+      );
+
+
+    const credentialPending =
+      credentials.some(
+        task =>
+          !isResolved(
+            task.estado
+          )
+      );
+
+
+    /**
+     * Solamente modificamos localmente las fases
+     * relacionadas con este flujo.
+     *
+     * No intentamos sustituir toda la máquina
+     * de estados del backend.
+     */
+    if (
+      credentialPending
+    ) {
+
+      movement.estado =
+        'ESPERANDO_CREDENCIALES';
+
+      movement.estado_etiqueta =
+        'A la espera de usuarios y credenciales';
+
+      return;
+
+    }
+
+
+    if (
+      movement.estado ===
+        'NUEVO' ||
+      movement.estado ===
+        'ESPERANDO_CREDENCIALES'
+    ) {
+
+      movement.estado =
+        'PREPARACION';
+
+      movement.estado_etiqueta =
+        'Preparación del ingreso';
+
+    }
+
+  }
+
+
+  function applyAccessReceiptDelta(
+    response
+  ) {
+
+    response.cambios
+      .forEach(
+        change => {
+
+          const access =
+            ensureLocalAccess(
+              change.sistema_id
+            );
+
+
+          /**
+           * Nunca degradar HABILITADO
+           * a REPORTADO en memoria.
+           */
+          if (
+            access.estado !==
+            'HABILITADO'
+          ) {
+
+            access.estado =
+              'REPORTADO';
+
+          }
+
+
+          access.confirmado_por =
+            currentUserEmail();
+
+
+          const task =
+            credentialTaskForSystem(
+              change.sistema_id
+            );
+
+
+          if (task) {
+
+            task.estado =
+              'COMPLETADA';
+
+            task.motivo_bloqueo =
+              '';
+
+            task.completado_por =
+              currentUserEmail();
+
+          }
+
+        }
+      );
+
+
+    recalculateLocalSummary();
+
+  }
+
+
+  function applyAccessEnableDelta(
+    response
+  ) {
+
+    response.cambios
+      .forEach(
+        change => {
+
+          const access =
+            ensureLocalAccess(
+              change.sistema_id
+            );
+
+
+          access.estado =
+            'HABILITADO';
+
+
+          access.confirmado_por =
+            currentUserEmail();
+
+        }
+      );
+
+  }
+
+
+  /* ==========================================================
+     STRUCTURED TASKS
+     ========================================================== */
+
+  function structuredTaskType(
+    task
+  ) {
+
+    const code =
+      task.codigo_catalogo || '';
+
+
+    if (
+      code === 'ON-003' ||
+      code === 'ON-004'
+    ) {
+      return 'TICKET';
+    }
+
+
+    if (
+      code.startsWith(
+        'ON-005-'
+      ) ||
+      code.startsWith(
+        'ON-030-'
+      )
+    ) {
+      return 'ACCESS_RECEIPT';
+    }
+
+
+    if (
+      code === 'ON-011' ||
+      code === 'ON-012'
+    ) {
+      return 'EQUIPMENT';
+    }
+
+
+    if (
+      code === 'OFF-004'
+    ) {
+      return 'OFF_EXTERNAL_REQUEST';
+    }
+
+
+    if (
+      code === 'OFF-005'
+    ) {
+      return 'OFF_EXTERNAL_CONFIRM';
+    }
+
+
+    if (
+      [
+        'OFF-011',
+        'OFF-012',
+        'OFF-013',
+        'OFF-014'
+      ].includes(code)
+    ) {
+      return 'OFF_LOCAL_ACCESS';
+    }
+
+
+    if (
+      [
+        'OFF-030',
+        'OFF-031',
+        'OFF-032'
+      ].includes(code)
+    ) {
+      return 'OFF_ASSET_RETURN';
+    }
+
+
+    return '';
+
+  }
+
+
+  function structuredTaskMessage(
+    type
+  ) {
+
+    const map = {
+
+      TICKET:
+        'Se resuelve al registrar la solicitud.',
+
+      ACCESS_RECEIPT:
+        'Se resuelve desde Accesos.',
+
+      EQUIPMENT:
+        'Se resuelve al registrar el equipo.',
+
+      OFF_EXTERNAL_REQUEST:
+        'Se resuelve al registrar la solicitud de baja.',
+
+      OFF_EXTERNAL_CONFIRM:
+        'Se resuelve al confirmar la revocación externa.',
+
+      OFF_LOCAL_ACCESS:
+        'Se resuelve al revocar el acceso.',
+
+      OFF_ASSET_RETURN:
+        'Se resuelve al confirmar la devolución.'
+
+    };
+
+
+    return map[type] ||
+      '';
+
+  }
+
+
+  /* ==========================================================
+     START
+     ========================================================== */
+
+  async function start() {
+
+    initialLoading(
+      true
+    );
+
+
+    try {
+
+      const data =
+        await server(
+          'apiWebBootstrap'
+        );
+
+
+      STATE.bootstrap =
+        data;
+
+
+      STATE.dashboard =
+        data.dashboard;
+
+
+      STATE.personasActivas =
+        data.personas_activas;
+
+
+      renderShell();
+
+      renderDashboard();
+
+
+      document
+        .getElementById(
+          'app'
+        )
+        .classList
+        .remove(
+          'hidden'
+        );
+
+    } catch (
+      error
+    ) {
+
+      showFatal(
+        error.message
+      );
+
+    } finally {
+
+      initialLoading(
+        false
+      );
+
+    }
+
+  }
+
+
+  function renderShell() {
+
+    document
+      .getElementById(
+        'appVersion'
+      )
+      .textContent =
+        'Web App v1.7.3';
+
+
+    document
+      .getElementById(
+        'userChip'
+      )
+      .innerHTML =
+
+        '<strong>' +
+
+          esc(
+            STATE.bootstrap
+              .usuario
+              .nombre ||
+            STATE.bootstrap
+              .usuario
+              .email
+          ) +
+
+        '</strong>' +
+
+        '<small>' +
+
+          esc(
+            STATE.bootstrap
+              .usuario
+              .roles
+              .join(
+                ' · '
+              )
+          ) +
+
+        '</small>';
+
+
+    if (
+      !STATE.bootstrap
+        .capacidades
+        .crear_movimientos
+    ) {
+
+      document
+        .getElementById(
+          'heroActions'
+        )
+        .classList
+        .add(
+          'hidden'
+        );
+
+    }
+
+
+    const opSelect =
+      document.getElementById(
+        'filterOperation'
+      );
+
+
+    STATE.bootstrap
+      .operaciones
+      .forEach(
+        operation => {
+
+          opSelect
+            .insertAdjacentHTML(
+
+              'beforeend',
+
+              '<option value="' +
+                esc(
+                  operation.operacion_id
+                ) +
+              '">' +
+
+                esc(
+                  operation.nombre
+                ) +
+
+              '</option>'
+
+            );
+
+        }
+      );
+
+  }
+
+
+  /* ==========================================================
+     DASHBOARD
+     ========================================================== */
+
+  function renderDashboard() {
+
+    renderStats();
+
+    renderMyTasks();
+
+    renderMovements();
+
+  }
+
+
+  function renderStats() {
+
+    const summary =
+      STATE.dashboard
+        .resumen;
+
+
+    const values = [
+
+      [
+        summary.movimientos_abiertos,
+        'Movimientos abiertos'
+      ],
+
+      [
+        summary.mis_tareas_pendientes,
+        'Mis tareas'
+      ],
+
+      [
+        summary.bloqueadas,
+        'Tareas bloqueadas'
+      ],
+
+      [
+        summary.onboardings,
+        'Onboardings'
+      ],
+
+      [
+        summary.offboardings,
+        'Offboardings'
+      ]
+
+    ];
+
+
+    document
+      .getElementById(
+        'stats'
+      )
+      .innerHTML =
+        values
+          .map(
+            item =>
+
+              '<div class="stat">' +
+
+                '<div class="stat-value">' +
+                  esc(
+                    item[0]
+                  ) +
+                '</div>' +
+
+                '<div class="stat-label">' +
+                  esc(
+                    item[1]
+                  ) +
+                '</div>' +
+
+              '</div>'
+
+          )
+          .join('');
+
+  }
+
+
+  function renderMyTasks() {
+
+    const root =
+      document.getElementById(
+        'myTasks'
+      );
+
+
+    const tasks =
+      STATE.dashboard
+        .mis_tareas;
+
+
+    if (
+      !tasks.length
+    ) {
+
+      root.innerHTML =
+
+        '<div class="empty">' +
+          'No tenés tareas pendientes asignadas.' +
+        '</div>';
+
+      return;
+
+    }
+
+
+    root.innerHTML =
+
+      '<div class="compact-list">' +
+
+        tasks
+          .map(
+            task =>
+
+              '<div ' +
+                'class="compact-row" ' +
+                'data-open-movement="' +
+                  esc(
+                    task.movimiento_id
+                  ) +
+              '">' +
+
+                '<div class="compact-main">' +
+
+                  '<strong>' +
+                    esc(
+                      task.descripcion
+                    ) +
+                  '</strong>' +
+
+                  '<small>' +
+                    esc(
+                      task.codigo_movimiento
+                    ) +
+                  '</small>' +
+
+                '</div>' +
+
+                '<div class="compact-cell">' +
+
+                  esc(
+                    task.persona
+                  ) +
+
+                  '<br>' +
+
+                  esc(
+                    operationName(
+                      task.operacion_id
+                    )
+                  ) +
+
+                '</div>' +
+
+                '<div class="compact-cell">' +
+
+                  (
+                    task.fecha_limite
+
+                      ? 'Vence ' +
+                        esc(
+                          formatDate(
+                            task.fecha_limite
+                          )
+                        )
+
+                      : 'Sin fecha'
+                  ) +
+
+                '</div>' +
+
+                '<div>' +
+
+                  statusBadge(
+                    task.estado
+                  ) +
+
+                '</div>' +
+
+              '</div>'
+
+          )
+          .join('') +
+
+      '</div>';
+
+  }
+
+
+  function renderMovements() {
+
+    const root =
+      document.getElementById(
+        'movements'
+      );
+
+
+    let movements =
+      STATE.dashboard
+        .movimientos
+        .slice();
+
+
+    if (
+      STATE.filtroOperacion
+    ) {
+
+      movements =
+        movements.filter(
+          movement =>
+            movement.operacion_id ===
+            STATE.filtroOperacion
+        );
+
+    }
+
+
+    if (
+      STATE.filtroTipo
+    ) {
+
+      movements =
+        movements.filter(
+          movement =>
+            movement.tipo ===
+            STATE.filtroTipo
+        );
+
+    }
+
+
+    if (
+      !movements.length
+    ) {
+
+      root.innerHTML =
+
+        '<div class="empty">' +
+          'No hay movimientos abiertos con estos filtros.' +
+        '</div>';
+
+      return;
+
+    }
+
+
+    root.innerHTML =
+      movements
+        .map(
+          movement =>
+
+            '<div ' +
+              'class="card clickable" ' +
+              'data-open-movement="' +
+                esc(
+                  movement.movimiento_id
+                ) +
+            '">' +
+
+              '<div class="card-top">' +
+
+                '<div>' +
+
+                  '<div class="card-title">' +
+                    esc(
+                      movement.persona
+                    ) +
+                  '</div>' +
+
+                  '<div class="card-subtitle">' +
+
+                    esc(
+                      movement.codigo
+                    ) +
+
+                    ' · ' +
+
+                    esc(
+                      operationName(
+                        movement.operacion_id
+                      )
+                    ) +
+
+                  '</div>' +
+
+                '</div>' +
+
+                '<span class="badge ' +
+
+                  (
+                    movement.tipo ===
+                      'ONBOARDING'
+
+                      ? 'badge-primary'
+
+                      : 'badge-danger'
+                  ) +
+
+                '">' +
+
+                  (
+                    movement.tipo ===
+                      'ONBOARDING'
+
+                      ? 'Alta'
+
+                      : 'Baja'
+                  ) +
+
+                '</span>' +
+
+              '</div>' +
+
+              '<div class="card-meta">' +
+
+                '<span class="badge">' +
+                  esc(
+                    movement.estado_etiqueta
+                  ) +
+                '</span>' +
+
+                '<span class="badge">' +
+                  esc(
+                    formatDate(
+                      movement.fecha_efectiva
+                    )
+                  ) +
+                '</span>' +
+
+                (
+                  movement.mis_tareas
+
+                    ? '<span class="badge badge-warning">' +
+                        movement.mis_tareas +
+                        ' mía(s)' +
+                      '</span>'
+
+                    : ''
+                ) +
+
+              '</div>' +
+
+              '<div class="progress">' +
+
+                '<div style="width:' +
+                  Math.min(
+                    100,
+                    movement.progreso
+                  ) +
+                '%"></div>' +
+
+              '</div>' +
+
+              '<div class="card-subtitle" style="margin-top:7px">' +
+
+                movement.progreso +
+
+                '% · ' +
+
+                movement.pendientes_obligatorias +
+
+                ' obligatoria(s) pendiente(s)' +
+
+              '</div>' +
+
+            '</div>'
+
+        )
+        .join('');
+
+  }
+
+
+  async function refreshDashboard() {
+
+    const data =
+      await server(
+        'apiWebDashboard'
+      );
+
+
+    STATE.dashboard =
+      data.dashboard;
+
+
+    STATE.personasActivas =
+      data.personas_activas;
+
+
+    STATE.dashboardDirty =
+      false;
+
+
+    renderDashboard();
+
+  }
+
+
+  /* ==========================================================
+     MODAL
+     ========================================================== */
+
+  function showModal(
+    html,
+    medium = false
+  ) {
+
+    const root =
+      document.getElementById(
+        'modalRoot'
+      );
+
+
+    root.classList
+      .remove(
+        'hidden'
+      );
+
+
+    root.innerHTML =
+
+      '<div class="modal-backdrop">' +
+
+        '<div class="modal ' +
+          (
+            medium
+              ? 'medium'
+              : ''
+          ) +
+        '">' +
+
+          html +
+
+        '</div>' +
+
+      '</div>';
+
+  }
+
+
+  async function closeModal() {
+
+    const root =
+      document.getElementById(
+        'modalRoot'
+      );
+
+
+    root.classList
+      .add(
+        'hidden'
+      );
+
+
+    root.innerHTML =
+      '';
+
+
+    STATE.detalle =
+      null;
+
+
+    STATE.activeDetailTab =
+      'summary';
+
+
+    if (
+      STATE.dashboardDirty
+    ) {
+
+      try {
+
+        await refreshDashboard();
+
+      } catch (
+        error
+      ) {
+
+        toast(
+          'El movimiento fue actualizado, pero no se pudo refrescar el dashboard.',
+          true
+        );
+
+      }
+
+    }
+
+  }
+
+
+  /* ==========================================================
+     DETAIL
+     ========================================================== */
+
+  async function openMovement(
+    id
+  ) {
+
+    initialLoading(
+      true
+    );
+
+
+    try {
+
+      STATE.detalle =
+        await server(
+          'apiWebDetalleMovimiento',
+          id
+        );
+
+
+      STATE.activeDetailTab =
+        'summary';
+
+
+      renderDetail();
+
+    } catch (
+      error
+    ) {
+
+      toast(
+        error.message,
+        true
+      );
+
+    } finally {
+
+      initialLoading(
+        false
+      );
+
+    }
+
+  }
+
+
+  function renderDetail() {
+
+    const detail =
+      STATE.detalle;
+
+
+    const movement =
+      detail.movimiento;
+
+
+    const person =
+      detail.persona;
+
+
+    const onboarding =
+      movement.codigo
+        .startsWith(
+          'ONB-'
+        );
+
+
+    showModal(
+
+      '<div class="modal-header">' +
+
+        '<div>' +
+
+          '<h3>' +
+            esc(
+              person.nombre_completo
+            ) +
+          '</h3>' +
+
+          '<div class="card-subtitle">' +
+
+            esc(
+              movement.codigo
+            ) +
+
+            ' · ' +
+
+            esc(
+              operationName(
+                movement.operacion_id
+              )
+            ) +
+
+          '</div>' +
+
+        '</div>' +
+
+        '<button class="btn btn-icon" data-close-modal>' +
+          '✕' +
+        '</button>' +
+
+      '</div>' +
+
+
+      '<div class="modal-body">' +
+
+        '<div class="detail-summary">' +
+
+          detailBox(
+            'Estado',
+            movement.estado_etiqueta
+          ) +
+
+          detailBox(
+
+            onboarding
+              ? 'Ingreso'
+              : 'Salida',
+
+            formatDate(
+              onboarding
+                ? movement.fecha_efectiva
+                : movement.fecha_salida
+            )
+
+          ) +
+
+          detailBox(
+            'Progreso',
+            detail.resumen.progreso +
+            '%'
+          ) +
+
+          detailBox(
+            'Pendientes',
+            detail.resumen
+              .pendientes_obligatorias
+          ) +
+
+        '</div>' +
+
+
+        '<div class="detail-tabs">' +
+
+          detailTabButton(
+            'summary',
+            'Resumen'
+          ) +
+
+          detailTabButton(
+            'tasks',
+            'Tareas'
+          ) +
+
+          detailTabButton(
+            'resources',
+            'Accesos y activos'
+          ) +
+
+          detailTabButton(
+            'notes',
+            'Observaciones'
+          ) +
+
+        '</div>' +
+
+
+        '<div class="tab-panel ' +
+          (
+            STATE.activeDetailTab ===
+              'summary'
+              ? 'active'
+              : ''
+          ) +
+        '">' +
+
+          renderSummaryTab(
+            detail
+          ) +
+
+        '</div>' +
+
+
+        '<div class="tab-panel ' +
+          (
+            STATE.activeDetailTab ===
+              'tasks'
+              ? 'active'
+              : ''
+          ) +
+        '">' +
+
+          renderTaskTab(
+            detail
+          ) +
+
+        '</div>' +
+
+
+        '<div class="tab-panel ' +
+          (
+            STATE.activeDetailTab ===
+              'resources'
+              ? 'active'
+              : ''
+          ) +
+        '">' +
+
+          renderResourcesTab(
+            detail
+          ) +
+
+        '</div>' +
+
+
+        '<div class="tab-panel ' +
+          (
+            STATE.activeDetailTab ===
+              'notes'
+              ? 'active'
+              : ''
+          ) +
+        '">' +
+
+          renderNotesTab(
+            detail
+          ) +
+
+        '</div>' +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function detailTabButton(
+    id,
+    label
+  ) {
+
+    return (
+
+      '<button ' +
+        'class="detail-tab ' +
+          (
+            STATE.activeDetailTab ===
+              id
+              ? 'active'
+              : ''
+          ) +
+        '" ' +
+        'data-detail-tab="' +
+          esc(
+            id
+          ) +
+      '">' +
+
+        esc(
+          label
+        ) +
+
+      '</button>'
+
+    );
+
+  }
+
+
+  function detailBox(
+    label,
+    value
+  ) {
+
+    return (
+
+      '<div class="detail-box">' +
+
+        '<span>' +
+          esc(
+            label
+          ) +
+        '</span>' +
+
+        '<strong>' +
+          esc(
+            value == null
+              ? '—'
+              : value
+          ) +
+        '</strong>' +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  /* ==========================================================
+     SUMMARY
+     ========================================================== */
+
+  function renderSummaryTab(
+    detail
+  ) {
+
+    const movement =
+      detail.movimiento;
+
+
+    const onboarding =
+      movement.codigo
+        .startsWith(
+          'ONB-'
+        );
+
+
+    return (
+
+      (
+        onboarding
+          ? renderOnboardingSummary(
+              detail
+            )
+          : renderOffboardingSummary(
+              detail
+            )
+      ) +
+
+      '<div class="responsibility-grid">' +
+
+        responsibilityBox(
+          'RRHH',
+          movement.rrhh_email
+        ) +
+
+        responsibilityBox(
+          'IT',
+          movement.it_email
+        ) +
+
+        responsibilityBox(
+          'Gerencia',
+          movement.jefatura_email
+        ) +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function responsibilityBox(
+    role,
+    email
+  ) {
+
+    return (
+
+      '<div class="responsibility">' +
+
+        '<span>' +
+          esc(role) +
+        '</span>' +
+
+        '<strong>' +
+          esc(
+            email || '—'
+          ) +
+        '</strong>' +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function renderOnboardingSummary(
+    detail
+  ) {
+
+    const movement =
+      detail.movimiento;
+
+
+    let ticket =
+      '';
+
+
+    if (
+      movement.ticket_referencia
+    ) {
+
+      ticket =
+
+        '<div class="info-panel">' +
+
+          '<div class="info-panel-header">' +
+
+            '<div>' +
+
+              '<strong>Solicitud de usuarios y credenciales</strong>' +
+
+              '<small>' +
+
+                'Referencia registrada: ' +
+
+                esc(
+                  movement.ticket_referencia
+                ) +
+
+              '</small>' +
+
+            '</div>' +
+
+            '<span class="badge badge-success">' +
+              'Registrada' +
+            '</span>' +
+
+          '</div>' +
+
+        '</div>';
+
+    } else {
+
+      ticket =
+
+        '<div class="info-panel">' +
+
+          '<strong>Solicitud de usuarios y credenciales</strong>' +
+
+          '<small>' +
+            'Registrá la referencia de la solicitud enviada al franquiciante.' +
+          '</small>' +
+
+          '<div class="form-grid" style="margin-top:12px">' +
+
+            '<div class="field">' +
+
+              '<label>Referencia</label>' +
+
+              '<input ' +
+                'id="ticketReference" ' +
+                'placeholder="Ej. JIRA-1234">' +
+
+            '</div>' +
+
+            '<div class="field" style="justify-content:flex-end">' +
+
+              '<button ' +
+                'class="btn btn-primary" ' +
+                'data-save-ticket>' +
+
+                'Registrar solicitud' +
+
+              '</button>' +
+
+            '</div>' +
+
+          '</div>' +
+
+        '</div>';
+
+    }
+
+
+    let technical =
+      '';
+
+
+    if (
+      hasRole(
+        'IT',
+        movement.operacion_id
+      )
+    ) {
+
+      technical =
+
+        '<div class="info-panel">' +
+
+          '<strong>Requisitos técnicos adicionales</strong>' +
+
+          '<small>' +
+            'Agregá solamente los requisitos que correspondan.' +
+          '</small>' +
+
+          '<div class="checkboxes" style="margin-top:12px">' +
+
+            techCheck(
+              'REQUIERE_DOMINIO',
+              'Dominio'
+            ) +
+
+            techCheck(
+              'REQUIERE_IMPRESORA',
+              'Impresora'
+            ) +
+
+            techCheck(
+              'REQUIERE_EXTENSION',
+              'Extensión'
+            ) +
+
+            techCheck(
+              'REQUIERE_IVENTAS',
+              'iVentas'
+            ) +
+
+          '</div>' +
+
+          '<button ' +
+            'class="btn btn-small btn-secondary" ' +
+            'style="margin-top:10px" ' +
+            'data-activate-tech>' +
+
+            'Agregar tareas aplicables' +
+
+          '</button>' +
+
+        '</div>';
+
+    }
+
+
+    return (
+      ticket +
+      technical
+    );
+
+  }
+
+
+  function renderOffboardingSummary(
+    detail
+  ) {
+
+    const task =
+      detail.tareas
+        .find(
+          item =>
+            item.codigo_catalogo ===
+            'OFF-004'
+        );
+
+
+    if (!task) {
+      return '';
+    }
+
+
+    if (
+      isResolved(
+        task.estado
+      )
+    ) {
+
+      return (
+
+        '<div class="info-panel">' +
+
+          '<div class="info-panel-header">' +
+
+            '<div>' +
+
+              '<strong>Solicitud de baja externa</strong>' +
+
+              '<small>' +
+
+                (
+                  detail.movimiento
+                    .ticket_referencia
+
+                    ? 'Referencia: ' +
+                      esc(
+                        detail.movimiento
+                          .ticket_referencia
+                      )
+
+                    : 'Solicitud registrada'
+                ) +
+
+              '</small>' +
+
+            '</div>' +
+
+            '<span class="badge badge-success">' +
+              'Registrada' +
+            '</span>' +
+
+          '</div>' +
+
+        '</div>'
+
+      );
+
+    }
+
+
+    const canAct =
+
+      task.responsable_email ===
+        currentUserEmail() ||
+
+      isAdmin();
+
+
+    if (
+      !canAct
+    ) {
+
+      return (
+
+        '<div class="info-panel">' +
+
+          '<strong>Solicitud de baja externa pendiente</strong>' +
+
+          '<small>' +
+
+            'Responsable: ' +
+
+            esc(
+              task.responsable_email
+            ) +
+
+          '</small>' +
+
+        '</div>'
+
+      );
+
+    }
+
+
+    return (
+
+      '<div class="info-panel">' +
+
+        '<strong>Solicitud de baja externa</strong>' +
+
+        '<small>' +
+          'Registrá la referencia de la solicitud de desactivación.' +
+        '</small>' +
+
+        '<div class="form-grid" style="margin-top:12px">' +
+
+          '<div class="field">' +
+
+            '<label>Referencia</label>' +
+
+            '<input ' +
+              'id="offTicketReference" ' +
+              'placeholder="Ej. JIRA-1234">' +
+
+          '</div>' +
+
+          '<div class="field" style="justify-content:flex-end">' +
+
+            '<button ' +
+              'class="btn btn-primary" ' +
+              'data-request-offboarding>' +
+
+              'Registrar solicitud' +
+
+            '</button>' +
+
+          '</div>' +
+
+        '</div>' +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function techCheck(
+    value,
+    label
+  ) {
+
+    return (
+
+      '<label class="check">' +
+
+        '<input ' +
+          'type="checkbox" ' +
+          'class="technical-condition" ' +
+          'value="' +
+            esc(
+              value
+            ) +
+        '">' +
+
+        '<span>' +
+          esc(
+            label
+          ) +
+        '</span>' +
+
+      '</label>'
+
+    );
+
+  }
+
+
+  /* ==========================================================
+     TASKS
+     ========================================================== */
+
+  function renderTaskTab(
+    detail
+  ) {
+
+    if (
+      !detail.tareas.length
+    ) {
+
+      return (
+
+        '<div class="empty">' +
+          'No hay tareas.' +
+        '</div>'
+
+      );
+
+    }
+
+
+    return (
+
+      '<div class="task-list">' +
+
+        detail.tareas
+          .map(
+            task =>
+              renderTask(
+                task
+              )
+          )
+          .join('') +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function renderTask(
+    task
+  ) {
+
+    const mine =
+
+      task.responsable_email ===
+      currentUserEmail();
+
+
+    const editable =
+
+      mine ||
+      isAdmin();
+
+
+    const structured =
+      structuredTaskType(
+        task
+      );
+
+
+    let actions =
+      '';
+
+
+    if (
+      structured
+    ) {
+
+      actions =
+
+        '<div class="task-actions">' +
+
+          '<span class="structured-note">' +
+
+            esc(
+              structuredTaskMessage(
+                structured
+              )
+            ) +
+
+          '</span>' +
+
+        '</div>';
+
+    } else if (
+      editable
+    ) {
+
+      actions =
+        renderGenericTaskActions(
+          task
+        );
+
+    }
+
+
+    return (
+
+      '<div class="task ' +
+        (
+          mine
+            ? 'mine'
+            : ''
+        ) +
+      '">' +
+
+        '<div class="task-header">' +
+
+          '<div>' +
+
+            '<div class="task-name">' +
+              esc(
+                task.descripcion
+              ) +
+            '</div>' +
+
+            '<div class="task-code">' +
+
+              esc(
+                task.codigo_catalogo
+              ) +
+
+              ' · ' +
+
+              esc(
+                task.responsable_rol
+              ) +
+
+            '</div>' +
+
+          '</div>' +
+
+          statusBadge(
+            task.estado
+          ) +
+
+        '</div>' +
+
+        '<div class="card-meta">' +
+
+          (
+            task.fecha_limite
+
+              ? '<span class="badge">' +
+                  esc(
+                    formatDate(
+                      task.fecha_limite
+                    )
+                  ) +
+                '</span>'
+
+              : ''
+          ) +
+
+          (
+            task.obligatoria
+
+              ? '<span class="badge">Obligatoria</span>'
+
+              : '<span class="badge">Opcional</span>'
+          ) +
+
+        '</div>' +
+
+        actions +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function renderGenericTaskActions(
+    task
+  ) {
+
+    let html =
+      '';
+
+
+    if (
+      task.estado ===
+      'PENDIENTE'
+    ) {
+
+      html +=
+        taskButton(
+          task.tarea_id,
+          'EN_PROCESO',
+          'Iniciar'
+        );
+
+    }
+
+
+    if (
+      !isResolved(
+        task.estado
+      )
+    ) {
+
+      html +=
+        taskButton(
+          task.tarea_id,
+          'COMPLETADA',
+          'Completar',
+          'success'
+        );
+
+
+      html +=
+        taskButton(
+          task.tarea_id,
+          'BLOQUEADA',
+          'Bloquear',
+          'warning'
+        );
+
+
+      html +=
+        taskButton(
+          task.tarea_id,
+          'NO_APLICA',
+          'No aplica'
+        );
+
+    } else {
+
+      html +=
+        taskButton(
+          task.tarea_id,
+          'PENDIENTE',
+          'Reabrir'
+        );
+
+    }
+
+
+    return (
+
+      '<div class="task-actions">' +
+        html +
+      '</div>'
+
+    );
+
+  }
+
+
+  function taskButton(
+    id,
+    state,
+    label,
+    type = ''
+  ) {
+
+    let css =
+      'btn-secondary';
+
+
+    if (
+      type === 'success'
+    ) {
+      css =
+        'btn-success';
+    }
+
+
+    if (
+      type === 'warning'
+    ) {
+      css =
+        'btn-warning';
+    }
+
+
+    return (
+
+      '<button ' +
+        'class="btn btn-small ' +
+          css +
+        '" ' +
+        'data-task-id="' +
+          esc(
+            id
+          ) +
+        '" ' +
+        'data-task-state="' +
+          esc(
+            state
+          ) +
+      '">' +
+
+        esc(
+          label
+        ) +
+
+      '</button>'
+
+    );
+
+  }
+
+
+  /* ==========================================================
+     RESOURCES
+     ========================================================== */
+
+  function renderResourcesTab(
+    detail
+  ) {
+
+    return (
+
+      '<div class="split-grid">' +
+
+        '<div class="subsection">' +
+
+          '<h4>Accesos</h4>' +
+
+          renderAccessSection(
+            detail
+          ) +
+
+        '</div>' +
+
+        '<div class="subsection">' +
+
+          '<h4>Activos</h4>' +
+
+          renderAssetSection(
+            detail
+          ) +
+
+        '</div>' +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function renderAccessSection(
+    detail
+  ) {
+
+    if (
+      detail.movimiento
+        .codigo
+        .startsWith(
+          'ONB-'
+        )
+    ) {
+
+      return renderOnboardingAccessMatrix(
+        detail
+      );
+
+    }
+
+
+    return renderOffboardingAccesses(
+      detail
+    );
+
+  }
+
+
+  /* ==========================================================
+     ACCESS MATRIX
+     ========================================================== */
+
+  function renderOnboardingAccessMatrix(
+    detail
+  ) {
+
+    const movement =
+      detail.movimiento;
+
+
+    const credentialTasks =
+      detail.tareas
+        .filter(
+          task =>
+
+            task.sistema_id &&
+
+            task.categoria ===
+              'CREDENCIALES'
+        );
+
+
+    const accessMap =
+      new Map(
+        (
+          detail.accesos ||
+          []
+        )
+          .map(
+            access => [
+              access.sistema_id,
+              access
+            ]
+          )
+      );
+
+
+    const systems =
+      [
+        ...new Set(
+          credentialTasks
+            .map(
+              task =>
+                task.sistema_id
+            )
+        )
+      ];
+
+
+    if (
+      !systems.length
+    ) {
+
+      return (
+
+        '<div class="empty">' +
+          'No hay accesos aplicables.' +
+        '</div>'
+
+      );
+
+    }
+
+
+    const canRRHH =
+      hasRole(
+        'RRHH',
+        movement.operacion_id
+      );
+
+
+    const canIT =
+      hasRole(
+        'IT',
+        movement.operacion_id
+      );
+
+
+    let pendingReceive =
+      0;
+
+
+    let pendingEnable =
+      0;
+
+
+    const rows =
+      systems
+        .map(
+          systemId => {
+
+            const system =
+              systemById(
+                systemId
+              );
+
+
+            const task =
+              credentialTasks
+                .find(
+                  item =>
+                    item.sistema_id ===
+                    systemId
+                );
+
+
+            const access =
+              accessMap.get(
+                systemId
+              );
+
+
+            const received =
+              !!access;
+
+
+            const enabled =
+
+              access &&
+              access.estado ===
+                'HABILITADO';
+
+
+            const canReceiveThis =
+
+              canRRHH &&
+              task &&
+              !isResolved(
+                task.estado
+              );
+
+
+            const canEnableThis =
+
+              canIT &&
+              access &&
+              !enabled;
+
+
+            if (
+              canReceiveThis
+            ) {
+
+              pendingReceive++;
+
+            }
+
+
+            if (
+              canEnableThis
+            ) {
+
+              pendingEnable++;
+
+            }
+
+
+            return (
+
+              '<div class="access-row">' +
+
+                '<div class="access-check">' +
+
+                  (
+                    canReceiveThis
+
+                      ? '<input ' +
+                          'type="checkbox" ' +
+                          'class="batch-receive" ' +
+                          'data-system="' +
+                            esc(
+                              systemId
+                            ) +
+                        '" checked>'
+
+                      : (
+                          received
+
+                            ? '<span class="access-done">✓</span>'
+
+                            : '<span class="access-na">—</span>'
+                        )
+                  ) +
+
+                '</div>' +
+
+
+                '<div class="access-row-name">' +
+
+                  '<strong>' +
+
+                    esc(
+                      system
+                        ? system.nombre
+                        : systemId
+                    ) +
+
+                  '</strong>' +
+
+                  '<small>' +
+
+                    (
+                      enabled
+
+                        ? 'Acceso habilitado'
+
+                        : received
+
+                          ? 'Credenciales recibidas'
+
+                          : 'Pendiente de recepción'
+                    ) +
+
+                  '</small>' +
+
+                '</div>' +
+
+
+                '<div>' +
+
+                  (
+                    access
+
+                      ? statusBadge(
+                          access.estado
+                        )
+
+                      : '<span class="badge">Sin registro</span>'
+                  ) +
+
+                '</div>' +
+
+
+                '<div class="access-check">' +
+
+                  (
+                    canEnableThis
+
+                      ? '<input ' +
+                          'type="checkbox" ' +
+                          'class="batch-enable" ' +
+                          'data-system="' +
+                            esc(
+                              systemId
+                            ) +
+                        '" checked>'
+
+                      : (
+                          enabled
+
+                            ? '<span class="access-done">✓</span>'
+
+                            : '<span class="access-na">—</span>'
+                        )
+                  ) +
+
+                '</div>' +
+
+              '</div>'
+
+            );
+
+          }
+        )
+        .join('');
+
+
+    let toolbar =
+      '';
+
+
+    if (
+      pendingReceive ||
+      pendingEnable
+    ) {
+
+      toolbar =
+
+        '<div class="access-toolbar">' +
+
+          '<div>' +
+
+            '<strong>Gestión por lote</strong>' +
+
+            '<div class="card-subtitle">' +
+              'Seleccioná los sistemas correspondientes y confirmá la acción una sola vez.' +
+            '</div>' +
+
+          '</div>' +
+
+          '<div class="access-toolbar-actions">' +
+
+            (
+              pendingReceive
+
+                ? '<button ' +
+                    'class="btn btn-small btn-secondary" ' +
+                    'data-batch-receive>' +
+
+                    'Confirmar recepción seleccionada' +
+
+                  '</button>'
+
+                : ''
+            ) +
+
+            (
+              pendingEnable
+
+                ? '<button ' +
+                    'class="btn btn-small btn-success" ' +
+                    'data-batch-enable>' +
+
+                    'Confirmar habilitados seleccionados' +
+
+                  '</button>'
+
+                : ''
+            ) +
+
+          '</div>' +
+
+        '</div>';
+
+    }
+
+
+    return (
+
+      toolbar +
+
+      '<div class="access-row access-heading">' +
+
+        '<div>Recibido</div>' +
+
+        '<div>Sistema</div>' +
+
+        '<div>Estado</div>' +
+
+        '<div>Habilitado</div>' +
+
+      '</div>' +
+
+      '<div class="access-list">' +
+
+        rows +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function selectedSystems(
+    selector
+  ) {
+
+    return [
+      ...document.querySelectorAll(
+        selector + ':checked'
+      )
+    ]
+      .map(
+        input =>
+          input.dataset
+            .system
+      );
+
+  }
+
+
+  async function batchReceive(
+    button
+  ) {
+
+    const systems =
+      selectedSystems(
+        '.batch-receive'
+      );
+
+
+    if (
+      !systems.length
+    ) {
+
+      toast(
+        'Seleccioná al menos un sistema.',
+        true
+      );
+
+      return;
+
+    }
+
+
+    setButtonBusy(
+      button,
+      true,
+      'Confirmando…'
+    );
+
+
+    const inicioCliente =
+      performance.now();
+
+
+    try {
+
+      const response =
+        await server(
+
+          'apiWebConfirmarRecepcionAccesosLote',
+
+          {
+
+            movimiento_id:
+              STATE.detalle
+                .movimiento
+                .movimiento_id,
+
+            sistemas:
+              systems
+
+          }
+
+        );
+
+
+      applyAccessReceiptDelta(
+        response
+      );
+
+
+      STATE.dashboardDirty =
+        true;
+
+
+      STATE.activeDetailTab =
+        'resources';
+
+
+      renderDetail();
+
+
+      const totalMs =
+        Math.round(
+          performance.now() -
+          inicioCliente
+        );
+
+
+      console.info(
+        'V1.7.3 recepción:',
+        {
+          servidor_ms:
+            response.elapsed_ms,
+          total_cliente_ms:
+            totalMs,
+          sistemas:
+            systems.length
+        }
+      );
+
+
+      toast(
+
+        response.procesados +
+
+        (
+          response.procesados === 1
+            ? ' acceso recibido.'
+            : ' accesos recibidos.'
+        )
+
+      );
+
+    } catch (
+      error
+    ) {
+
+      setButtonBusy(
+        button,
+        false
+      );
+
+
+      toast(
+        error.message,
+        true
+      );
+
+    }
+
+  }
+
+
+  async function batchEnable(
+    button
+  ) {
+
+    const systems =
+      selectedSystems(
+        '.batch-enable'
+      );
+
+
+    if (
+      !systems.length
+    ) {
+
+      toast(
+        'Seleccioná al menos un sistema.',
+        true
+      );
+
+      return;
+
+    }
+
+
+    setButtonBusy(
+      button,
+      true,
+      'Confirmando…'
+    );
+
+
+    const inicioCliente =
+      performance.now();
+
+
+    try {
+
+      const response =
+        await server(
+
+          'apiWebConfirmarAccesosHabilitadosLote',
+
+          {
+
+            movimiento_id:
+              STATE.detalle
+                .movimiento
+                .movimiento_id,
+
+            sistemas:
+              systems
+
+          }
+
+        );
+
+
+      applyAccessEnableDelta(
+        response
+      );
+
+
+      STATE.dashboardDirty =
+        true;
+
+
+      STATE.activeDetailTab =
+        'resources';
+
+
+      renderDetail();
+
+
+      const totalMs =
+        Math.round(
+          performance.now() -
+          inicioCliente
+        );
+
+
+      console.info(
+        'V1.7.3 habilitación:',
+        {
+          servidor_ms:
+            response.elapsed_ms,
+          total_cliente_ms:
+            totalMs,
+          sistemas:
+            systems.length
+        }
+      );
+
+
+      toast(
+
+        response.procesados +
+
+        (
+          response.procesados === 1
+            ? ' acceso habilitado.'
+            : ' accesos habilitados.'
+        )
+
+      );
+
+    } catch (
+      error
+    ) {
+
+      setButtonBusy(
+        button,
+        false
+      );
+
+
+      toast(
+        error.message,
+        true
+      );
+
+    }
+
+  }
+
+
+  /* ==========================================================
+     OFFBOARDING ACCESSES
+     ========================================================== */
+
+  function renderOffboardingAccesses(
+    detail
+  ) {
+
+    const accesses =
+      detail.accesos ||
+      [];
+
+
+    if (
+      !accesses.length
+    ) {
+
+      return (
+
+        '<div class="empty">' +
+          'No hay accesos registrados.' +
+        '</div>'
+
+      );
+
+    }
+
+
+    return (
+
+      '<div class="row-list">' +
+
+        accesses
+          .map(
+            access =>
+              renderOffboardingAccessRow(
+                detail.movimiento,
+                access
+              )
+          )
+          .join('') +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function renderOffboardingAccessRow(
+    movement,
+    access
+  ) {
+
+    const system =
+      systemById(
+        access.sistema_id
+      );
+
+
+    let action =
+      '';
+
+
+    if (
+      access.estado !==
+      'REVOCADO'
+    ) {
+
+      if (
+        system &&
+        system.administracion ===
+          'FRANQUICIANTE' &&
+        access.estado ===
+          'BAJA_SOLICITADA'
+      ) {
+
+        action =
+
+          '<button ' +
+            'class="btn btn-small btn-success" ' +
+            'data-confirm-external="' +
+              esc(
+                access.sistema_id
+              ) +
+          '">' +
+
+            'Confirmar revocación' +
+
+          '</button>';
+
+      } else if (
+        system &&
+        system.administracion ===
+          'LOCAL' &&
+        hasRole(
+          'IT',
+          movement.operacion_id
+        )
+      ) {
+
+        action =
+
+          '<button ' +
+            'class="btn btn-small btn-danger" ' +
+            'data-revoke-local="' +
+              esc(
+                access.sistema_id
+              ) +
+          '">' +
+
+            'Revocar acceso' +
+
+          '</button>';
+
+      }
+
+    }
+
+
+    return (
+
+      '<div class="data-row">' +
+
+        '<div class="data-row-main">' +
+
+          '<strong>' +
+
+            esc(
+              system
+                ? system.nombre
+                : access.sistema_id
+            ) +
+
+          '</strong>' +
+
+          '<small>' +
+            'Seguimiento de acceso' +
+          '</small>' +
+
+        '</div>' +
+
+        '<div class="task-actions">' +
+
+          statusBadge(
+            access.estado
+          ) +
+
+          action +
+
+        '</div>' +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  /* ==========================================================
+     ASSETS
+     ========================================================== */
+
+  function renderAssetSection(
+    detail
+  ) {
+
+    const movement =
+      detail.movimiento;
+
+
+    const onboarding =
+      movement.codigo
+        .startsWith(
+          'ONB-'
+        );
+
+
+    const assets =
+      detail.activos ||
+      [];
+
+
+    let addEquipment =
+      '';
+
+
+    if (
+      onboarding &&
+      hasRole(
+        'IT',
+        movement.operacion_id
+      )
+    ) {
+
+      const computerExists =
+        assets.some(
+          asset =>
+
+            asset.estado ===
+              'ASIGNADO' &&
+
+            (
+              asset.tipo_activo ===
+                'LAPTOP' ||
+
+              asset.tipo_activo ===
+                'ESCRITORIO'
+            )
+        );
+
+
+      if (
+        !computerExists
+      ) {
+
+        addEquipment =
+
+          '<button ' +
+            'class="btn btn-small btn-secondary" ' +
+            'data-toggle-equipment>' +
+
+            '+ Registrar equipo' +
+
+          '</button>' +
+
+          '<div ' +
+            'id="equipmentPanel" ' +
+            'class="manual-panel hidden">' +
+
+            '<div class="form-grid">' +
+
+              '<div class="field">' +
+
+                '<label>Tipo</label>' +
+
+                '<select id="assetType">' +
+
+                  '<option value="LAPTOP">Laptop</option>' +
+                  '<option value="ESCRITORIO">Escritorio</option>' +
+
+                '</select>' +
+
+              '</div>' +
+
+              '<div class="field">' +
+
+                '<label>Identificador</label>' +
+
+                '<input id="assetId">' +
+
+              '</div>' +
+
+              '<div class="field">' +
+
+                '<label>Fecha</label>' +
+
+                '<input ' +
+                  'id="assetDate" ' +
+                  'type="date" ' +
+                  'value="' +
+                    todayISO() +
+                '">' +
+
+              '</div>' +
+
+              '<div class="field">' +
+
+                '<label>Descripción</label>' +
+
+                '<input id="assetDescription">' +
+
+              '</div>' +
+
+            '</div>' +
+
+            '<button ' +
+              'class="btn btn-small btn-primary" ' +
+              'style="margin-top:10px" ' +
+              'data-register-equipment>' +
+
+              'Registrar equipo' +
+
+            '</button>' +
+
+          '</div>';
+
+      }
+
+    }
+
+
+    const rows =
+      assets
+        .map(
+          asset => {
+
+            let action =
+              '';
+
+
+            if (
+              !onboarding &&
+              asset.estado ===
+                'ASIGNADO' &&
+              hasRole(
+                'GERENCIA',
+                movement.operacion_id
+              )
+            ) {
+
+              action =
+
+                '<button ' +
+                  'class="btn btn-small btn-success" ' +
+                  'data-return-asset="' +
+                    esc(
+                      asset.asignacion_id
+                    ) +
+                '">' +
+
+                  'Confirmar devolución' +
+
+                '</button>';
+
+            }
+
+
+            return (
+
+              '<div class="data-row">' +
+
+                '<div class="data-row-main">' +
+
+                  '<strong>' +
+                    esc(
+                      asset.identificador
+                    ) +
+                  '</strong>' +
+
+                  '<small>' +
+
+                    esc(
+                      asset.tipo_activo
+                    ) +
+
+                    (
+                      asset.descripcion
+
+                        ? ' · ' +
+                          esc(
+                            asset.descripcion
+                          )
+
+                        : ''
+                    ) +
+
+                  '</small>' +
+
+                '</div>' +
+
+                '<div class="task-actions">' +
+
+                  statusBadge(
+                    asset.estado
+                  ) +
+
+                  action +
+
+                '</div>' +
+
+              '</div>'
+
+            );
+
+          }
+        )
+        .join('');
+
+
+    return (
+
+      addEquipment +
+
+      '<div class="row-list" style="margin-top:10px">' +
+
+        (
+          rows ||
+
+          '<div class="empty">' +
+            'No hay activos registrados.' +
+          '</div>'
+        ) +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  /* ==========================================================
+     NOTES
+     ========================================================== */
+
+  function renderNotesTab(
+    detail
+  ) {
+
+    return (
+
+      '<div class="info-panel">' +
+
+        '<strong>Historial de observaciones</strong>' +
+
+        '<div style="' +
+          'white-space:pre-wrap;' +
+          'margin-top:10px;' +
+          'font-size:13px;' +
+          'line-height:1.5">' +
+
+          esc(
+            detail.movimiento
+              .observaciones ||
+            'Sin observaciones.'
+          ) +
+
+        '</div>' +
+
+      '</div>' +
+
+
+      '<div class="field">' +
+
+        '<label>Nueva observación</label>' +
+
+        '<textarea ' +
+          'id="newObservation" ' +
+          'placeholder="Agregar observación…">' +
+        '</textarea>' +
+
+      '</div>' +
+
+      '<button ' +
+        'class="btn btn-small btn-secondary" ' +
+        'style="margin-top:8px" ' +
+        'data-add-observation>' +
+
+        'Agregar observación' +
+
+      '</button>' +
+
+
+      '<div style="' +
+        'margin-top:22px;' +
+        'padding-top:18px;' +
+        'border-top:1px solid var(--border)">' +
+
+        '<button ' +
+          'class="btn btn-small btn-primary" ' +
+          'data-toggle-manual-task>' +
+
+          '+ Agregar tarea manual' +
+
+        '</button>' +
+
+        '<div ' +
+          'id="manualTaskPanel" ' +
+          'class="manual-panel hidden">' +
+
+          renderManualTaskForm(
+            detail
+          ) +
+
+        '</div>' +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  function renderManualTaskForm(
+    detail
+  ) {
+
+    const operationId =
+      detail.movimiento
+        .operacion_id;
+
+
+    const onboarding =
+      detail.movimiento
+        .codigo
+        .startsWith(
+          'ONB-'
+        );
+
+
+    return (
+
+      '<div class="form-grid">' +
+
+        '<div class="field full">' +
+
+          '<label>Descripción</label>' +
+
+          '<input id="manualDescription">' +
+
+        '</div>' +
+
+        '<div class="field">' +
+
+          '<label>Categoría</label>' +
+
+          '<select id="manualCategory">' +
+
+            '<option value="GESTION_ADMINISTRATIVA">Gestión administrativa</option>' +
+            '<option value="CREDENCIALES">Credenciales</option>' +
+            '<option value="IT">IT</option>' +
+            '<option value="EQUIPAMIENTO">Equipamiento</option>' +
+            '<option value="INDUCCION">Inducción</option>' +
+            '<option value="CAPACITACION">Capacitación</option>' +
+            '<option value="SEGURIDAD">Seguridad</option>' +
+            '<option value="INFORMACION">Información</option>' +
+            '<option value="OTRAS">Otras</option>' +
+
+          '</select>' +
+
+        '</div>' +
+
+        '<div class="field">' +
+
+          '<label>Responsable</label>' +
+
+          '<select id="manualRole" data-manual-role>' +
+
+            '<option value="RRHH">RRHH</option>' +
+            '<option value="IT">IT</option>' +
+            '<option value="GERENCIA">Gerencia</option>' +
+
+          '</select>' +
+
+        '</div>' +
+
+        '<div class="field">' +
+
+          '<label>Usuario responsable</label>' +
+
+          '<select id="manualEmail">' +
+
+            responsibleOptions(
+              operationId,
+              'RRHH'
+            ) +
+
+          '</select>' +
+
+        '</div>' +
+
+        '<div class="field">' +
+
+          '<label>Fecha límite</label>' +
+
+          '<input ' +
+            'id="manualDate" ' +
+            'type="date" ' +
+            'value="' +
+              todayISO() +
+          '">' +
+
+        '</div>' +
+
+        '<div class="field full">' +
+
+          '<div class="checkboxes">' +
+
+            '<label class="check">' +
+
+              '<input ' +
+                'id="manualRequired" ' +
+                'type="checkbox" checked>' +
+
+              '<span>Obligatoria</span>' +
+
+            '</label>' +
+
+            (
+              onboarding
+
+                ? '<label class="check">' +
+
+                    '<input ' +
+                      'id="manualCritical" ' +
+                      'type="checkbox">' +
+
+                    '<span>Crítica para ingreso</span>' +
+
+                  '</label>'
+
+                : ''
+            ) +
+
+          '</div>' +
+
+        '</div>' +
+
+      '</div>' +
+
+      '<button ' +
+        'class="btn btn-small btn-primary" ' +
+        'style="margin-top:10px" ' +
+        'data-add-manual-task>' +
+
+        'Agregar tarea' +
+
+      '</button>'
+
+    );
+
+  }
+
+
+  /* ==========================================================
+     CATALOGS
+     ========================================================== */
+
+  function responsibleOptions(
+    operationId,
+    role
+  ) {
+
+    const list =
+      (
+        STATE.bootstrap
+          .responsables[
+            operationId
+          ] ||
+        {}
+      )[role] ||
+      [];
+
+
+    return list
+      .map(
+        user =>
+
+          '<option value="' +
+            esc(
+              user.email
+            ) +
+          '">' +
+
+            esc(
+              user.nombre
+            ) +
+
+            ' · ' +
+
+            esc(
+              user.email
+            ) +
+
+          '</option>'
+
+      )
+      .join('');
+
+  }
+
+
+  function operationOptions() {
+
+    return STATE.bootstrap
+      .operaciones
+      .map(
+        operation =>
+
+          '<option value="' +
+            esc(
+              operation.operacion_id
+            ) +
+          '">' +
+
+            esc(
+              operation.nombre
+            ) +
+
+          '</option>'
+
+      )
+      .join('');
+
+  }
+
+
+  function departmentOptions() {
+
+    return STATE.bootstrap
+      .departamentos
+      .map(
+        department =>
+
+          '<option value="' +
+            esc(
+              department.codigo
+            ) +
+          '">' +
+
+            esc(
+              department.nombre
+            ) +
+
+          '</option>'
+
+      )
+      .join('');
+
+  }
+
+
+  function positionOptions(
+    departmentId
+  ) {
+
+    return STATE.bootstrap
+      .puestos
+      .filter(
+        position =>
+          position.departamento_id ===
+          departmentId
+      )
+      .map(
+        position =>
+
+          '<option value="' +
+            esc(
+              position.codigo
+            ) +
+          '">' +
+
+            esc(
+              position.nombre
+            ) +
+
+          '</option>'
+
+      )
+      .join('');
+
+  }
+
+
+  function commonResponsibleFields(
+    operationId
+  ) {
+
+    return (
+
+      '<div class="field">' +
+
+        '<label>Responsable RRHH</label>' +
+
+        '<select id="formRRHH">' +
+
+          responsibleOptions(
+            operationId,
+            'RRHH'
+          ) +
+
+        '</select>' +
+
+      '</div>' +
+
+      '<div class="field">' +
+
+        '<label>Responsable IT</label>' +
+
+        '<select id="formIT">' +
+
+          responsibleOptions(
+            operationId,
+            'IT'
+          ) +
+
+        '</select>' +
+
+      '</div>' +
+
+      '<div class="field">' +
+
+        '<label>Jefatura / Gerencia</label>' +
+
+        '<select id="formGerencia">' +
+
+          responsibleOptions(
+            operationId,
+            'GERENCIA'
+          ) +
+
+        '</select>' +
+
+      '</div>'
+
+    );
+
+  }
+
+
+  /* ==========================================================
+     CREATE FORMS
+     ========================================================== */
+
+  function openCreate(
+    type
+  ) {
+
+    if (
+      type ===
+      'ONBOARDING'
+    ) {
+
+      renderCreateOnboarding();
+
+    } else {
+
+      renderCreateOffboarding();
+
+    }
+
+  }
+
+
+  function renderCreateOnboarding() {
+
+    const firstOperation =
+      STATE.bootstrap
+        .operaciones[0];
+
+
+    const firstDepartment =
+      STATE.bootstrap
+        .departamentos[0];
+
+
+    showModal(
+
+      '<div class="modal-header">' +
+
+        '<h3>Nuevo onboarding</h3>' +
+
+        '<button class="btn btn-icon" data-close-modal>✕</button>' +
+
+      '</div>' +
+
+
+      '<div class="modal-body">' +
+
+        '<div class="form-grid">' +
+
+          '<div class="field full">' +
+
+            '<label>Nombre completo</label>' +
+
+            '<input id="formName">' +
+
+          '</div>' +
+
+          '<div class="field">' +
+
+            '<label>Operación</label>' +
+
+            '<select id="formOperation" data-form-operation>' +
+
+              operationOptions() +
+
+            '</select>' +
+
+          '</div>' +
+
+          '<div class="field">' +
+
+            '<label>Fecha de ingreso</label>' +
+
+            '<input id="formDate" type="date">' +
+
+          '</div>' +
+
+          '<div class="field">' +
+
+            '<label>Departamento</label>' +
+
+            '<select id="formDepartment" data-form-department>' +
+
+              departmentOptions() +
+
+            '</select>' +
+
+          '</div>' +
+
+          '<div class="field">' +
+
+            '<label>Puesto</label>' +
+
+            '<select id="formPosition">' +
+
+              positionOptions(
+                firstDepartment
+                  ? firstDepartment.codigo
+                  : ''
+              ) +
+
+            '</select>' +
+
+          '</div>' +
+
+          '<div style="display:contents" id="responsibleFields">' +
+
+            commonResponsibleFields(
+              firstOperation
+                ? firstOperation.operacion_id
+                : ''
+            ) +
+
+          '</div>' +
+
+          '<div class="field full">' +
+
+            '<label>Requisitos técnicos conocidos</label>' +
+
+            '<div class="checkboxes">' +
+
+              techCheck(
+                'REQUIERE_DOMINIO',
+                'Dominio'
+              ) +
+
+              techCheck(
+                'REQUIERE_IMPRESORA',
+                'Impresora'
+              ) +
+
+              techCheck(
+                'REQUIERE_EXTENSION',
+                'Extensión'
+              ) +
+
+              techCheck(
+                'REQUIERE_IVENTAS',
+                'iVentas'
+              ) +
+
+            '</div>' +
+
+          '</div>' +
+
+          '<div class="field full">' +
+
+            '<label>Observaciones</label>' +
+
+            '<textarea id="formNotes"></textarea>' +
+
+          '</div>' +
+
+        '</div>' +
+
+      '</div>' +
+
+
+      '<div class="modal-footer">' +
+
+        '<button class="btn btn-secondary" data-close-modal>' +
+          'Cancelar' +
+        '</button>' +
+
+        '<button class="btn btn-primary" data-submit-onboarding>' +
+          'Crear onboarding' +
+        '</button>' +
+
+      '</div>',
+
+      true
+
+    );
+
+  }
+
+
+  function renderCreateOffboarding() {
+
+    const firstOperation =
+      STATE.bootstrap
+        .operaciones[0];
+
+
+    const firstDepartment =
+      STATE.bootstrap
+        .departamentos[0];
+
+
+    showModal(
+
+      '<div class="modal-header">' +
+
+        '<h3>Nuevo offboarding</h3>' +
+
+        '<button class="btn btn-icon" data-close-modal>✕</button>' +
+
+      '</div>' +
+
+
+      '<div class="modal-body">' +
+
+        '<div class="detail-tabs">' +
+
+          '<button class="detail-tab active" data-off-mode="existing">' +
+            'Empleado registrado' +
+          '</button>' +
+
+          '<button class="detail-tab" data-off-mode="legacy">' +
+            'Empleado antiguo / no registrado' +
+          '</button>' +
+
+        '</div>' +
+
+
+        '<div id="offExisting">' +
+
+          '<div class="field">' +
+
+            '<label>Empleado</label>' +
+
+            '<select id="offPerson">' +
+
+              '<option value="">Seleccionar…</option>' +
+
+              STATE.personasActivas
+                .map(
+                  person =>
+
+                    '<option value="' +
+                      esc(
+                        person.persona_id
+                      ) +
+                    '">' +
+
+                      esc(
+                        person.nombre_completo
+                      ) +
+
+                      ' · ' +
+
+                      esc(
+                        operationName(
+                          person.operacion_id
+                        )
+                      ) +
+
+                    '</option>'
+
+                )
+                .join('') +
+
+            '</select>' +
+
+          '</div>' +
+
+        '</div>' +
+
+
+        '<div id="offLegacy" class="hidden">' +
+
+          '<div class="form-grid">' +
+
+            '<div class="field">' +
+
+              '<label>Nombre completo</label>' +
+
+              '<input id="offLegacyName">' +
+
+            '</div>' +
+
+            '<div class="field">' +
+
+              '<label>Correo corporativo</label>' +
+
+              '<input id="offLegacyEmail">' +
+
+            '</div>' +
+
+          '</div>' +
+
+        '</div>' +
+
+
+        '<div class="form-grid" style="margin-top:14px">' +
+
+          '<div class="field">' +
+
+            '<label>Operación</label>' +
+
+            '<select id="offOperation" data-off-operation>' +
+
+              operationOptions() +
+
+            '</select>' +
+
+          '</div>' +
+
+          '<div class="field">' +
+
+            '<label>Fecha efectiva de salida</label>' +
+
+            '<input ' +
+              'id="offDate" ' +
+              'type="date" ' +
+              'value="' +
+                todayISO() +
+            '">' +
+
+          '</div>' +
+
+          '<div class="field">' +
+
+            '<label>Departamento</label>' +
+
+            '<select id="offDepartment" data-off-department>' +
+
+              departmentOptions() +
+
+            '</select>' +
+
+          '</div>' +
+
+          '<div class="field">' +
+
+            '<label>Puesto</label>' +
+
+            '<select id="offPosition">' +
+
+              positionOptions(
+                firstDepartment
+                  ? firstDepartment.codigo
+                  : ''
+              ) +
+
+            '</select>' +
+
+          '</div>' +
+
+          '<div style="display:contents" id="offResponsibleFields">' +
+
+            commonResponsibleFields(
+              firstOperation
+                ? firstOperation.operacion_id
+                : ''
+            )
+              .replace(
+                /formRRHH/g,
+                'offRRHH'
+              )
+              .replace(
+                /formIT/g,
+                'offIT'
+              )
+              .replace(
+                /formGerencia/g,
+                'offGerencia'
+              ) +
+
+          '</div>' +
+
+          '<div id="offVariableResponsible" class="field hidden">' +
+
+            '<label>Responsable de baja externa</label>' +
+
+            '<select id="offExternalRole">' +
+
+              '<option value="RRHH">RRHH</option>' +
+              '<option value="GERENCIA">Gerencia</option>' +
+
+            '</select>' +
+
+          '</div>' +
+
+          '<div class="field full">' +
+
+            '<label>Contexto conocido</label>' +
+
+            '<div class="checkboxes">' +
+
+              '<label class="check">' +
+
+                '<input id="offExtension" type="checkbox">' +
+
+                '<span>Extensión telefónica</span>' +
+
+              '</label>' +
+
+              '<label class="check">' +
+
+                '<input id="offDrive" type="checkbox">' +
+
+                '<span>Datos en Drive</span>' +
+
+              '</label>' +
+
+              '<label class="check">' +
+
+                '<input id="offTransfer" type="checkbox">' +
+
+                '<span>Transferir información</span>' +
+
+              '</label>' +
+
+              '<label class="check">' +
+
+                '<input id="offHasComputer" type="checkbox">' +
+
+                '<span>Computadora conocida</span>' +
+
+              '</label>' +
+
+            '</div>' +
+
+          '</div>' +
+
+          '<div id="legacyAccesses" class="field full hidden">' +
+
+            '<label>Accesos conocidos</label>' +
+
+            '<div class="checkboxes">' +
+
+              STATE.bootstrap
+                .sistemas
+                .map(
+                  system =>
+
+                    '<label class="check">' +
+
+                      '<input ' +
+                        'type="checkbox" ' +
+                        'class="legacy-access" ' +
+                        'value="' +
+                          esc(
+                            system.sistema_id
+                          ) +
+                      '">' +
+
+                      '<span>' +
+                        esc(
+                          system.nombre
+                        ) +
+                      '</span>' +
+
+                    '</label>'
+
+                )
+                .join('') +
+
+            '</div>' +
+
+          '</div>' +
+
+          '<div id="offComputerFields" class="field full hidden">' +
+
+            '<div class="form-grid">' +
+
+              '<div class="field">' +
+
+                '<label>Tipo</label>' +
+
+                '<select id="offComputerType">' +
+
+                  '<option value="LAPTOP">Laptop</option>' +
+                  '<option value="ESCRITORIO">Escritorio</option>' +
+
+                '</select>' +
+
+              '</div>' +
+
+              '<div class="field">' +
+
+                '<label>Identificador</label>' +
+
+                '<input id="offComputerId">' +
+
+              '</div>' +
+
+              '<div class="field full">' +
+
+                '<label>Descripción</label>' +
+
+                '<input id="offComputerDescription">' +
+
+              '</div>' +
+
+            '</div>' +
+
+          '</div>' +
+
+          '<div class="field full">' +
+
+            '<label>Observaciones</label>' +
+
+            '<textarea id="offNotes"></textarea>' +
+
+          '</div>' +
+
+        '</div>' +
+
+      '</div>' +
+
+
+      '<div class="modal-footer">' +
+
+        '<button class="btn btn-secondary" data-close-modal>' +
+          'Cancelar' +
+        '</button>' +
+
+        '<button class="btn btn-primary" data-submit-offboarding>' +
+          'Crear offboarding' +
+        '</button>' +
+
+      '</div>',
+
+      true
+
+    );
+
+
+    updateOffVariableResponsible();
+
+  }
+
+
+  /* ==========================================================
+     FORM HELPERS
+     ========================================================== */
+
+  function updateResponsibleFields(
+    operationId,
+    prefix
+  ) {
+
+    const rrhh =
+      document.getElementById(
+        prefix === 'off'
+          ? 'offRRHH'
+          : 'formRRHH'
+      );
+
+
+    const it =
+      document.getElementById(
+        prefix === 'off'
+          ? 'offIT'
+          : 'formIT'
+      );
+
+
+    const manager =
+      document.getElementById(
+        prefix === 'off'
+          ? 'offGerencia'
+          : 'formGerencia'
+      );
+
+
+    if (rrhh) {
+
+      rrhh.innerHTML =
+        responsibleOptions(
+          operationId,
+          'RRHH'
+        );
+
+    }
+
+
+    if (it) {
+
+      it.innerHTML =
+        responsibleOptions(
+          operationId,
+          'IT'
+        );
+
+    }
+
+
+    if (manager) {
+
+      manager.innerHTML =
+        responsibleOptions(
+          operationId,
+          'GERENCIA'
+        );
+
+    }
+
+  }
+
+
+  function updatePositions(
+    departmentId,
+    selectId
+  ) {
+
+    const select =
+      document.getElementById(
+        selectId
+      );
+
+
+    if (!select) {
+      return;
+    }
+
+
+    select.innerHTML =
+      positionOptions(
+        departmentId
+      );
+
+  }
+
+
+  function updateOffVariableResponsible() {
+
+    const operation =
+      document.getElementById(
+        'offOperation'
+      );
+
+
+    const target =
+      document.getElementById(
+        'offVariableResponsible'
+      );
+
+
+    if (
+      !operation ||
+      !target
+    ) {
+      return;
+    }
+
+
+    target.classList
+      .toggle(
+
+        'hidden',
+
+        !STATE.bootstrap
+          .operaciones_baja_variable
+          .includes(
+            operation.value
+          )
+
+      );
+
+  }
+
+
+  function fillExistingPerson(
+    id
+  ) {
+
+    const person =
+      STATE.personasActivas
+        .find(
+          item =>
+            item.persona_id ===
+            id
+        );
+
+
+    if (!person) {
+      return;
+    }
+
+
+    document
+      .getElementById(
+        'offOperation'
+      )
+      .value =
+        person.operacion_id;
+
+
+    document
+      .getElementById(
+        'offDepartment'
+      )
+      .value =
+        person.departamento_id;
+
+
+    updatePositions(
+      person.departamento_id,
+      'offPosition'
+    );
+
+
+    document
+      .getElementById(
+        'offPosition'
+      )
+      .value =
+        person.puesto_id;
+
+
+    updateResponsibleFields(
+      person.operacion_id,
+      'off'
+    );
+
+
+    updateOffVariableResponsible();
+
+  }
+
+
+  /* ==========================================================
+     CREATE
+     ========================================================== */
+
+  async function submitOnboarding(
+    button
+  ) {
+
+    setButtonBusy(
+      button,
+      true,
+      'Creando…'
+    );
+
+
+    const conditions = {
+
+      EQUIPO_ASIGNADO:
+        false,
+
+      RECURSO_ASIGNADO:
+        false,
+
+      REQUIERE_DOMINIO:
+        false,
+
+      REQUIERE_IMPRESORA:
+        false,
+
+      REQUIERE_EXTENSION:
+        false,
+
+      REQUIERE_IVENTAS:
+        false
+
+    };
+
+
+    document
+      .querySelectorAll(
+        '.technical-condition:checked'
+      )
+      .forEach(
+        input => {
+
+          conditions[
+            input.value
+          ] = true;
+
+        }
+      );
+
+
+    const data = {
+
+      nombre_completo:
+        document
+          .getElementById(
+            'formName'
+          ).value,
+
+      operacion_id:
+        document
+          .getElementById(
+            'formOperation'
+          ).value,
+
+      departamento_id:
+        document
+          .getElementById(
+            'formDepartment'
+          ).value,
+
+      puesto_id:
+        document
+          .getElementById(
+            'formPosition'
+          ).value,
+
+      fecha_ingreso:
+        document
+          .getElementById(
+            'formDate'
+          ).value,
+
+      rrhh_email:
+        document
+          .getElementById(
+            'formRRHH'
+          ).value,
+
+      it_email:
+        document
+          .getElementById(
+            'formIT'
+          ).value,
+
+      jefatura_email:
+        document
+          .getElementById(
+            'formGerencia'
+          ).value,
+
+      observaciones:
+        document
+          .getElementById(
+            'formNotes'
+          ).value,
+
+      condiciones:
+        conditions
+
+    };
+
+
+    try {
+
+      const response =
+        await server(
+          'apiWebCrearOnboarding',
+          data
+        );
+
+
+      STATE.dashboardDirty =
+        true;
+
+
+      document
+        .getElementById(
+          'modalRoot'
+        )
+        .innerHTML =
+          '';
+
+
+      await refreshDashboard();
+
+
+      toast(
+        'Onboarding ' +
+        response.creado.codigo +
+        ' creado.'
+      );
+
+
+      await openMovement(
+        response.creado
+          .movimiento_id
+      );
+
+    } catch (
+      error
+    ) {
+
+      setButtonBusy(
+        button,
+        false
+      );
+
+
+      toast(
+        error.message,
+        true
+      );
+
+    }
+
+  }
+
+
+  function currentOffMode() {
+
+    const active =
+      document.querySelector(
+        '.detail-tab.active[data-off-mode]'
+      );
+
+
+    return active
+      ? active.dataset.offMode
+      : 'existing';
+
+  }
+
+
+  async function submitOffboarding(
+    button
+  ) {
+
+    setButtonBusy(
+      button,
+      true,
+      'Creando…'
+    );
+
+
+    const mode =
+      currentOffMode();
+
+
+    const operationId =
+      document
+        .getElementById(
+          'offOperation'
+        ).value;
+
+
+    const data = {
+
+      operacion_id:
+        operationId,
+
+      departamento_id:
+        document
+          .getElementById(
+            'offDepartment'
+          ).value,
+
+      puesto_id:
+        document
+          .getElementById(
+            'offPosition'
+          ).value,
+
+      fecha_salida:
+        document
+          .getElementById(
+            'offDate'
+          ).value,
+
+      rrhh_email:
+        document
+          .getElementById(
+            'offRRHH'
+          ).value,
+
+      it_email:
+        document
+          .getElementById(
+            'offIT'
+          ).value,
+
+      jefatura_email:
+        document
+          .getElementById(
+            'offGerencia'
+          ).value,
+
+      observaciones:
+        document
+          .getElementById(
+            'offNotes'
+          ).value,
+
+      contexto: {
+
+        extension_asignada:
+          document
+            .getElementById(
+              'offExtension'
+            ).checked,
+
+        tiene_datos_drive:
+          document
+            .getElementById(
+              'offDrive'
+            ).checked,
+
+        informacion_a_transferir:
+          document
+            .getElementById(
+              'offTransfer'
+            ).checked
+
+      },
+
+      accesos_conocidos:
+        [],
+
+      activos_conocidos:
+        []
+
+    };
+
+
+    if (
+      STATE.bootstrap
+        .operaciones_baja_variable
+        .includes(
+          operationId
+        )
+    ) {
+
+      data
+        .responsable_baja_externa_rol =
+          document
+            .getElementById(
+              'offExternalRole'
+            ).value;
+
+    }
+
+
+    if (
+      mode ===
+      'existing'
+    ) {
+
+      data.persona_id =
+        document
+          .getElementById(
+            'offPerson'
+          ).value;
+
+
+      if (
+        !data.persona_id
+      ) {
+
+        setButtonBusy(
+          button,
+          false
+        );
+
+
+        toast(
+          'Seleccioná un empleado.',
+          true
+        );
+
+
+        return;
+
+      }
+
+    } else {
+
+      data.nombre_completo =
+        document
+          .getElementById(
+            'offLegacyName'
+          ).value;
+
+
+      data.correo_corporativo =
+        document
+          .getElementById(
+            'offLegacyEmail'
+          ).value;
+
+
+      document
+        .querySelectorAll(
+          '.legacy-access:checked'
+        )
+        .forEach(
+          input => {
+
+            data.accesos_conocidos
+              .push({
+
+                sistema_id:
+                  input.value,
+
+                usuario_sistema:
+                  '',
+
+                estado:
+                  'HABILITADO'
+
+              });
+
+          }
+        );
+
+
+      if (
+        document
+          .getElementById(
+            'offHasComputer'
+          ).checked
+      ) {
+
+        data.activos_conocidos
+          .push({
+
+            tipo_activo:
+              document
+                .getElementById(
+                  'offComputerType'
+                ).value,
+
+            identificador:
+              document
+                .getElementById(
+                  'offComputerId'
+                ).value,
+
+            descripcion:
+              document
+                .getElementById(
+                  'offComputerDescription'
+                ).value
+
+          });
+
+      }
+
+    }
+
+
+    try {
+
+      const response =
+        await server(
+          'apiWebCrearOffboarding',
+          data
+        );
+
+
+      STATE.dashboardDirty =
+        true;
+
+
+      document
+        .getElementById(
+          'modalRoot'
+        )
+        .innerHTML =
+          '';
+
+
+      await refreshDashboard();
+
+
+      toast(
+        'Offboarding ' +
+        response.creado.codigo +
+        ' creado.'
+      );
+
+
+      await openMovement(
+        response.creado
+          .movimiento_id
+      );
+
+    } catch (
+      error
+    ) {
+
+      setButtonBusy(
+        button,
+        false
+      );
+
+
+      toast(
+        error.message,
+        true
+      );
+
+    }
+
+  }
+
+
+  /* ==========================================================
+     DETAIL ACTION
+     ========================================================== */
+
+  async function detailAction(
+    button,
+    functionName,
+    data,
+    busyText,
+    successText
+  ) {
+
+    setButtonBusy(
+      button,
+      true,
+      busyText
+    );
+
+
+    try {
+
+      const response =
+        await server(
+          functionName,
+          data
+        );
+
+
+      STATE.detalle =
+        response.detalle;
+
+
+      STATE.dashboardDirty =
+        true;
+
+
+      renderDetail();
+
+
+      toast(
+        successText
+      );
+
+    } catch (
+      error
+    ) {
+
+      setButtonBusy(
+        button,
+        false
+      );
+
+
+      toast(
+        error.message,
+        true
+      );
+
+    }
+
+  }
+
+
+  async function saveTicket(
+    button
+  ) {
+
+    await detailAction(
+
+      button,
+
+      'apiWebRegistrarTicket',
+
+      {
+
+        movimiento_id:
+          STATE.detalle
+            .movimiento
+            .movimiento_id,
+
+        referencia:
+          document
+            .getElementById(
+              'ticketReference'
+            ).value
+
+      },
+
+      'Registrando…',
+
+      'Solicitud registrada.'
+
+    );
+
+  }
+
+
+  async function activateTech(
+    button
+  ) {
+
+    const conditions =
+      [
+        ...document.querySelectorAll(
+          '.technical-condition:checked'
+        )
+      ]
+        .map(
+          input =>
+            input.value
+        );
+
+
+    if (
+      !conditions.length
+    ) {
+
+      toast(
+        'Seleccioná al menos un requisito.',
+        true
+      );
+
+      return;
+
+    }
+
+
+    await detailAction(
+
+      button,
+
+      'apiWebActivarRequisitosTecnicos',
+
+      {
+
+        movimiento_id:
+          STATE.detalle
+            .movimiento
+            .movimiento_id,
+
+        condiciones:
+          conditions
+
+      },
+
+      'Agregando…',
+
+      'Requisitos procesados.'
+
+    );
+
+  }
+
+
+  async function registerEquipment(
+    button
+  ) {
+
+    await detailAction(
+
+      button,
+
+      'apiWebRegistrarEquipo',
+
+      {
+
+        movimiento_id:
+          STATE.detalle
+            .movimiento
+            .movimiento_id,
+
+        tipo_activo:
+          document
+            .getElementById(
+              'assetType'
+            ).value,
+
+        identificador:
+          document
+            .getElementById(
+              'assetId'
+            ).value,
+
+        descripcion:
+          document
+            .getElementById(
+              'assetDescription'
+            ).value,
+
+        fecha_asignacion:
+          document
+            .getElementById(
+              'assetDate'
+            ).value
+
+      },
+
+      'Registrando…',
+
+      'Equipo registrado.'
+
+    );
+
+  }
+
+
+  async function requestOffboarding(
+    button
+  ) {
+
+    await detailAction(
+
+      button,
+
+      'apiWebRegistrarSolicitudBajaExterna',
+
+      {
+
+        movimiento_id:
+          STATE.detalle
+            .movimiento
+            .movimiento_id,
+
+        referencia:
+          document
+            .getElementById(
+              'offTicketReference'
+            ).value
+
+      },
+
+      'Registrando…',
+
+      'Solicitud de baja registrada.'
+
+    );
+
+  }
+
+
+  async function confirmExternal(
+    button,
+    systemId
+  ) {
+
+    await detailAction(
+
+      button,
+
+      'apiWebConfirmarRevocacionExterna',
+
+      {
+
+        movimiento_id:
+          STATE.detalle
+            .movimiento
+            .movimiento_id,
+
+        sistema_id:
+          systemId
+
+      },
+
+      'Confirmando…',
+
+      'Revocación confirmada.'
+
+    );
+
+  }
+
+
+  async function revokeLocal(
+    button,
+    systemId
+  ) {
+
+    await detailAction(
+
+      button,
+
+      'apiWebRevocarAccesoLocal',
+
+      {
+
+        movimiento_id:
+          STATE.detalle
+            .movimiento
+            .movimiento_id,
+
+        sistema_id:
+          systemId
+
+      },
+
+      'Revocando…',
+
+      'Acceso revocado.'
+
+    );
+
+  }
+
+
+  async function returnAsset(
+    button,
+    assetId
+  ) {
+
+    if (
+      !confirm(
+        '¿Confirmar devolución del activo?'
+      )
+    ) {
+
+      return;
+
+    }
+
+
+    await detailAction(
+
+      button,
+
+      'apiWebConfirmarDevolucionActivo',
+
+      {
+
+        movimiento_id:
+          STATE.detalle
+            .movimiento
+            .movimiento_id,
+
+        asignacion_id:
+          assetId
+
+      },
+
+      'Confirmando…',
+
+      'Devolución registrada.'
+
+    );
+
+  }
+
+
+  async function addObservation(
+    button
+  ) {
+
+    const text =
+      document
+        .getElementById(
+          'newObservation'
+        ).value;
+
+
+    if (
+      !text.trim()
+    ) {
+
+      return;
+
+    }
+
+
+    await detailAction(
+
+      button,
+
+      'apiWebAgregarObservacionMovimiento',
+
+      {
+
+        movimiento_id:
+          STATE.detalle
+            .movimiento
+            .movimiento_id,
+
+        observacion:
+          text
+
+      },
+
+      'Guardando…',
+
+      'Observación agregada.'
+
+    );
+
+  }
+
+
+  async function addManualTask(
+    button
+  ) {
+
+    const movement =
+      STATE.detalle
+        .movimiento;
+
+
+    const critical =
+      document.getElementById(
+        'manualCritical'
+      );
+
+
+    await detailAction(
+
+      button,
+
+      'apiWebAgregarTareaManual',
+
+      {
+
+        movimiento_id:
+          movement.movimiento_id,
+
+        descripcion:
+          document
+            .getElementById(
+              'manualDescription'
+            ).value,
+
+        categoria:
+          document
+            .getElementById(
+              'manualCategory'
+            ).value,
+
+        responsable_rol:
+          document
+            .getElementById(
+              'manualRole'
+            ).value,
+
+        responsable_email:
+          document
+            .getElementById(
+              'manualEmail'
+            ).value,
+
+        fecha_limite:
+          document
+            .getElementById(
+              'manualDate'
+            ).value,
+
+        obligatoria:
+          document
+            .getElementById(
+              'manualRequired'
+            ).checked,
+
+        critica_preingreso:
+          critical
+            ? critical.checked
+            : false,
+
+        sistema_id:
+          '',
+
+        observaciones:
+          ''
+
+      },
+
+      'Agregando…',
+
+      'Tarea manual agregada.'
+
+    );
+
+  }
+
+
+  async function changeTask(
+    button,
+    taskId,
+    state
+  ) {
+
+    const task =
+      STATE.detalle
+        .tareas
+        .find(
+          item =>
+            item.tarea_id ===
+            taskId
+        );
+
+
+    if (
+      !task
+    ) {
+      return;
+    }
+
+
+    if (
+      structuredTaskType(
+        task
+      )
+    ) {
+
+      toast(
+        'Esta tarea se resuelve desde su acción correspondiente.',
+        true
+      );
+
+      return;
+
+    }
+
+
+    let reason =
+      '';
+
+
+    if (
+      state ===
+      'BLOQUEADA'
+    ) {
+
+      reason =
+        prompt(
+          'Motivo del bloqueo:'
+        ) ||
+        '';
+
+    }
+
+
+    if (
+      state ===
+      'NO_APLICA'
+    ) {
+
+      reason =
+        prompt(
+          '¿Por qué no aplica?'
+        ) ||
+        '';
+
+    }
+
+
+    if (
+      state ===
+      'PENDIENTE'
+    ) {
+
+      reason =
+        prompt(
+          'Motivo de reapertura:'
+        ) ||
+        '';
+
+    }
+
+
+    if (
+      [
+        'BLOQUEADA',
+        'NO_APLICA',
+        'PENDIENTE'
+      ].includes(
+        state
+      ) &&
+      !reason.trim()
+    ) {
+
+      return;
+
+    }
+
+
+    await detailAction(
+
+      button,
+
+      'apiWebCambiarEstadoTarea',
+
+      {
+
+        tarea_id:
+          taskId,
+
+        estado:
+          state,
+
+        motivo:
+          reason,
+
+        observaciones:
+          ''
+
+      },
+
+      'Guardando…',
+
+      'Tarea actualizada.'
+
+    );
+
+  }
+
+
+  /* ==========================================================
+     EVENTS
+     ========================================================== */
+
+  document.addEventListener(
+    'click',
+    async event => {
+
+      const target =
+        event.target;
+
+
+      const open =
+        target.closest(
+          '[data-open-movement]'
+        );
+
+
+      if (
+        open
+      ) {
+
+        await openMovement(
+          open.dataset
+            .openMovement
+        );
+
+        return;
+
+      }
+
+
+      const create =
+        target.closest(
+          '[data-create]'
+        );
+
+
+      if (
+        create
+      ) {
+
+        openCreate(
+          create.dataset
+            .create
+        );
+
+        return;
+
+      }
+
+
+      const close =
+        target.closest(
+          '[data-close-modal]'
+        );
+
+
+      if (
+        close
+      ) {
+
+        await closeModal();
+
+        return;
+
+      }
+
+
+      const tab =
+        target.closest(
+          '[data-detail-tab]'
+        );
+
+
+      if (
+        tab
+      ) {
+
+        STATE.activeDetailTab =
+          tab.dataset
+            .detailTab;
+
+
+        renderDetail();
+
+        return;
+
+      }
+
+
+      const taskButton =
+        target.closest(
+          '[data-task-id]'
+        );
+
+
+      if (
+        taskButton
+      ) {
+
+        await changeTask(
+
+          taskButton,
+
+          taskButton.dataset
+            .taskId,
+
+          taskButton.dataset
+            .taskState
+
+        );
+
+        return;
+
+      }
+
+
+      const submitOn =
+        target.closest(
+          '[data-submit-onboarding]'
+        );
+
+
+      if (
+        submitOn
+      ) {
+
+        await submitOnboarding(
+          submitOn
+        );
+
+        return;
+
+      }
+
+
+      const submitOff =
+        target.closest(
+          '[data-submit-offboarding]'
+        );
+
+
+      if (
+        submitOff
+      ) {
+
+        await submitOffboarding(
+          submitOff
+        );
+
+        return;
+
+      }
+
+
+      const ticket =
+        target.closest(
+          '[data-save-ticket]'
+        );
+
+
+      if (
+        ticket
+      ) {
+
+        await saveTicket(
+          ticket
+        );
+
+        return;
+
+      }
+
+
+      const receive =
+        target.closest(
+          '[data-batch-receive]'
+        );
+
+
+      if (
+        receive
+      ) {
+
+        await batchReceive(
+          receive
+        );
+
+        return;
+
+      }
+
+
+      const enable =
+        target.closest(
+          '[data-batch-enable]'
+        );
+
+
+      if (
+        enable
+      ) {
+
+        await batchEnable(
+          enable
+        );
+
+        return;
+
+      }
+
+
+      const technical =
+        target.closest(
+          '[data-activate-tech]'
+        );
+
+
+      if (
+        technical
+      ) {
+
+        await activateTech(
+          technical
+        );
+
+        return;
+
+      }
+
+
+      const toggleEquipment =
+        target.closest(
+          '[data-toggle-equipment]'
+        );
+
+
+      if (
+        toggleEquipment
+      ) {
+
+        document
+          .getElementById(
+            'equipmentPanel'
+          )
+          .classList
+          .toggle(
+            'hidden'
+          );
+
+        return;
+
+      }
+
+
+      const register =
+        target.closest(
+          '[data-register-equipment]'
+        );
+
+
+      if (
+        register
+      ) {
+
+        await registerEquipment(
+          register
+        );
+
+        return;
+
+      }
+
+
+      const requestOff =
+        target.closest(
+          '[data-request-offboarding]'
+        );
+
+
+      if (
+        requestOff
+      ) {
+
+        await requestOffboarding(
+          requestOff
+        );
+
+        return;
+
+      }
+
+
+      const external =
+        target.closest(
+          '[data-confirm-external]'
+        );
+
+
+      if (
+        external
+      ) {
+
+        await confirmExternal(
+
+          external,
+
+          external.dataset
+            .confirmExternal
+
+        );
+
+        return;
+
+      }
+
+
+      const local =
+        target.closest(
+          '[data-revoke-local]'
+        );
+
+
+      if (
+        local
+      ) {
+
+        await revokeLocal(
+
+          local,
+
+          local.dataset
+            .revokeLocal
+
+        );
+
+        return;
+
+      }
+
+
+      const asset =
+        target.closest(
+          '[data-return-asset]'
+        );
+
+
+      if (
+        asset
+      ) {
+
+        await returnAsset(
+
+          asset,
+
+          asset.dataset
+            .returnAsset
+
+        );
+
+        return;
+
+      }
+
+
+      const observation =
+        target.closest(
+          '[data-add-observation]'
+        );
+
+
+      if (
+        observation
+      ) {
+
+        await addObservation(
+          observation
+        );
+
+        return;
+
+      }
+
+
+      const toggleManual =
+        target.closest(
+          '[data-toggle-manual-task]'
+        );
+
+
+      if (
+        toggleManual
+      ) {
+
+        document
+          .getElementById(
+            'manualTaskPanel'
+          )
+          .classList
+          .toggle(
+            'hidden'
+          );
+
+        return;
+
+      }
+
+
+      const manual =
+        target.closest(
+          '[data-add-manual-task]'
+        );
+
+
+      if (
+        manual
+      ) {
+
+        await addManualTask(
+          manual
+        );
+
+        return;
+
+      }
+
+
+      const offMode =
+        target.closest(
+          '[data-off-mode]'
+        );
+
+
+      if (
+        offMode
+      ) {
+
+        document
+          .querySelectorAll(
+            '[data-off-mode]'
+          )
+          .forEach(
+            item =>
+              item.classList
+                .remove(
+                  'active'
+                )
+          );
+
+
+        offMode.classList
+          .add(
+            'active'
+          );
+
+
+        const legacy =
+
+          offMode.dataset
+            .offMode ===
+          'legacy';
+
+
+        document
+          .getElementById(
+            'offExisting'
+          )
+          .classList
+          .toggle(
+            'hidden',
+            legacy
+          );
+
+
+        document
+          .getElementById(
+            'offLegacy'
+          )
+          .classList
+          .toggle(
+            'hidden',
+            !legacy
+          );
+
+
+        document
+          .getElementById(
+            'legacyAccesses'
+          )
+          .classList
+          .toggle(
+            'hidden',
+            !legacy
+          );
+
+      }
+
+    }
+  );
+
+
+  document.addEventListener(
+    'change',
+    event => {
+
+      const target =
+        event.target;
+
+
+      if (
+        target.matches(
+          '[data-form-operation]'
+        )
+      ) {
+
+        updateResponsibleFields(
+          target.value,
+          'form'
+        );
+
+      }
+
+
+      if (
+        target.matches(
+          '[data-form-department]'
+        )
+      ) {
+
+        updatePositions(
+          target.value,
+          'formPosition'
+        );
+
+      }
+
+
+      if (
+        target.matches(
+          '[data-off-operation]'
+        )
+      ) {
+
+        updateResponsibleFields(
+          target.value,
+          'off'
+        );
+
+
+        updateOffVariableResponsible();
+
+      }
+
+
+      if (
+        target.matches(
+          '[data-off-department]'
+        )
+      ) {
+
+        updatePositions(
+          target.value,
+          'offPosition'
+        );
+
+      }
+
+
+      if (
+        target.id ===
+        'offPerson'
+      ) {
+
+        fillExistingPerson(
+          target.value
+        );
+
+      }
+
+
+      if (
+        target.id ===
+        'offHasComputer'
+      ) {
+
+        document
+          .getElementById(
+            'offComputerFields'
+          )
+          .classList
+          .toggle(
+            'hidden',
+            !target.checked
+          );
+
+      }
+
+
+      if (
+        target.matches(
+          '[data-manual-role]'
+        )
+      ) {
+
+        document
+          .getElementById(
+            'manualEmail'
+          )
+          .innerHTML =
+            responsibleOptions(
+
+              STATE.detalle
+                .movimiento
+                .operacion_id,
+
+              target.value
+
+            );
+
+      }
+
+    }
+  );
+
+
+  /* ==========================================================
+     HEADER EVENTS
+     ========================================================== */
+
+  document
+    .getElementById(
+      'refreshBtn'
+    )
+    .addEventListener(
+      'click',
+      async event => {
+
+        setButtonBusy(
+          event.currentTarget,
+          true,
+          '…'
+        );
+
+
+        try {
+
+          await refreshDashboard();
+
+        } catch (
+          error
+        ) {
+
+          toast(
+            error.message,
+            true
+          );
+
+        } finally {
+
+          setButtonBusy(
+            event.currentTarget,
+            false
+          );
+
+        }
+
+      }
+    );
+
+
+  document
+    .getElementById(
+      'filterOperation'
+    )
+    .addEventListener(
+      'change',
+      event => {
+
+        STATE.filtroOperacion =
+          event.target.value;
+
+
+        renderMovements();
+
+      }
+    );
+
+
+  document
+    .getElementById(
+      'filterType'
+    )
+    .addEventListener(
+      'change',
+      event => {
+
+        STATE.filtroTipo =
+          event.target.value;
+
+
+        renderMovements();
+
+      }
+    );
+
+
+  /* ==========================================================
+     FATAL
+     ========================================================== */
+
+  function showFatal(
+    message
+  ) {
+
+    document.body.innerHTML =
+
+      '<div class="error-screen">' +
+
+        '<h2>No se pudo abrir la aplicación</h2>' +
+
+        '<p>' +
+          esc(
+            message
+          ) +
+        '</p>' +
+
+        '<p style="color:#667085">' +
+          'Verificá que tu cuenta esté registrada y tenga permisos.' +
+        '</p>' +
+
+      '</div>';
+
+  }
+
+
+  start();
+
+</script>
+
+</body>
+</html>

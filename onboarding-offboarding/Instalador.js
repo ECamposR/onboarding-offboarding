@@ -1,0 +1,1793 @@
+
+/**
+ * ============================================================
+ * ONBOARDING / OFFBOARDING
+ * INSTALADOR DE BASE DE DATOS
+ * Versión: 1.1.0
+ * ============================================================
+ *
+ * Ejecutar desde Apps Script vinculado a un Spreadsheet vacío.
+ *
+ * Función de instalación:
+ * instalarBaseDatos()
+ *
+ * Función de verificación:
+ * verificarInstalacion()
+ *
+ * IMPORTANTE:
+ * - No almacena contraseñas ni credenciales.
+ * - No utiliza integraciones externas.
+ * - No elimina datos existentes.
+ * - No duplica registros al ejecutarse nuevamente.
+ * - No crea movimientos ni empleados ficticios.
+ */
+
+const DB_VERSION = '1.1.0';
+
+const DB = {
+
+  Operaciones: [
+    'operacion_id',
+    'pais',
+    'nombre',
+    'zona_horaria',
+    'activa'
+  ],
+
+  Usuarios: [
+    'email',
+    'nombre',
+    'activo'
+  ],
+
+  Permisos: [
+    'email',
+    'rol',
+    'operacion_id'
+  ],
+
+  Catalogos: [
+    'tipo',
+    'codigo',
+    'nombre',
+    'codigo_padre',
+    'activo'
+  ],
+
+  Personas: [
+    'persona_id',
+    'nombre_completo',
+    'correo_corporativo',
+    'estado_laboral'
+  ],
+
+  Movimientos: [
+    'movimiento_id',
+    'codigo',
+    'persona_id',
+    'tipo',
+    'operacion_id',
+    'departamento_id',
+    'puesto_id',
+    'perfil',
+    'jefatura_email',
+    'rrhh_email',
+    'it_email',
+    'fecha_efectiva',
+    'registrado_at',
+    'creado_por',
+    'estado',
+    'ticket_referencia',
+    'cerrado_at',
+    'observaciones'
+  ],
+
+  Tareas: [
+    'tarea_id',
+    'movimiento_id',
+    'plantilla_id',
+    'origen',
+    'codigo_catalogo',
+    'descripcion',
+    'categoria',
+    'sistema_id',
+    'responsable_rol',
+    'responsable_email',
+    'obligatoria',
+    'critica_preingreso',
+    'fecha_limite',
+    'estado',
+    'motivo_bloqueo',
+    'observaciones',
+    'creado_at',
+    'creado_por',
+    'completado_at',
+    'completado_por'
+  ],
+
+  Plantillas: [
+    'plantilla_id',
+    'codigo',
+    'version',
+    'tipo_movimiento',
+    'descripcion',
+    'categoria',
+    'pais',
+    'operacion_id',
+    'departamento_id',
+    'puesto_id',
+    'perfil',
+    'regla_responsable',
+    'momento',
+    'obligatoria',
+    'critica_preingreso',
+    'desfase_dias',
+    'dependencia_codigo',
+    'sistema_id',
+    'condicion',
+    'activa'
+  ],
+
+  ReglasResponsables: [
+    'operacion_id',
+    'accion',
+    'rol_responsable',
+    'seleccion_manual'
+  ],
+
+  Sistemas: [
+    'sistema_id',
+    'nombre',
+    'administracion',
+    'activo'
+  ],
+
+  Accesos: [
+    'acceso_id',
+    'persona_id',
+    'sistema_id',
+    'usuario_sistema',
+    'estado',
+    'movimiento_alta_id',
+    'fecha_alta',
+    'movimiento_baja_id',
+    'fecha_revocacion',
+    'confirmado_por'
+  ],
+
+  Activos: [
+    'asignacion_id',
+    'persona_id',
+    'tipo_activo',
+    'identificador',
+    'descripcion',
+    'fecha_asignacion',
+    'movimiento_alta_id',
+    'estado',
+    'fecha_devolucion',
+    'devolucion_confirmada_por'
+  ],
+
+  Auditoria: [
+    'evento_id',
+    'fecha_hora',
+    'usuario',
+    'entidad',
+    'entidad_id',
+    'accion',
+    'valor_anterior',
+    'valor_nuevo',
+    'motivo'
+  ],
+
+  Notificaciones: [
+    'notificacion_id',
+    'movimiento_id',
+    'tipo',
+    'destinatario',
+    'estado',
+    'intentos',
+    'creado_at',
+    'enviado_at',
+    'clave_deduplicacion',
+    'error'
+  ],
+
+  Configuracion: [
+    'clave',
+    'valor',
+    'descripcion'
+  ]
+
+};
+
+
+/**
+ * ============================================================
+ * 1. INSTALACIÓN PRINCIPAL
+ * ============================================================
+ */
+
+function instalarBaseDatos() {
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(30000)) {
+    throw new Error(
+      'Ya existe otra instalación en ejecución.'
+    );
+  }
+
+  try {
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    if (!ss) {
+      throw new Error(
+        'El proyecto debe estar vinculado a un Google Sheet.'
+      );
+    }
+
+    // Verificar antes de realizar modificaciones.
+    verificarDestino_(ss);
+
+    // Crear estructura.
+    Object.entries(DB).forEach(([nombre, columnas]) => {
+      prepararHoja_(ss, nombre, columnas);
+    });
+
+    // Cargar información inicial.
+    cargarOperaciones_(ss);
+    cargarCatalogos_(ss);
+    cargarSistemas_(ss);
+    cargarResponsables_(ss);
+    cargarPlantillas_(ss);
+    cargarConfiguracion_(ss);
+
+    // Aplicar validaciones.
+    aplicarValidaciones_(ss);
+
+    SpreadsheetApp.flush();
+
+    Logger.log(
+      'INSTALACIÓN COMPLETADA CORRECTAMENTE'
+    );
+
+    Logger.log(
+      'Versión: ' + DB_VERSION
+    );
+
+    Logger.log(ss.getUrl());
+
+    ss.toast(
+      'Base de datos instalada correctamente.',
+      'Onboarding / Offboarding',
+      8
+    );
+
+  } finally {
+
+    lock.releaseLock();
+
+  }
+
+}
+
+
+/**
+ * ============================================================
+ * 2. PROTECCIÓN DEL ARCHIVO DESTINO
+ * ============================================================
+ */
+
+function verificarDestino_(ss) {
+
+  const nombres = Object.keys(DB);
+
+  const desconocidas = ss.getSheets().filter(sh =>
+    !nombres.includes(sh.getName())
+  );
+
+  // Solo se admite una pestaña inicial vacía.
+  if (desconocidas.length > 1) {
+    throw new Error(
+      'El archivo contiene pestañas ajenas al proyecto. ' +
+      'Utilizá un Spreadsheet vacío.'
+    );
+  }
+
+  desconocidas.forEach(sh => {
+
+    if (sh.getLastRow() > 0) {
+
+      const datos = sh.getDataRange().getValues();
+
+      const tieneDatos = datos.some(fila =>
+        fila.some(valor => valor !== '')
+      );
+
+      if (tieneDatos) {
+        throw new Error(
+          'La pestaña "' + sh.getName() +
+          '" contiene información. No se modificará.'
+        );
+      }
+
+    }
+
+  });
+
+  // Verificar todas las estructuras existentes ANTES
+  // de escribir información.
+  Object.entries(DB).forEach(([nombre, columnas]) => {
+
+    const sh = ss.getSheetByName(nombre);
+
+    if (!sh || sh.getLastRow() === 0) return;
+
+    if (sh.getMaxColumns() < columnas.length) {
+      throw new Error(
+        'La hoja "' + nombre +
+        '" tiene menos columnas de las esperadas.'
+      );
+    }
+
+    const actuales = sh.getRange(
+      1, 1, 1, columnas.length
+    ).getValues()[0];
+
+    if (
+      JSON.stringify(actuales) !==
+      JSON.stringify(columnas)
+    ) {
+
+      throw new Error(
+        'La estructura de "' + nombre +
+        '" no coincide con la versión ' +
+        DB_VERSION +
+        '. No se realizará ninguna modificación.'
+      );
+
+    }
+
+  });
+
+}
+
+
+/**
+ * ============================================================
+ * 3. CREACIÓN Y FORMATO DE PESTAÑAS
+ * ============================================================
+ */
+
+function prepararHoja_(ss, nombre, columnas) {
+
+  let sh = ss.getSheetByName(nombre);
+
+  if (!sh) {
+
+    const existentes = ss.getSheets();
+
+    const inicial = existentes.find(x =>
+      !Object.keys(DB).includes(x.getName())
+    );
+
+    if (
+      inicial &&
+      existentes.length === 1 &&
+      inicial.getLastRow() === 0
+    ) {
+
+      inicial.setName(nombre);
+      sh = inicial;
+
+    } else {
+
+      sh = ss.insertSheet(nombre);
+
+    }
+
+  }
+
+  // Asegurar cantidad suficiente de columnas.
+  if (sh.getMaxColumns() < columnas.length) {
+
+    sh.insertColumnsAfter(
+      sh.getMaxColumns(),
+      columnas.length - sh.getMaxColumns()
+    );
+
+  }
+
+  // Solo colocar encabezados si no existen.
+  if (sh.getLastRow() === 0) {
+
+    sh.getRange(
+      1, 1, 1, columnas.length
+    ).setValues([columnas]);
+
+  }
+
+  sh.setFrozenRows(1);
+
+  const encabezado = sh.getRange(
+    1, 1, 1, columnas.length
+  );
+
+  encabezado
+    .setBackground('#E8EAED')
+    .setFontColor('#202124')
+    .setFontWeight('bold')
+    .setVerticalAlignment('middle')
+    .setWrap(true);
+
+  sh.setRowHeight(1, 42);
+
+  encabezado.setFontFamily('Arial');
+
+  // Formato de columnas.
+  for (let c = 1; c <= columnas.length; c++) {
+
+    const nombreColumna = columnas[c - 1];
+
+    let ancho = 155;
+
+    if (
+      nombreColumna.includes('descripcion') ||
+      nombreColumna.includes('observaciones') ||
+      nombreColumna.includes('motivo')
+    ) {
+      ancho = 290;
+    }
+
+    if (
+      nombreColumna.includes('email') ||
+      nombreColumna.includes('correo')
+    ) {
+      ancho = 230;
+    }
+
+    sh.setColumnWidth(c, ancho);
+
+  }
+
+  // Filtro.
+  if (!sh.getFilter()) {
+
+    sh.getRange(
+      1,
+      1,
+      sh.getMaxRows(),
+      columnas.length
+    ).createFilter();
+
+  }
+
+}
+
+
+/**
+ * ============================================================
+ * 4. INSERCIÓN SEGURA DE DATOS INICIALES
+ * ============================================================
+ */
+
+function insertarIniciales_(ss, nombre, filas) {
+
+  const sh = ss.getSheetByName(nombre);
+
+  if (!sh) {
+    throw new Error(
+      'No existe la hoja: ' + nombre
+    );
+  }
+
+  // Si ya existen registros, no volver a insertarlos.
+  if (sh.getLastRow() > 1) return;
+
+  if (!filas.length) return;
+
+  const cantidadColumnas = DB[nombre].length;
+
+  filas.forEach((fila, indice) => {
+
+    if (fila.length !== cantidadColumnas) {
+
+      throw new Error(
+        'Error de estructura en ' + nombre +
+        ', registro ' + (indice + 1) +
+        '. Esperadas: ' + cantidadColumnas +
+        ', recibidas: ' + fila.length
+      );
+
+    }
+
+  });
+
+  const filasNecesarias = filas.length + 1;
+
+  if (sh.getMaxRows() < filasNecesarias) {
+
+    sh.insertRowsAfter(
+      sh.getMaxRows(),
+      filasNecesarias - sh.getMaxRows()
+    );
+
+  }
+
+  sh.getRange(
+    2,
+    1,
+    filas.length,
+    cantidadColumnas
+  ).setValues(filas);
+
+}
+
+
+/**
+ * ============================================================
+ * 5. OPERACIONES
+ * ============================================================
+ */
+
+function cargarOperaciones_(ss) {
+
+  insertarIniciales_(ss, 'Operaciones', [
+
+    [
+      'SV-SS', 'SV', 'San Salvador',
+      'America/El_Salvador', true
+    ],
+
+    [
+      'SV-SA', 'SV', 'Santa Ana',
+      'America/El_Salvador', true
+    ],
+
+    [
+      'SV-SM', 'SV', 'San Miguel',
+      'America/El_Salvador', true
+    ],
+
+    [
+      'MX-AGS', 'MX', 'Aguascalientes',
+      'America/Mexico_City', true
+    ],
+
+    [
+      'MX-GPE', 'MX', 'Guadalupe',
+      'America/Mexico_City', true
+    ],
+
+    [
+      'MX-01', 'MX', 'México 1',
+      'America/Mexico_City', true
+    ],
+
+    [
+      'MX-02', 'MX', 'México 2',
+      'America/Mexico_City', true
+    ]
+
+  ]);
+
+}
+
+
+/**
+ * ============================================================
+ * 6. CATÁLOGOS
+ * ============================================================
+ */
+
+function cargarCatalogos_(ss) {
+
+  insertarIniciales_(ss, 'Catalogos', [
+
+    ['DEPARTAMENTO', 'VENTAS', 'Ventas', '', true],
+
+    ['DEPARTAMENTO', 'CUENTAS', 'Cuentas', '', true],
+
+    ['DEPARTAMENTO', 'ADMIN', 'Administración', '', true],
+
+    ['DEPARTAMENTO', 'TECNICOS', 'Técnicos', '', true],
+
+    ['PUESTO', 'VENDEDOR', 'Vendedor', 'VENTAS', true],
+
+    [
+      'PUESTO', 'EJEC_CUENTAS',
+      'Ejecutivo de cuentas', 'CUENTAS', true
+    ],
+
+    [
+      'PUESTO', 'TECNICO',
+      'Técnico de servicio', 'TECNICOS', true
+    ],
+
+    ['ROL', 'RRHH', 'Recursos Humanos', '', true],
+
+    ['ROL', 'IT', 'Tecnologías de Información', '', true],
+
+    ['ROL', 'GERENCIA', 'Gerencia', '', true],
+
+    ['ROL', 'ADMIN', 'Administrador', '', true]
+
+  ]);
+
+}
+
+
+/**
+ * ============================================================
+ * 7. CATÁLOGO DE SISTEMAS
+ * ============================================================
+ */
+
+function cargarSistemas_(ss) {
+
+  insertarIniciales_(ss, 'Sistemas', [
+
+    [
+      'CORREO',
+      'Correo corporativo',
+      'FRANQUICIANTE',
+      true
+    ],
+
+    [
+      'PROCLOUD',
+      'ProCloud',
+      'FRANQUICIANTE',
+      true
+    ],
+
+    [
+      'PROKEY',
+      'ProKey',
+      'FRANQUICIANTE',
+      true
+    ],
+
+    [
+      'SALESFORCE',
+      'Salesforce',
+      'FRANQUICIANTE',
+      true
+    ],
+
+    [
+      'ACADEMIA',
+      'Academia ProHygiene',
+      'FRANQUICIANTE',
+      true
+    ],
+
+    [
+      'USUARIO-TEC',
+      'Usuario técnico',
+      'FRANQUICIANTE',
+      true
+    ],
+
+    [
+      'PROKEY-ROUTE',
+      'ProKey / App Route Planner',
+      'FRANQUICIANTE',
+      true
+    ],
+
+    [
+      'DOMINIO',
+      'Dominio Windows',
+      'LOCAL',
+      true
+    ],
+
+    [
+      'REQUISICIONES',
+      'Requisiciones',
+      'LOCAL',
+      true
+    ],
+
+    [
+      'DEMOS',
+      'Aplicación de demostraciones',
+      'LOCAL',
+      true
+    ],
+
+    [
+      'IVENTAS',
+      'iVentas',
+      'LOCAL',
+      true
+    ]
+
+  ]);
+
+}
+
+
+/**
+ * ============================================================
+ * 8. MATRIZ DE RESPONSABILIDADES
+ * ============================================================
+ */
+
+function cargarResponsables_(ss) {
+
+  const filas = [];
+
+  const operaciones = [
+    'SV-SS',
+    'SV-SA',
+    'SV-SM',
+    'MX-AGS',
+    'MX-GPE',
+    'MX-01',
+    'MX-02'
+  ];
+
+  operaciones.forEach(op => {
+
+    // Solicitud y recepción de credenciales.
+    const ingresoRRHH =
+      op === 'SV-SS' || op.startsWith('MX-');
+
+    const responsableIngreso = ingresoRRHH
+      ? 'RRHH'
+      : 'GERENCIA';
+
+    // Asignación de equipo.
+    const responsableEquipo = op === 'SV-SS'
+      ? 'IT'
+      : 'GERENCIA';
+
+    // Baja de accesos externos.
+    let responsableBaja = 'GERENCIA';
+    let seleccionManual = false;
+
+    if (op === 'SV-SS') {
+      responsableBaja = 'RRHH';
+    }
+
+    if (op === 'MX-01' || op === 'MX-02') {
+      responsableBaja = 'VARIABLE';
+      seleccionManual = true;
+    }
+
+    filas.push([
+      op,
+      'SOLICITAR_CREDENCIALES',
+      responsableIngreso,
+      false
+    ]);
+
+    filas.push([
+      op,
+      'CONFIRMAR_CREDENCIALES',
+      responsableIngreso,
+      false
+    ]);
+
+    filas.push([
+      op,
+      'ASIGNAR_EQUIPO',
+      responsableEquipo,
+      false
+    ]);
+
+    filas.push([
+      op,
+      'SOLICITAR_BAJA_EXTERNA',
+      responsableBaja,
+      seleccionManual
+    ]);
+
+    filas.push([
+      op,
+      'CONFIRMAR_BAJA_EXTERNA',
+      responsableBaja,
+      seleccionManual
+    ]);
+
+    filas.push([
+      op,
+      'CONFIRMAR_DEVOLUCION',
+      'GERENCIA',
+      false
+    ]);
+
+  });
+
+  insertarIniciales_(
+    ss,
+    'ReglasResponsables',
+    filas
+  );
+
+}
+
+
+/**
+ * ============================================================
+ * 9. CATÁLOGO MAESTRO DE PLANTILLAS
+ * ============================================================
+ *
+ * IMPORTANTE:
+ *
+ * - Las plantillas NO son tareas ejecutadas.
+ * - El backend generará las tareas correspondientes
+ *   cuando se registre un movimiento.
+ * - La columna condicion permite aplicar tareas solamente
+ *   cuando corresponda.
+ * - Los plazos son valores iniciales configurables.
+ */
+
+function cargarPlantillas_(ss) {
+
+  const filas = [];
+
+  const TODOS = 'TODOS';
+  const ALTA = 'ONBOARDING';
+  const BAJA = 'OFFBOARDING';
+
+  /**
+   * Agregar plantilla.
+   */
+  function agregar(
+    codigo,
+    tipo,
+    descripcion,
+    categoria,
+    pais,
+    operacion,
+    departamento,
+    puesto,
+    perfil,
+    responsable,
+    momento,
+    obligatoria,
+    critica,
+    desfase,
+    dependencia,
+    sistema,
+    condicion = 'SIEMPRE'
+  ) {
+
+    filas.push([
+
+      'TPL-' + codigo,
+      codigo,
+      1,
+      tipo,
+      descripcion,
+      categoria,
+      pais,
+      operacion,
+      departamento,
+      puesto,
+      perfil,
+      responsable,
+      momento,
+      obligatoria,
+      critica,
+      desfase,
+      dependencia,
+      sistema,
+      condicion,
+      true
+
+    ]);
+
+  }
+
+
+  // ----------------------------------------------------------
+  // A. SOLICITUD DE USUARIOS Y CREDENCIALES
+  // ----------------------------------------------------------
+
+  agregar(
+    'ON-003',
+    ALTA,
+    'Solicitar usuarios y credenciales',
+    'CREDENCIALES',
+    TODOS, TODOS, TODOS, TODOS, TODOS,
+    'SOLICITAR_CREDENCIALES',
+    'PREINGRESO',
+    true, true, -5, '', ''
+  );
+
+  agregar(
+    'ON-004',
+    ALTA,
+    'Registrar referencia del ticket de solicitud',
+    'CREDENCIALES',
+    TODOS, TODOS, TODOS, TODOS, TODOS,
+    'SOLICITAR_CREDENCIALES',
+    'PREINGRESO',
+    true, false, -5, 'ON-003', ''
+  );
+
+
+  // ----------------------------------------------------------
+  // B. RECEPCIÓN INDIVIDUAL - NO TÉCNICOS
+  // ----------------------------------------------------------
+
+  const accesosGenerales = [
+
+    ['CORREO', 'Correo corporativo'],
+
+    ['PROCLOUD', 'ProCloud'],
+
+    ['PROKEY', 'ProKey'],
+
+    ['SALESFORCE', 'Salesforce'],
+
+    ['ACADEMIA', 'Academia ProHygiene']
+
+  ];
+
+  accesosGenerales.forEach(([sistema, nombre]) => {
+
+    agregar(
+      'ON-005-' + sistema,
+      ALTA,
+      'Confirmar recepción: ' + nombre,
+      'CREDENCIALES',
+      TODOS, TODOS, TODOS, TODOS, 'NO_TECNICO',
+      'CONFIRMAR_CREDENCIALES',
+      'PREINGRESO',
+      true, true, -2, 'ON-003',
+      sistema
+    );
+
+  });
+
+
+  // ----------------------------------------------------------
+  // C. RECEPCIÓN INDIVIDUAL - TÉCNICOS
+  // ----------------------------------------------------------
+
+  const accesosTecnicos = [
+
+    ['USUARIO-TEC', 'Usuario técnico'],
+
+    ['ACADEMIA', 'Academia ProHygiene'],
+
+    ['CORREO', 'Correo corporativo'],
+
+    ['PROKEY-ROUTE', 'ProKey / App Route Planner']
+
+  ];
+
+  accesosTecnicos.forEach(([sistema, nombre]) => {
+
+    agregar(
+      'ON-030-' + sistema,
+      ALTA,
+      'Confirmar recepción: ' + nombre,
+      'CREDENCIALES',
+      TODOS, TODOS, TODOS, TODOS, 'TECNICO',
+      'CONFIRMAR_CREDENCIALES',
+      'PREINGRESO',
+      true, true, -2, 'ON-003',
+      sistema
+    );
+
+  });
+
+
+  // ----------------------------------------------------------
+  // D. PREPARACIÓN GENERAL
+  // ----------------------------------------------------------
+
+  const tareasGenerales = [
+
+    [
+      'ON-010',
+      'Registrar credenciales en Bitwarden',
+      'IT',
+      -2,
+      '',
+      'SIEMPRE'
+    ],
+
+    [
+      'ON-011',
+      'Confirmar equipo asignado',
+      'ASIGNAR_EQUIPO',
+      -3,
+      '',
+      'SIEMPRE'
+    ],
+
+    [
+      'ON-012',
+      'Registrar identificador del equipo',
+      'IT',
+      -3,
+      'ON-011',
+      'EQUIPO_ASIGNADO'
+    ],
+
+    [
+      'ON-013',
+      'Preparar y configurar equipo',
+      'IT',
+      -2,
+      'ON-011',
+      'EQUIPO_ASIGNADO'
+    ],
+
+    [
+      'ON-014',
+      'Configurar usuario y correo',
+      'IT',
+      -1,
+      '',
+      'RECURSO_ASIGNADO'
+    ],
+
+    [
+      'ON-015',
+      'Configurar Google Drive',
+      'IT',
+      -1,
+      '',
+      'RECURSO_ASIGNADO'
+    ],
+
+    [
+      'ON-016',
+      'Validar funcionamiento de equipo y accesos',
+      'IT',
+      -1,
+      '',
+      'SIEMPRE'
+    ]
+
+  ];
+
+  tareasGenerales.forEach(t => {
+
+    agregar(
+      t[0],
+      ALTA,
+      t[1],
+      'IT',
+      TODOS, TODOS, TODOS, TODOS, TODOS,
+      t[2],
+      'PREINGRESO',
+      true,
+      true,
+      t[3],
+      t[4],
+      '',
+      t[5]
+    );
+
+  });
+
+
+  // ----------------------------------------------------------
+  // E. CONFIGURACIONES LOCALES - EL SALVADOR
+  // ----------------------------------------------------------
+
+  const tareasSV = [
+
+    [
+      'ON-020',
+      'Crear usuario de dominio',
+      TODOS,
+      'DOMINIO',
+      'REQUIERE_DOMINIO'
+    ],
+
+    [
+      'ON-021',
+      'Configurar acceso a impresoras',
+      TODOS,
+      '',
+      'REQUIERE_IMPRESORA'
+    ],
+
+    [
+      'ON-022',
+      'Configurar o reasignar extensión telefónica',
+      TODOS,
+      '',
+      'REQUIERE_EXTENSION'
+    ],
+
+    [
+      'ON-023',
+      'Renombrar extensión y habilitar llamadas externas',
+      TODOS,
+      '',
+      'REQUIERE_EXTENSION'
+    ],
+
+    [
+      'ON-024',
+      'Configurar aplicación de requisiciones',
+      'CUENTAS',
+      'REQUISICIONES',
+      'SIEMPRE'
+    ],
+
+    [
+      'ON-024-V',
+      'Configurar aplicación de requisiciones',
+      'VENTAS',
+      'REQUISICIONES',
+      'SIEMPRE'
+    ],
+
+    [
+      'ON-025',
+      'Configurar aplicación de demostraciones',
+      'VENTAS',
+      'DEMOS',
+      'SIEMPRE'
+    ],
+
+    [
+      'ON-026',
+      'Configurar iVentas',
+      TODOS,
+      'IVENTAS',
+      'REQUIERE_IVENTAS'
+    ]
+
+  ];
+
+  tareasSV.forEach(t => {
+
+    agregar(
+      t[0],
+      ALTA,
+      t[1],
+      'IT',
+      'SV',
+      TODOS,
+      t[2],
+      TODOS,
+      TODOS,
+      'IT',
+      'PREINGRESO',
+      true,
+      true,
+      -1,
+      '',
+      t[3],
+      t[4]
+    );
+
+  });
+
+
+  // ----------------------------------------------------------
+  // F. OFFBOARDING: ACCESOS EXTERNOS
+  // ----------------------------------------------------------
+
+  agregar(
+    'OFF-004',
+    BAJA,
+    'Solicitar desactivación de accesos al franquiciante',
+    'CREDENCIALES',
+    TODOS, TODOS, TODOS, TODOS, TODOS,
+    'SOLICITAR_BAJA_EXTERNA',
+    'SALIDA',
+    true, true, 0, '', '',
+    'ACCESOS_EXTERNOS_CONOCIDOS'
+  );
+
+  agregar(
+    'OFF-005',
+    BAJA,
+    'Confirmar desactivación de accesos externos',
+    'CREDENCIALES',
+    TODOS, TODOS, TODOS, TODOS, TODOS,
+    'CONFIRMAR_BAJA_EXTERNA',
+    'SALIDA',
+    true, true, 0, 'OFF-004', '',
+    'ACCESOS_EXTERNOS_CONOCIDOS'
+  );
+
+
+  // ----------------------------------------------------------
+  // G. OFFBOARDING: SEGURIDAD Y ACCESOS INTERNOS
+  // ----------------------------------------------------------
+
+  const tareasSeguridad = [
+
+    ['OFF-010', 'Gestionar revocación de Workspace',
+      'CORREO', 'ACCESO:CORREO'],
+
+    ['OFF-011', 'Deshabilitar cuenta de dominio',
+      'DOMINIO', 'ACCESO:DOMINIO'],
+
+    ['OFF-012', 'Revocar acceso a requisiciones',
+      'REQUISICIONES', 'ACCESO:REQUISICIONES'],
+
+    ['OFF-013', 'Revocar acceso a demostraciones',
+      'DEMOS', 'ACCESO:DEMOS'],
+
+    ['OFF-014', 'Revocar acceso a iVentas',
+      'IVENTAS', 'ACCESO:IVENTAS'],
+
+    ['OFF-015', 'Actualizar registro en Bitwarden',
+      '', 'ACCESOS_REGISTRADOS'],
+
+    ['OFF-016', 'Liberar o reasignar extensión telefónica',
+      '', 'EXTENSION_ASIGNADA'],
+
+    ['OFF-017', 'Verificar accesos internos pendientes',
+      '', 'SIEMPRE']
+
+  ];
+
+  tareasSeguridad.forEach(t => {
+
+    agregar(
+      t[0],
+      BAJA,
+      t[1],
+      'SEGURIDAD',
+      TODOS, TODOS, TODOS, TODOS, TODOS,
+      'IT',
+      'SALIDA',
+      true,
+      true,
+      0,
+      '',
+      t[2],
+      t[3]
+    );
+
+  });
+
+
+  // ----------------------------------------------------------
+  // H. RESPALDOS DE INFORMACIÓN
+  // ----------------------------------------------------------
+
+  const tareasInformacion = [
+
+    [
+      'OFF-020',
+      'Respaldar información del correo',
+      'ACCESO:CORREO'
+    ],
+
+    [
+      'OFF-021',
+      'Respaldar o transferir archivos de Drive',
+      'TIENE_DATOS_DRIVE'
+    ],
+
+    [
+      'OFF-022',
+      'Respaldar archivos locales del equipo',
+      'EQUIPO_ASIGNADO'
+    ],
+
+    [
+      'OFF-023',
+      'Confirmar destino de información relevante',
+      'INFORMACION_A_TRANSFERIR'
+    ]
+
+  ];
+
+  tareasInformacion.forEach(t => {
+
+    agregar(
+      t[0],
+      BAJA,
+      t[1],
+      'INFORMACION',
+      TODOS, TODOS, TODOS, TODOS, TODOS,
+      'IT',
+      'SALIDA',
+      true,
+      false,
+      0,
+      '',
+      '',
+      t[2]
+    );
+
+  });
+
+
+  // ----------------------------------------------------------
+  // I. RECUPERACIÓN DE ACTIVOS
+  // ----------------------------------------------------------
+
+  const tareasActivos = [
+
+    [
+      'OFF-030',
+      'Confirmar devolución de computadora',
+      'ACTIVO:COMPUTADORA'
+    ],
+
+    [
+      'OFF-031',
+      'Confirmar devolución de teléfono y accesorios',
+      'ACTIVO:TELEFONO'
+    ],
+
+    [
+      'OFF-032',
+      'Confirmar devolución de otros activos',
+      'ACTIVOS_ADICIONALES'
+    ],
+
+    [
+      'OFF-033',
+      'Registrar activos pendientes de recuperación',
+      'ACTIVOS_PENDIENTES'
+    ]
+
+  ];
+
+  tareasActivos.forEach(t => {
+
+    agregar(
+      t[0],
+      BAJA,
+      t[1],
+      'EQUIPAMIENTO',
+      TODOS, TODOS, TODOS, TODOS, TODOS,
+      'CONFIRMAR_DEVOLUCION',
+      'SALIDA',
+      true,
+      false,
+      0,
+      '',
+      '',
+      t[2]
+    );
+
+  });
+
+  agregar(
+    'OFF-034',
+    BAJA,
+    'Actualizar estado del equipo recuperado',
+    'EQUIPAMIENTO',
+    TODOS, TODOS, TODOS, TODOS, TODOS,
+    'IT',
+    'SALIDA',
+    true,
+    false,
+    0,
+    '',
+    '',
+    'EQUIPO_RECUPERADO'
+  );
+
+
+  // ----------------------------------------------------------
+  // INSERTAR PLANTILLAS
+  // ----------------------------------------------------------
+
+  insertarIniciales_(
+    ss,
+    'Plantillas',
+    filas
+  );
+
+}
+
+
+/**
+ * ============================================================
+ * 10. CONFIGURACIÓN GENERAL
+ * ============================================================
+ */
+
+function cargarConfiguracion_(ss) {
+
+  insertarIniciales_(ss, 'Configuracion', [
+
+    [
+      'VERSION_DB',
+      DB_VERSION,
+      'Versión de la estructura de datos'
+    ],
+
+    [
+      'ANTICIPACION_ONBOARDING',
+      5,
+      'Propuesta inicial de días hábiles mínimos de aviso'
+    ],
+
+    [
+      'RECORDATORIOS_ACTIVOS',
+      true,
+      'Habilitar recordatorios automáticos'
+    ],
+
+    [
+      'NOTIFICAR_AL_CREAR',
+      true,
+      'Notificar inmediatamente los nuevos movimientos'
+    ],
+
+    [
+      'CERRAR_AUTOMATICAMENTE',
+      true,
+      'Evaluar cierre cuando se resuelvan las tareas obligatorias'
+    ]
+
+  ]);
+
+}
+
+
+/**
+ * ============================================================
+ * 11. VALIDACIONES DE DATOS
+ * ============================================================
+ */
+
+function aplicarValidaciones_(ss) {
+
+  /**
+   * Validación de lista desplegable.
+   */
+  const lista = (hoja, columna, opciones) => {
+
+    const sh = ss.getSheetByName(hoja);
+
+    const indice = DB[hoja].indexOf(columna) + 1;
+
+    if (!indice) return;
+
+    const regla = SpreadsheetApp.newDataValidation()
+      .requireValueInList(opciones, true)
+      .setAllowInvalid(false)
+      .build();
+
+    sh.getRange(
+      2,
+      indice,
+      sh.getMaxRows() - 1,
+      1
+    ).setDataValidation(regla);
+
+  };
+
+
+  /**
+   * Validación booleana mediante checkbox.
+   *
+   * IMPORTANTE:
+   * No utiliza insertCheckboxes().
+   * Conserva los TRUE/FALSE ya existentes.
+   */
+  const booleano = (hoja, columna) => {
+
+    const sh = ss.getSheetByName(hoja);
+
+    const indice = DB[hoja].indexOf(columna) + 1;
+
+    if (!indice) return;
+
+    const regla = SpreadsheetApp.newDataValidation()
+      .requireCheckbox()
+      .setAllowInvalid(false)
+      .build();
+
+    sh.getRange(
+      2,
+      indice,
+      sh.getMaxRows() - 1,
+      1
+    ).setDataValidation(regla);
+
+  };
+
+
+  /**
+   * Formato de fecha.
+   */
+  const fecha = (hoja, columna, conHora = false) => {
+
+    const sh = ss.getSheetByName(hoja);
+
+    const indice = DB[hoja].indexOf(columna) + 1;
+
+    if (!indice) return;
+
+    sh.getRange(
+      2,
+      indice,
+      sh.getMaxRows() - 1,
+      1
+    ).setNumberFormat(
+      conHora
+        ? 'dd/MM/yyyy HH:mm:ss'
+        : 'dd/MM/yyyy'
+    );
+
+  };
+
+
+  // ----------------------------------------------------------
+  // LISTAS DESPLEGABLES
+  // ----------------------------------------------------------
+
+  lista('Permisos', 'rol', [
+    'RRHH',
+    'IT',
+    'GERENCIA',
+    'ADMIN'
+  ]);
+
+  lista('Movimientos', 'tipo', [
+    'ONBOARDING',
+    'OFFBOARDING'
+  ]);
+
+  lista('Movimientos', 'perfil', [
+    'TECNICO',
+    'NO_TECNICO'
+  ]);
+
+  lista('Movimientos', 'estado', [
+    'NUEVO',
+    'ESPERANDO_CREDENCIALES',
+    'PREPARACION',
+    'LISTO_PARA_INGRESO',
+    'POST_INGRESO',
+    'COMPLETADO',
+    'EN_BAJA',
+    'CANCELADO'
+  ]);
+
+  lista('Tareas', 'origen', [
+    'PLANTILLA',
+    'MANUAL'
+  ]);
+
+  lista('Tareas', 'estado', [
+    'PENDIENTE',
+    'EN_PROCESO',
+    'BLOQUEADA',
+    'COMPLETADA',
+    'NO_APLICA'
+  ]);
+
+  lista('Plantillas', 'tipo_movimiento', [
+    'ONBOARDING',
+    'OFFBOARDING'
+  ]);
+
+  lista('Plantillas', 'perfil', [
+    'TODOS',
+    'TECNICO',
+    'NO_TECNICO'
+  ]);
+
+  lista('Plantillas', 'momento', [
+    'PREINGRESO',
+    'INGRESO',
+    'POST_INGRESO',
+    'PRESALIDA',
+    'SALIDA'
+  ]);
+
+  lista('Accesos', 'estado', [
+    'REPORTADO',
+    'HABILITADO',
+    'BAJA_SOLICITADA',
+    'REVOCADO',
+    'POR_VERIFICAR'
+  ]);
+
+  lista('Activos', 'estado', [
+    'ASIGNADO',
+    'DEVUELTO',
+    'PENDIENTE'
+  ]);
+
+  lista('Notificaciones', 'estado', [
+    'PENDIENTE',
+    'ENVIADO',
+    'ERROR'
+  ]);
+
+  lista('Personas', 'estado_laboral', [
+    'PREINGRESO',
+    'ACTIVO',
+    'INACTIVO'
+  ]);
+
+
+  // ----------------------------------------------------------
+  // CHECKBOXES
+  // ----------------------------------------------------------
+
+  const camposBooleanos = [
+
+    ['Operaciones', 'activa'],
+
+    ['Usuarios', 'activo'],
+
+    ['Catalogos', 'activo'],
+
+    ['Plantillas', 'obligatoria'],
+
+    ['Plantillas', 'critica_preingreso'],
+
+    ['Plantillas', 'activa'],
+
+    ['ReglasResponsables', 'seleccion_manual'],
+
+    ['Sistemas', 'activo'],
+
+    ['Tareas', 'obligatoria'],
+
+    ['Tareas', 'critica_preingreso']
+
+  ];
+
+  camposBooleanos.forEach(([hoja, columna]) => {
+    booleano(hoja, columna);
+  });
+
+
+  // ----------------------------------------------------------
+  // FECHAS
+  // ----------------------------------------------------------
+
+  const camposFecha = [
+
+    ['Movimientos', 'fecha_efectiva', false],
+
+    ['Movimientos', 'registrado_at', true],
+
+    ['Movimientos', 'cerrado_at', true],
+
+    ['Tareas', 'fecha_limite', false],
+
+    ['Tareas', 'creado_at', true],
+
+    ['Tareas', 'completado_at', true],
+
+    ['Accesos', 'fecha_alta', false],
+
+    ['Accesos', 'fecha_revocacion', true],
+
+    ['Activos', 'fecha_asignacion', false],
+
+    ['Activos', 'fecha_devolucion', false],
+
+    ['Auditoria', 'fecha_hora', true],
+
+    ['Notificaciones', 'creado_at', true],
+
+    ['Notificaciones', 'enviado_at', true]
+
+  ];
+
+  camposFecha.forEach(([hoja, columna, hora]) => {
+    fecha(hoja, columna, hora);
+  });
+
+}
+
+
+/**
+ * ============================================================
+ * 12. VERIFICACIÓN DE LA INSTALACIÓN
+ * ============================================================
+ */
+
+function verificarInstalacion() {
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  if (!ss) {
+    throw new Error(
+      'No existe un Spreadsheet vinculado.'
+    );
+  }
+
+  let errores = 0;
+
+  const resultado = Object.entries(DB).map(
+    ([nombre, columnas]) => {
+
+      const sh = ss.getSheetByName(nombre);
+
+      if (!sh) {
+        errores++;
+        return nombre + ': NO EXISTE';
+      }
+
+      const encabezados = sh.getRange(
+        1,
+        1,
+        1,
+        columnas.length
+      ).getValues()[0];
+
+      const correcta =
+        JSON.stringify(encabezados) ===
+        JSON.stringify(columnas);
+
+      if (!correcta) errores++;
+
+      const registros = Math.max(
+        sh.getLastRow() - 1,
+        0
+      );
+
+      return (
+        nombre +
+        ': ' +
+        (correcta ? 'OK' : 'ERROR') +
+        ' (' + registros + ' registros)'
+      );
+
+    }
+  );
+
+  Logger.log(
+    '===================================='
+  );
+
+  Logger.log(
+    'VERIFICACIÓN BASE DE DATOS ' + DB_VERSION
+  );
+
+  Logger.log(
+    '===================================='
+  );
+
+  resultado.forEach(linea => Logger.log(linea));
+
+  Logger.log(
+    '===================================='
+  );
+
+  Logger.log(
+    'Hojas esperadas: ' + Object.keys(DB).length
+  );
+
+  Logger.log(
+    'Errores encontrados: ' + errores
+  );
+
+  if (errores === 0) {
+
+    Logger.log(
+      'RESULTADO: ESTRUCTURA CORRECTA'
+    );
+
+    ss.toast(
+      'Verificación correcta: 15 hojas.',
+      'Base de datos',
+      6
+    );
+
+  } else {
+
+    Logger.log(
+      'RESULTADO: REVISAR INSTALACIÓN'
+    );
+
+  }
+
+  return resultado;
+
+}

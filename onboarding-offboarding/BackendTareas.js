@@ -1,0 +1,2257 @@
+/**
+ * ============================================================
+ * ONBOARDING / OFFBOARDING
+ * BackendTareas.gs
+ * Versión: 1.4.0
+ * ============================================================
+ *
+ * Gestión operativa de tareas:
+ *
+ * - Listar tareas de un movimiento.
+ * - Cambiar estado de tareas.
+ * - Completar tareas.
+ * - Bloquear tareas.
+ * - Marcar tareas como No aplica.
+ * - Reabrir tareas.
+ * - Crear tareas manuales.
+ * - Auditoría automática.
+ * - Recalcular estado del movimiento.
+ * - Activar colaborador al llegar su fecha de ingreso.
+ *
+ * DEPENDENCIAS:
+ *
+ * Instalador.gs
+ * BackendDB.gs >= 1.2.1
+ * BackendAuth.gs
+ * BackendMovimientos.gs >= 1.3.1
+ *
+ * NO almacena contraseñas.
+ * NO integra sistemas externos.
+ */
+
+const TAREAS_VERSION = '1.4.0';
+
+
+/**
+ * ============================================================
+ * CONSTANTES
+ * ============================================================
+ */
+
+const TAREA_ESTADOS = Object.freeze([
+  'PENDIENTE',
+  'EN_PROCESO',
+  'BLOQUEADA',
+  'COMPLETADA',
+  'NO_APLICA'
+]);
+
+
+const TAREA_ROLES = Object.freeze([
+  'RRHH',
+  'IT',
+  'GERENCIA'
+]);
+
+
+const TAREA_CATEGORIAS_MANUALES = Object.freeze([
+  'GESTION_ADMINISTRATIVA',
+  'CREDENCIALES',
+  'IT',
+  'EQUIPAMIENTO',
+  'INDUCCION',
+  'CAPACITACION',
+  'SEGURIDAD',
+  'INFORMACION',
+  'OTRAS'
+]);
+
+
+/**
+ * ============================================================
+ * UTILIDADES GENERALES
+ * ============================================================
+ */
+
+function tareaTexto_(valor, max = 1000) {
+
+  const texto = String(
+    valor == null ? '' : valor
+  ).trim();
+
+  if (texto.length > max) {
+
+    throw new Error(
+      'El texto excede la longitud permitida.'
+    );
+
+  }
+
+  return texto;
+
+}
+
+
+function tareaEsResuelta_(estado) {
+
+  return (
+    estado === 'COMPLETADA' ||
+    estado === 'NO_APLICA'
+  );
+
+}
+
+
+function tareaEsAdminGlobal_(perfil) {
+
+  return perfil.permisos.some(p =>
+    p.rol === 'ADMIN' &&
+    p.operacion_id === '*'
+  );
+
+}
+
+
+/**
+ * Añade una nota sin destruir observaciones previas.
+ */
+function tareaAgregarNota_(
+  observacionesActuales,
+  nuevaNota
+) {
+
+  const anterior = String(
+    observacionesActuales || ''
+  ).trim();
+
+  const nueva = String(
+    nuevaNota || ''
+  ).trim();
+
+  if (!nueva) {
+    return anterior;
+  }
+
+  const resultado = anterior
+    ? anterior + '\n' + nueva
+    : nueva;
+
+  if (resultado.length > 5000) {
+
+    throw new Error(
+      'Las observaciones acumuladas exceden el límite permitido.'
+    );
+
+  }
+
+  return resultado;
+
+}
+
+
+/**
+ * ============================================================
+ * LOCALIZAR UNA FILA REAL
+ * ============================================================
+ *
+ * Devuelve:
+ *
+ * {
+ *   fila: 2,
+ *   registro: {...}
+ * }
+ */
+
+function tareaBuscarFilaUnica_(
+  tabla,
+  campo,
+  valor
+) {
+
+  const sh = dbHoja_(tabla);
+
+  const columnas = dbColumnas_(tabla);
+
+  const indiceCampo =
+    columnas.indexOf(campo);
+
+  if (indiceCampo < 0) {
+
+    throw new Error(
+      'Campo inexistente en ' +
+      tabla +
+      ': ' +
+      campo
+    );
+
+  }
+
+  const ultimaFila =
+    dbUltimaFilaDatos_(tabla);
+
+  if (ultimaFila <= 1) {
+    return null;
+  }
+
+  const datos = sh.getRange(
+    2,
+    1,
+    ultimaFila - 1,
+    columnas.length
+  ).getValues();
+
+  const coincidencias = [];
+
+  datos.forEach(
+    (fila, indice) => {
+
+      if (
+        fila[indiceCampo] === valor
+      ) {
+
+        coincidencias.push({
+
+          fila: indice + 2,
+
+          registro:
+            dbFilaObjeto_(
+              tabla,
+              fila
+            )
+
+        });
+
+      }
+
+    }
+  );
+
+  if (coincidencias.length > 1) {
+
+    throw new Error(
+      'Existen registros duplicados en ' +
+      tabla +
+      ' para ' +
+      campo +
+      '.'
+    );
+
+  }
+
+  return coincidencias.length
+    ? coincidencias[0]
+    : null;
+
+}
+
+
+/**
+ * ============================================================
+ * ACTUALIZACIÓN INTERNA SIN LOCK
+ * ============================================================
+ *
+ * IMPORTANTE:
+ *
+ * Esta función NO obtiene LockService.
+ *
+ * Solo debe utilizarse dentro de operaciones que ya hayan
+ * adquirido el bloqueo global de escritura.
+ */
+
+function tareaActualizarSinLock_(
+  tabla,
+  campoId,
+  valorId,
+  cambios
+) {
+
+  const localizado =
+    tareaBuscarFilaUnica_(
+      tabla,
+      campoId,
+      valorId
+    );
+
+  if (!localizado) {
+
+    throw new Error(
+      'No se encontró el registro en ' +
+      tabla +
+      '.'
+    );
+
+  }
+
+  const columnas =
+    dbColumnas_(tabla);
+
+  Object.keys(cambios)
+    .forEach(campo => {
+
+      if (!columnas.includes(campo)) {
+
+        throw new Error(
+          'Campo desconocido en ' +
+          tabla +
+          ': ' +
+          campo
+        );
+
+      }
+
+      if (campo === campoId) {
+
+        throw new Error(
+          'No se permite modificar el identificador.'
+        );
+
+      }
+
+    });
+
+  const anterior =
+    localizado.registro;
+
+  const nuevo = {
+
+    ...anterior,
+
+    ...cambios
+
+  };
+
+  const fila =
+    dbObjetoFila_(
+      tabla,
+      nuevo
+    );
+
+  dbHoja_(tabla)
+    .getRange(
+      localizado.fila,
+      1,
+      1,
+      columnas.length
+    )
+    .setValues([
+      fila
+    ]);
+
+  return {
+
+    anterior: anterior,
+
+    actual: nuevo,
+
+    fila: localizado.fila
+
+  };
+
+}
+
+
+/**
+ * ============================================================
+ * AUDITORÍA
+ * ============================================================
+ */
+
+function tareaRegistrarAuditoriaSinLock_(
+  usuario,
+  entidad,
+  entidadId,
+  accion,
+  anterior,
+  nuevo,
+  motivo = ''
+) {
+
+  const evento = {
+
+    evento_id:
+      dbNuevoId_(),
+
+    fecha_hora:
+      new Date(),
+
+    usuario:
+      usuario,
+
+    entidad:
+      entidad,
+
+    entidad_id:
+      entidadId,
+
+    accion:
+      accion,
+
+    valor_anterior:
+      anterior === '' ||
+      anterior == null
+        ? ''
+        : JSON.stringify(anterior),
+
+    valor_nuevo:
+      nuevo === '' ||
+      nuevo == null
+        ? ''
+        : JSON.stringify(nuevo),
+
+    motivo:
+      tareaTexto_(
+        motivo,
+        1000
+      )
+
+  };
+
+  movInsertarFilas_(
+    'Auditoria',
+    [evento]
+  );
+
+  return evento;
+
+}
+
+
+/**
+ * ============================================================
+ * ACCESO A MOVIMIENTOS
+ * ============================================================
+ */
+
+function tareaMovimiento_(movimientoId) {
+
+  const movimiento =
+    dbPorId_(
+      'Movimientos',
+      'movimiento_id',
+      movimientoId
+    );
+
+  if (!movimiento) {
+
+    throw new Error(
+      'Movimiento inexistente.'
+    );
+
+  }
+
+  return movimiento;
+
+}
+
+
+/**
+ * Exige que el usuario tenga algún rol operativo
+ * válido sobre la operación del movimiento.
+ */
+function tareaExigirAccesoMovimiento_(
+  movimiento
+) {
+
+  const perfil =
+    authPerfil_();
+
+  const roles = [
+    'RRHH',
+    'IT',
+    'GERENCIA',
+    'ADMIN'
+  ];
+
+  const autorizado =
+    roles.some(rol =>
+      authTienePermiso_(
+        perfil,
+        rol,
+        movimiento.operacion_id
+      )
+    );
+
+  if (!autorizado) {
+
+    throw new Error(
+      'No tenés acceso a este movimiento.'
+    );
+
+  }
+
+  return perfil;
+
+}
+
+
+/**
+ * ============================================================
+ * ETIQUETAS DE ESTADO
+ * ============================================================
+ */
+
+function tareaEtiquetaMovimiento_(estado) {
+
+  const etiquetas = {
+
+    NUEVO:
+      'Nuevo',
+
+    ESPERANDO_CREDENCIALES:
+      'A la espera de usuarios y credenciales',
+
+    PREPARACION:
+      'Preparación del ingreso',
+
+    LISTO_PARA_INGRESO:
+      'Listo para ingreso',
+
+    POST_INGRESO:
+      'Seguimiento posterior al ingreso',
+
+    COMPLETADO:
+      'Completado',
+
+    EN_BAJA:
+      'Offboarding en proceso',
+
+    CANCELADO:
+      'Cancelado'
+
+  };
+
+  return etiquetas[estado] ||
+    estado;
+
+}
+
+
+/**
+ * ============================================================
+ * ZONA HORARIA
+ * ============================================================
+ */
+
+function tareaZonaOperacion_(operacionId) {
+
+  const operacion =
+    dbPorId_(
+      'Operaciones',
+      'operacion_id',
+      operacionId
+    );
+
+  if (!operacion) {
+
+    throw new Error(
+      'No se encontró la operación.'
+    );
+
+  }
+
+  return (
+    operacion.zona_horaria ||
+    Session.getScriptTimeZone()
+  );
+
+}
+
+
+function tareaFechaISOZona_(
+  fecha,
+  zona
+) {
+
+  if (
+    !fecha ||
+    !(fecha instanceof Date)
+  ) {
+    return '';
+  }
+
+  return Utilities.formatDate(
+    fecha,
+    zona,
+    'yyyy-MM-dd'
+  );
+
+}
+
+
+/**
+ * ============================================================
+ * SERIALIZACIÓN PARA WEB APP
+ * ============================================================
+ *
+ * Evitamos devolver objetos Date directamente
+ * a google.script.run.
+ */
+
+function tareaSerializarTarea_(
+  tarea,
+  zona
+) {
+
+  return {
+
+    tarea_id:
+      tarea.tarea_id,
+
+    movimiento_id:
+      tarea.movimiento_id,
+
+    plantilla_id:
+      tarea.plantilla_id,
+
+    origen:
+      tarea.origen,
+
+    codigo_catalogo:
+      tarea.codigo_catalogo,
+
+    descripcion:
+      tarea.descripcion,
+
+    categoria:
+      tarea.categoria,
+
+    sistema_id:
+      tarea.sistema_id,
+
+    responsable_rol:
+      tarea.responsable_rol,
+
+    responsable_email:
+      tarea.responsable_email,
+
+    obligatoria:
+      tarea.obligatoria === true,
+
+    critica_preingreso:
+      tarea.critica_preingreso === true,
+
+    fecha_limite:
+      tareaFechaISOZona_(
+        tarea.fecha_limite,
+        zona
+      ),
+
+    estado:
+      tarea.estado,
+
+    motivo_bloqueo:
+      tarea.motivo_bloqueo || '',
+
+    observaciones:
+      tarea.observaciones || '',
+
+    creado_at:
+      tarea.creado_at instanceof Date
+        ? Utilities.formatDate(
+            tarea.creado_at,
+            zona,
+            'yyyy-MM-dd HH:mm:ss'
+          )
+        : '',
+
+    creado_por:
+      tarea.creado_por || '',
+
+    completado_at:
+      tarea.completado_at instanceof Date
+        ? Utilities.formatDate(
+            tarea.completado_at,
+            zona,
+            'yyyy-MM-dd HH:mm:ss'
+          )
+        : '',
+
+    completado_por:
+      tarea.completado_por || ''
+
+  };
+
+}
+
+
+/**
+ * ============================================================
+ * RESUMEN DE TAREAS
+ * ============================================================
+ */
+
+function tareaResumenEstados_(tareas) {
+
+  const obligatorias =
+    tareas.filter(
+      t =>
+        t.obligatoria === true
+    );
+
+  const pendientesObligatorias =
+    obligatorias.filter(
+      t =>
+        !tareaEsResuelta_(
+          t.estado
+        )
+    );
+
+  const criticasPendientes =
+    obligatorias.filter(
+      t =>
+        t.critica_preingreso === true &&
+        !tareaEsResuelta_(
+          t.estado
+        )
+    );
+
+  const credencialesPendientes =
+    obligatorias.filter(
+      t =>
+        t.categoria ===
+          'CREDENCIALES' &&
+        !tareaEsResuelta_(
+          t.estado
+        )
+    );
+
+  const bloqueadas =
+    tareas.filter(
+      t =>
+        t.estado ===
+        'BLOQUEADA'
+    );
+
+  const resueltas =
+    tareas.filter(
+      t =>
+        tareaEsResuelta_(
+          t.estado
+        )
+    );
+
+  const iniciadas =
+    tareas.filter(
+      t =>
+        t.estado !==
+        'PENDIENTE'
+    );
+
+  return {
+
+    total:
+      tareas.length,
+
+    obligatorias:
+      obligatorias.length,
+
+    pendientes_obligatorias:
+      pendientesObligatorias.length,
+
+    criticas_pendientes:
+      criticasPendientes.length,
+
+    credenciales_pendientes:
+      credencialesPendientes.length,
+
+    bloqueadas:
+      bloqueadas.length,
+
+    resueltas:
+      resueltas.length,
+
+    iniciadas:
+      iniciadas.length,
+
+    progreso:
+      tareas.length
+        ? Math.round(
+            (
+              resueltas.length /
+              tareas.length
+            ) * 100
+          )
+        : 0
+
+  };
+
+}
+
+
+/**
+ * ============================================================
+ * CALCULAR ESTADO DEL ONBOARDING
+ * ============================================================
+ */
+
+function tareaCalcularEstadoOnboarding_(
+  movimiento,
+  tareas
+) {
+
+  if (
+    movimiento.estado ===
+    'CANCELADO'
+  ) {
+
+    return 'CANCELADO';
+
+  }
+
+  const resumen =
+    tareaResumenEstados_(
+      tareas
+    );
+
+  const zona =
+    tareaZonaOperacion_(
+      movimiento.operacion_id
+    );
+
+  const hoy =
+    Utilities.formatDate(
+      new Date(),
+      zona,
+      'yyyy-MM-dd'
+    );
+
+  const fechaIngreso =
+    tareaFechaISOZona_(
+      movimiento.fecha_efectiva,
+      zona
+    );
+
+  /**
+   * Todas las tareas obligatorias resueltas.
+   */
+  if (
+    resumen.obligatorias > 0 &&
+    resumen.pendientes_obligatorias === 0
+  ) {
+
+    if (
+      fechaIngreso &&
+      hoy < fechaIngreso
+    ) {
+
+      return 'LISTO_PARA_INGRESO';
+
+    }
+
+    return 'COMPLETADO';
+
+  }
+
+  /**
+   * Todavía no se ha realizado ninguna acción.
+   */
+  if (
+    resumen.iniciadas === 0
+  ) {
+
+    return 'NUEVO';
+
+  }
+
+  /**
+   * Mientras falten usuarios/credenciales,
+   * mantenemos visible este estado aunque
+   * existan tareas de IT ejecutándose en paralelo.
+   */
+  if (
+    resumen.credenciales_pendientes > 0
+  ) {
+
+    return 'ESPERANDO_CREDENCIALES';
+
+  }
+
+  /**
+   * Llegó la fecha de ingreso pero quedaron
+   * tareas obligatorias pendientes.
+   */
+  if (
+    fechaIngreso &&
+    hoy >= fechaIngreso
+  ) {
+
+    return 'POST_INGRESO';
+
+  }
+
+  /**
+   * Todo lo crítico previo al ingreso está listo,
+   * aunque exista alguna tarea no crítica pendiente.
+   */
+  if (
+    resumen.criticas_pendientes === 0
+  ) {
+
+    return 'LISTO_PARA_INGRESO';
+
+  }
+
+  return 'PREPARACION';
+
+}
+
+
+/**
+ * ============================================================
+ * RECALCULAR MOVIMIENTO
+ * ============================================================
+ *
+ * Se ejecuta después de:
+ *
+ * - Cambiar una tarea.
+ * - Añadir una tarea manual.
+ */
+
+function tareaRecalcularMovimientoSinLock_(
+  movimientoId,
+  usuario,
+  motivo
+) {
+
+  const movimiento =
+    tareaMovimiento_(
+      movimientoId
+    );
+
+  const tareas =
+    dbBuscar_(
+      'Tareas',
+      {
+        movimiento_id:
+          movimientoId
+      }
+    );
+
+  const resumen =
+    tareaResumenEstados_(
+      tareas
+    );
+
+  /**
+   * Por ahora la lógica completa de estados
+   * está implementada para ONBOARDING.
+   *
+   * El motor de offboarding se completará
+   * al implementar su módulo específico.
+   */
+  let nuevoEstado =
+    movimiento.estado;
+
+  if (
+    movimiento.tipo ===
+    'ONBOARDING'
+  ) {
+
+    nuevoEstado =
+      tareaCalcularEstadoOnboarding_(
+        movimiento,
+        tareas
+      );
+
+  }
+
+  const zona =
+    tareaZonaOperacion_(
+      movimiento.operacion_id
+    );
+
+  const hoy =
+    Utilities.formatDate(
+      new Date(),
+      zona,
+      'yyyy-MM-dd'
+    );
+
+  const fechaEfectiva =
+    tareaFechaISOZona_(
+      movimiento.fecha_efectiva,
+      zona
+    );
+
+  /**
+   * El empleado pasa a ACTIVO cuando llega
+   * realmente su fecha de ingreso.
+   *
+   * El estado laboral NO depende de que el
+   * onboarding ya esté completamente cerrado.
+   */
+  if (
+    movimiento.tipo ===
+      'ONBOARDING' &&
+    fechaEfectiva &&
+    hoy >= fechaEfectiva
+  ) {
+
+    const persona =
+      dbPorId_(
+        'Personas',
+        'persona_id',
+        movimiento.persona_id
+      );
+
+    if (
+      persona &&
+      persona.estado_laboral ===
+        'PREINGRESO'
+    ) {
+
+      const cambioPersona =
+        tareaActualizarSinLock_(
+          'Personas',
+          'persona_id',
+          movimiento.persona_id,
+          {
+            estado_laboral:
+              'ACTIVO'
+          }
+        );
+
+      tareaRegistrarAuditoriaSinLock_(
+
+        usuario,
+
+        'PERSONA',
+
+        movimiento.persona_id,
+
+        'ACTIVAR_PERSONA',
+
+        {
+          estado_laboral:
+            cambioPersona
+              .anterior
+              .estado_laboral
+        },
+
+        {
+          estado_laboral:
+            'ACTIVO'
+        },
+
+        'Fecha efectiva de ingreso alcanzada'
+
+      );
+
+    }
+
+  }
+
+  /**
+   * Actualizar estado del movimiento si cambió.
+   */
+  if (
+    nuevoEstado !==
+    movimiento.estado
+  ) {
+
+    const cambios = {
+
+      estado:
+        nuevoEstado
+
+    };
+
+    /**
+     * Solo se cierra cuando queda COMPLETADO.
+     */
+    if (
+      nuevoEstado ===
+      'COMPLETADO'
+    ) {
+
+      cambios.cerrado_at =
+        new Date();
+
+    } else if (
+      movimiento.estado ===
+        'COMPLETADO'
+    ) {
+
+      /**
+       * Si un administrador reabre una tarea
+       * de un onboarding ya cerrado.
+       */
+      cambios.cerrado_at = '';
+
+    }
+
+    tareaActualizarSinLock_(
+      'Movimientos',
+      'movimiento_id',
+      movimientoId,
+      cambios
+    );
+
+    tareaRegistrarAuditoriaSinLock_(
+
+      usuario,
+
+      'MOVIMIENTO',
+
+      movimientoId,
+
+      'CAMBIAR_ESTADO_MOVIMIENTO',
+
+      {
+        estado:
+          movimiento.estado
+      },
+
+      {
+        estado:
+          nuevoEstado
+      },
+
+      motivo ||
+        'Recalculado automáticamente'
+
+    );
+
+  }
+
+  return {
+
+    movimiento_id:
+      movimientoId,
+
+    estado:
+      nuevoEstado,
+
+    estado_etiqueta:
+      tareaEtiquetaMovimiento_(
+        nuevoEstado
+      ),
+
+    resumen:
+      resumen
+
+  };
+
+}
+
+
+/**
+ * ============================================================
+ * LISTAR TAREAS DE UN MOVIMIENTO
+ * ============================================================
+ */
+
+function apiListarTareasMovimiento(
+  movimientoId
+) {
+
+  const id =
+    tareaTexto_(
+      movimientoId,
+      100
+    );
+
+  const movimiento =
+    tareaMovimiento_(id);
+
+  tareaExigirAccesoMovimiento_(
+    movimiento
+  );
+
+  const zona =
+    tareaZonaOperacion_(
+      movimiento.operacion_id
+    );
+
+  const tareas =
+    dbBuscar_(
+      'Tareas',
+      {
+        movimiento_id: id
+      }
+    );
+
+  const serializadas =
+    tareas
+      .map(
+        t =>
+          tareaSerializarTarea_(
+            t,
+            zona
+          )
+      )
+      .sort(
+        (a, b) => {
+
+          const fechaA =
+            a.fecha_limite || '';
+
+          const fechaB =
+            b.fecha_limite || '';
+
+          if (
+            fechaA !== fechaB
+          ) {
+
+            return fechaA.localeCompare(
+              fechaB
+            );
+
+          }
+
+          return a.descripcion
+            .localeCompare(
+              b.descripcion
+            );
+
+        }
+      );
+
+  return {
+
+    ok: true,
+
+    movimiento_id:
+      id,
+
+    codigo:
+      movimiento.codigo,
+
+    estado:
+      movimiento.estado,
+
+    estado_etiqueta:
+      tareaEtiquetaMovimiento_(
+        movimiento.estado
+      ),
+
+    resumen:
+      tareaResumenEstados_(
+        tareas
+      ),
+
+    tareas:
+      serializadas
+
+  };
+
+}
+
+
+/**
+ * ============================================================
+ * OBTENER RESUMEN DE MOVIMIENTO
+ * ============================================================
+ */
+
+function apiResumenMovimiento(
+  movimientoId
+) {
+
+  const id =
+    tareaTexto_(
+      movimientoId,
+      100
+    );
+
+  const movimiento =
+    tareaMovimiento_(id);
+
+  tareaExigirAccesoMovimiento_(
+    movimiento
+  );
+
+  const tareas =
+    dbBuscar_(
+      'Tareas',
+      {
+        movimiento_id:
+          id
+      }
+    );
+
+  const zona =
+    tareaZonaOperacion_(
+      movimiento.operacion_id
+    );
+
+  return {
+
+    ok: true,
+
+    movimiento_id:
+      movimiento.movimiento_id,
+
+    codigo:
+      movimiento.codigo,
+
+    tipo:
+      movimiento.tipo,
+
+    operacion_id:
+      movimiento.operacion_id,
+
+    persona_id:
+      movimiento.persona_id,
+
+    fecha_efectiva:
+      tareaFechaISOZona_(
+        movimiento.fecha_efectiva,
+        zona
+      ),
+
+    estado:
+      movimiento.estado,
+
+    estado_etiqueta:
+      tareaEtiquetaMovimiento_(
+        movimiento.estado
+      ),
+
+    resumen:
+      tareaResumenEstados_(
+        tareas
+      )
+
+  };
+
+}
+
+
+/**
+ * ============================================================
+ * CAMBIAR ESTADO DE UNA TAREA
+ * ============================================================
+ *
+ * entrada:
+ *
+ * {
+ *   tarea_id: "...",
+ *   estado: "COMPLETADA",
+ *   motivo: "...",
+ *   observaciones: "..."
+ * }
+ */
+
+function apiCambiarEstadoTarea(
+  entrada
+) {
+
+  if (
+    !entrada ||
+    typeof entrada !== 'object' ||
+    Array.isArray(entrada)
+  ) {
+
+    throw new Error(
+      'Datos de tarea inválidos.'
+    );
+
+  }
+
+  const tareaId =
+    tareaTexto_(
+      entrada.tarea_id,
+      100
+    );
+
+  const nuevoEstado =
+    tareaTexto_(
+      entrada.estado,
+      30
+    );
+
+  const motivo =
+    tareaTexto_(
+      entrada.motivo,
+      1000
+    );
+
+  const observacionesNuevas =
+    tareaTexto_(
+      entrada.observaciones,
+      1000
+    );
+
+  if (
+    !TAREA_ESTADOS.includes(
+      nuevoEstado
+    )
+  ) {
+
+    throw new Error(
+      'Estado de tarea inválido.'
+    );
+
+  }
+
+  const localizado =
+    tareaBuscarFilaUnica_(
+      'Tareas',
+      'tarea_id',
+      tareaId
+    );
+
+  if (!localizado) {
+
+    throw new Error(
+      'Tarea inexistente.'
+    );
+
+  }
+
+  const tarea =
+    localizado.registro;
+
+  const movimiento =
+    tareaMovimiento_(
+      tarea.movimiento_id
+    );
+
+  const perfil =
+    tareaExigirAccesoMovimiento_(
+      movimiento
+    );
+
+  const admin =
+    tareaEsAdminGlobal_(
+      perfil
+    );
+
+  /**
+   * Solo la persona asignada o un administrador
+   * global puede modificar la tarea.
+   */
+  if (
+    !admin &&
+    authNormalizarEmail_(
+      tarea.responsable_email
+    ) !==
+      perfil.email
+  ) {
+
+    throw new Error(
+      'La tarea está asignada a otro responsable.'
+    );
+
+  }
+
+  if (
+    movimiento.estado ===
+      'CANCELADO'
+  ) {
+
+    throw new Error(
+      'No se puede modificar un movimiento cancelado.'
+    );
+
+  }
+
+  /**
+   * Un movimiento ya cerrado solo puede
+   * corregirse mediante administrador.
+   */
+  if (
+    movimiento.estado ===
+      'COMPLETADO' &&
+    !admin
+  ) {
+
+    throw new Error(
+      'El movimiento ya está cerrado.'
+    );
+
+  }
+
+  const estadoAnterior =
+    tarea.estado;
+
+  if (
+    estadoAnterior ===
+    nuevoEstado
+  ) {
+
+    throw new Error(
+      'La tarea ya se encuentra en ese estado.'
+    );
+
+  }
+
+  /**
+   * BLOQUEADA requiere explicación.
+   */
+  if (
+    nuevoEstado ===
+      'BLOQUEADA' &&
+    motivo.length < 3
+  ) {
+
+    throw new Error(
+      'Debés indicar el motivo del bloqueo.'
+    );
+
+  }
+
+  /**
+   * NO_APLICA siempre requiere justificación.
+   */
+  if (
+    nuevoEstado ===
+      'NO_APLICA' &&
+    motivo.length < 3
+  ) {
+
+    throw new Error(
+      'Debés justificar por qué la tarea no aplica.'
+    );
+
+  }
+
+  /**
+   * Reabrir una tarea resuelta requiere motivo.
+   */
+  if (
+    tareaEsResuelta_(
+      estadoAnterior
+    ) &&
+    !tareaEsResuelta_(
+      nuevoEstado
+    ) &&
+    motivo.length < 3
+  ) {
+
+    throw new Error(
+      'Debés indicar el motivo de la reapertura.'
+    );
+
+  }
+
+  const lock =
+    LockService.getScriptLock();
+
+  if (
+    !lock.tryLock(30000)
+  ) {
+
+    throw new Error(
+      'El sistema está procesando otra operación.'
+    );
+
+  }
+
+  try {
+
+    /**
+     * Releer bajo bloqueo.
+     */
+    const actualLocalizada =
+      tareaBuscarFilaUnica_(
+        'Tareas',
+        'tarea_id',
+        tareaId
+      );
+
+    if (!actualLocalizada) {
+
+      throw new Error(
+        'La tarea dejó de existir.'
+      );
+
+    }
+
+    const actual =
+      actualLocalizada.registro;
+
+    if (
+      actual.estado !==
+      estadoAnterior
+    ) {
+
+      throw new Error(
+        'La tarea fue modificada por otro usuario. ' +
+        'Actualizá la vista e intentá nuevamente.'
+      );
+
+    }
+
+    const ahora =
+      new Date();
+
+    const cambios = {
+
+      estado:
+        nuevoEstado,
+
+      motivo_bloqueo:
+        '',
+
+      completado_at:
+        '',
+
+      completado_por:
+        ''
+
+    };
+
+    /**
+     * Observaciones libres.
+     */
+    let observaciones =
+      actual.observaciones || '';
+
+    if (observacionesNuevas) {
+
+      observaciones =
+        tareaAgregarNota_(
+          observaciones,
+          observacionesNuevas
+        );
+
+    }
+
+    /**
+     * BLOQUEADA.
+     */
+    if (
+      nuevoEstado ===
+      'BLOQUEADA'
+    ) {
+
+      cambios.motivo_bloqueo =
+        motivo;
+
+    }
+
+    /**
+     * COMPLETADA / NO_APLICA
+     * cuentan como resolución.
+     */
+    if (
+      tareaEsResuelta_(
+        nuevoEstado
+      )
+    ) {
+
+      cambios.completado_at =
+        ahora;
+
+      cambios.completado_por =
+        perfil.email;
+
+    }
+
+    if (
+      nuevoEstado ===
+      'NO_APLICA'
+    ) {
+
+      observaciones =
+        tareaAgregarNota_(
+          observaciones,
+          'NO APLICA: ' + motivo
+        );
+
+    }
+
+    /**
+     * Reapertura.
+     */
+    if (
+      tareaEsResuelta_(
+        estadoAnterior
+      ) &&
+      !tareaEsResuelta_(
+        nuevoEstado
+      )
+    ) {
+
+      observaciones =
+        tareaAgregarNota_(
+          observaciones,
+          'REAPERTURA: ' + motivo
+        );
+
+    }
+
+    cambios.observaciones =
+      observaciones;
+
+    const resultadoCambio =
+      tareaActualizarSinLock_(
+        'Tareas',
+        'tarea_id',
+        tareaId,
+        cambios
+      );
+
+    tareaRegistrarAuditoriaSinLock_(
+
+      perfil.email,
+
+      'TAREA',
+
+      tareaId,
+
+      'CAMBIAR_ESTADO_TAREA',
+
+      {
+        estado:
+          estadoAnterior,
+
+        motivo_bloqueo:
+          actual.motivo_bloqueo || ''
+      },
+
+      {
+        estado:
+          nuevoEstado,
+
+        motivo_bloqueo:
+          cambios.motivo_bloqueo
+      },
+
+      motivo
+
+    );
+
+    const movimientoActualizado =
+      tareaRecalcularMovimientoSinLock_(
+
+        actual.movimiento_id,
+
+        perfil.email,
+
+        'Cambio de estado de tarea ' +
+          actual.codigo_catalogo
+
+      );
+
+    SpreadsheetApp.flush();
+
+    const zona =
+      tareaZonaOperacion_(
+        movimiento.operacion_id
+      );
+
+    return {
+
+      ok: true,
+
+      tarea:
+        tareaSerializarTarea_(
+          resultadoCambio.actual,
+          zona
+        ),
+
+      movimiento:
+        movimientoActualizado
+
+    };
+
+  } finally {
+
+    lock.releaseLock();
+
+  }
+
+}
+
+
+/**
+ * ============================================================
+ * AGREGAR TAREA MANUAL
+ * ============================================================
+ *
+ * RRHH, IT o Gerencia pueden crear tareas
+ * dentro de movimientos autorizados.
+ *
+ * entrada:
+ *
+ * {
+ *   movimiento_id: "...",
+ *   descripcion: "...",
+ *   categoria: "OTRAS",
+ *   responsable_rol: "IT",
+ *   responsable_email: "...",
+ *   fecha_limite: "2026-10-10",
+ *   obligatoria: true,
+ *   critica_preingreso: false,
+ *   sistema_id: "",
+ *   observaciones: ""
+ * }
+ */
+
+function apiAgregarTareaManual(
+  entrada
+) {
+
+  if (
+    !entrada ||
+    typeof entrada !== 'object' ||
+    Array.isArray(entrada)
+  ) {
+
+    throw new Error(
+      'Datos de tarea manual inválidos.'
+    );
+
+  }
+
+  const movimientoId =
+    tareaTexto_(
+      entrada.movimiento_id,
+      100
+    );
+
+  const movimiento =
+    tareaMovimiento_(
+      movimientoId
+    );
+
+  const perfil =
+    tareaExigirAccesoMovimiento_(
+      movimiento
+    );
+
+  /**
+   * La creación manual está permitida para
+   * RRHH, IT, Gerencia y Admin autorizados.
+   */
+  const puedeCrear = [
+    'RRHH',
+    'IT',
+    'GERENCIA',
+    'ADMIN'
+  ].some(
+    rol =>
+      authTienePermiso_(
+        perfil,
+        rol,
+        movimiento.operacion_id
+      )
+  );
+
+  if (!puedeCrear) {
+
+    throw new Error(
+      'No tenés autorización para agregar tareas.'
+    );
+
+  }
+
+  if (
+    movimiento.estado ===
+      'COMPLETADO' ||
+    movimiento.estado ===
+      'CANCELADO'
+  ) {
+
+    throw new Error(
+      'No se pueden agregar tareas a un movimiento cerrado.'
+    );
+
+  }
+
+  const descripcion =
+    tareaTexto_(
+      entrada.descripcion,
+      250
+    );
+
+  if (
+    descripcion.length < 3
+  ) {
+
+    throw new Error(
+      'La descripción de la tarea es obligatoria.'
+    );
+
+  }
+
+  const categoria =
+    tareaTexto_(
+      entrada.categoria,
+      50
+    );
+
+  if (
+    !TAREA_CATEGORIAS_MANUALES.includes(
+      categoria
+    )
+  ) {
+
+    throw new Error(
+      'Categoría de tarea inválida.'
+    );
+
+  }
+
+  const responsableRol =
+    tareaTexto_(
+      entrada.responsable_rol,
+      30
+    );
+
+  if (
+    !TAREA_ROLES.includes(
+      responsableRol
+    )
+  ) {
+
+    throw new Error(
+      'Rol responsable inválido.'
+    );
+
+  }
+
+  const responsableEmail =
+    movValidarResponsable_(
+
+      entrada.responsable_email,
+
+      responsableRol,
+
+      movimiento.operacion_id
+
+    );
+
+  const fechaTexto =
+    tareaTexto_(
+      entrada.fecha_limite,
+      10
+    );
+
+  const fechaLimite =
+    movFecha_(
+      fechaTexto
+    );
+
+  if (
+    typeof entrada.obligatoria !==
+    'boolean'
+  ) {
+
+    throw new Error(
+      'Debés indicar si la tarea es obligatoria.'
+    );
+
+  }
+
+  if (
+    typeof entrada.critica_preingreso !==
+    'boolean'
+  ) {
+
+    throw new Error(
+      'Debés indicar si la tarea es crítica para el ingreso.'
+    );
+
+  }
+
+  const sistemaId =
+    tareaTexto_(
+      entrada.sistema_id,
+      50
+    );
+
+  if (sistemaId) {
+
+    const sistema =
+      dbPorId_(
+        'Sistemas',
+        'sistema_id',
+        sistemaId
+      );
+
+    if (
+      !sistema ||
+      sistema.activo !== true
+    ) {
+
+      throw new Error(
+        'Sistema inexistente o inactivo.'
+      );
+
+    }
+
+  }
+
+  const observaciones =
+    tareaTexto_(
+      entrada.observaciones,
+      1000
+    );
+
+  const lock =
+    LockService.getScriptLock();
+
+  if (
+    !lock.tryLock(30000)
+  ) {
+
+    throw new Error(
+      'El sistema está procesando otra operación.'
+    );
+
+  }
+
+  try {
+
+    /**
+     * Revalidar movimiento bajo bloqueo.
+     */
+    const movimientoActual =
+      tareaMovimiento_(
+        movimientoId
+      );
+
+    if (
+      movimientoActual.estado ===
+        'COMPLETADO' ||
+      movimientoActual.estado ===
+        'CANCELADO'
+    ) {
+
+      throw new Error(
+        'El movimiento fue cerrado mientras se procesaba la solicitud.'
+      );
+
+    }
+
+    const ahora =
+      new Date();
+
+    const tareaId =
+      dbNuevoId_();
+
+    const codigoManual =
+      'MAN-' +
+      tareaId
+        .replace(/-/g, '')
+        .substring(0, 8)
+        .toUpperCase();
+
+    const registro = {
+
+      tarea_id:
+        tareaId,
+
+      movimiento_id:
+        movimientoId,
+
+      plantilla_id:
+        '',
+
+      origen:
+        'MANUAL',
+
+      codigo_catalogo:
+        codigoManual,
+
+      descripcion:
+        descripcion,
+
+      categoria:
+        categoria,
+
+      sistema_id:
+        sistemaId,
+
+      responsable_rol:
+        responsableRol,
+
+      responsable_email:
+        responsableEmail,
+
+      obligatoria:
+        entrada.obligatoria,
+
+      critica_preingreso:
+        movimiento.tipo ===
+          'ONBOARDING'
+          ? entrada.critica_preingreso
+          : false,
+
+      fecha_limite:
+        fechaLimite,
+
+      estado:
+        'PENDIENTE',
+
+      motivo_bloqueo:
+        '',
+
+      observaciones:
+        observaciones,
+
+      creado_at:
+        ahora,
+
+      creado_por:
+        perfil.email,
+
+      completado_at:
+        '',
+
+      completado_por:
+        ''
+
+    };
+
+    dbObjetoFila_(
+      'Tareas',
+      registro
+    );
+
+    movInsertarFilas_(
+      'Tareas',
+      [registro]
+    );
+
+    tareaRegistrarAuditoriaSinLock_(
+
+      perfil.email,
+
+      'TAREA',
+
+      tareaId,
+
+      'CREAR_TAREA_MANUAL',
+
+      '',
+
+      {
+        movimiento_id:
+          movimientoId,
+
+        codigo_catalogo:
+          codigoManual,
+
+        descripcion:
+          descripcion,
+
+        responsable_rol:
+          responsableRol,
+
+        responsable_email:
+          responsableEmail,
+
+        obligatoria:
+          entrada.obligatoria
+      },
+
+      'Tarea agregada manualmente'
+
+    );
+
+    const movimientoActualizado =
+      tareaRecalcularMovimientoSinLock_(
+
+        movimientoId,
+
+        perfil.email,
+
+        'Creación de tarea manual'
+
+      );
+
+    SpreadsheetApp.flush();
+
+    const zona =
+      tareaZonaOperacion_(
+        movimiento.operacion_id
+      );
+
+    return {
+
+      ok: true,
+
+      tarea:
+        tareaSerializarTarea_(
+          registro,
+          zona
+        ),
+
+      movimiento:
+        movimientoActualizado
+
+    };
+
+  } finally {
+
+    lock.releaseLock();
+
+  }
+
+}
+
+
+/**
+ * ============================================================
+ * RECALCULAR MANUALMENTE UN MOVIMIENTO
+ * ============================================================
+ *
+ * Función útil para diagnóstico y mantenimiento.
+ */
+
+function apiRecalcularMovimiento(
+  movimientoId
+) {
+
+  const id =
+    tareaTexto_(
+      movimientoId,
+      100
+    );
+
+  const movimiento =
+    tareaMovimiento_(id);
+
+  const perfil =
+    tareaExigirAccesoMovimiento_(
+      movimiento
+    );
+
+  const lock =
+    LockService.getScriptLock();
+
+  if (
+    !lock.tryLock(30000)
+  ) {
+
+    throw new Error(
+      'El sistema está procesando otra operación.'
+    );
+
+  }
+
+  try {
+
+    const resultado =
+      tareaRecalcularMovimientoSinLock_(
+
+        id,
+
+        perfil.email,
+
+        'Recalculo manual solicitado'
+
+      );
+
+    SpreadsheetApp.flush();
+
+    return {
+
+      ok: true,
+
+      ...resultado
+
+    };
+
+  } finally {
+
+    lock.releaseLock();
+
+  }
+
+}
