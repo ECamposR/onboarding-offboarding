@@ -730,40 +730,27 @@ function apiWebDetalleMovimientoInternoV18_(
   movimientoId
 ) {
 
-  const movimiento =
-    tareaMovimiento_(
+  const ctx = ctxCrearV18_({
+    metricas: !!PERF_DIAGNOSTICO_V18_ACTUAL_
+  });
+
+  try {
+    const movimiento = webExigirMovimientoContextoV18_(
+      ctx,
       movimientoId
     );
 
-  tareaExigirAccesoMovimiento_(
-    movimiento
-  );
+    const perfil = authPerfilContextoV18_(ctx);
 
-  if (
-    movimiento.tipo ===
-    'ONBOARDING'
-  ) {
-
-    return apiDetalleOnboarding(
-      movimientoId
+    return webDetalleMovimientoContextoV18_(
+      ctx,
+      movimiento,
+      movimientoId,
+      perfil
     );
-
+  } finally {
+    perfV18AdjuntarMetricasDB_(ctx);
   }
-
-  if (
-    movimiento.tipo ===
-    'OFFBOARDING'
-  ) {
-
-    return apiDetalleOffboarding(
-      movimientoId
-    );
-
-  }
-
-  throw new Error(
-    'Tipo de movimiento desconocido.'
-  );
 
 }
 

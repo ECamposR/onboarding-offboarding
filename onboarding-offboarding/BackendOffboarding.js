@@ -4092,105 +4092,13 @@ function apiDetalleOffboardingInternoPerfV18_(
       }
     );
 
-  return {
-
-    ok: true,
-
-    persona: {
-
-      persona_id:
-        persona.persona_id,
-
-      nombre_completo:
-        persona.nombre_completo,
-
-      correo_corporativo:
-        persona.correo_corporativo || '',
-
-      estado_laboral:
-        persona.estado_laboral
-
-    },
-
-    movimiento: {
-
-      movimiento_id:
-        movimiento.movimiento_id,
-
-      codigo:
-        movimiento.codigo,
-
-      operacion_id:
-        movimiento.operacion_id,
-
-      departamento_id:
-        movimiento.departamento_id,
-
-      puesto_id:
-        movimiento.puesto_id,
-
-      fecha_salida:
-        tareaFechaISOZona_(
-          movimiento.fecha_efectiva,
-          zona
-        ),
-
-      estado:
-        movimiento.estado,
-
-      estado_etiqueta:
-        tareaEtiquetaMovimiento_(
-          movimiento.estado
-        ),
-
-      ticket_referencia:
-        movimiento.ticket_referencia || '',
-
-      rrhh_email:
-        movimiento.rrhh_email,
-
-      it_email:
-        movimiento.it_email,
-
-      jefatura_email:
-        movimiento.jefatura_email,
-
-      observaciones:
-        movimiento.observaciones || ''
-
-    },
-
-    resumen:
-      tareaResumenEstados_(
-        tareas
-      ),
-
-    tareas:
-      tareas.map(
-        t =>
-          tareaSerializarTarea_(
-            t,
-            zona
-          )
-      ),
-
-    accesos:
-      accesos.map(
-        a =>
-          onbSerializarAcceso_(
-            a,
-            zona
-          )
-      ),
-
-    activos:
-      activos.map(
-        a =>
-          onbSerializarActivo_(
-            a,
-            zona
-          )
-      )
-
-  };
+  return webDetalleRespuestaDesdeDatosV18_(
+    movimiento,
+    persona,
+    zona,
+    tareas,
+    accesos,
+    activos,
+    'OFFBOARDING'
+  );
 }

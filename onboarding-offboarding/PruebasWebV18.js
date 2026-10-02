@@ -937,3 +937,360 @@ function webTestAssertV18_(condicion, mensaje) {
   }
 
 }
+
+
+function pruebaDetalleMovimientoV18Pura() {
+  const datos = webTestDatosV18_(0);
+  const fechaEfectiva = new Date('2026-10-01T03:30:00Z');
+
+  datos.Movimientos.push(
+    webTestRegistroV18_('Movimientos', {
+      movimiento_id: 'MOV-DETALLE',
+      codigo: 'ONB-DETALLE',
+      persona_id: 'P-1',
+      tipo: 'ONBOARDING',
+      operacion_id: 'SV1',
+      departamento_id: 'VENTAS',
+      puesto_id: 'VENDEDOR',
+      perfil: 'OPERATIVO',
+      jefatura_email: 'jefatura@example.test',
+      rrhh_email: 'rrhh@example.test',
+      it_email: 'it@example.test',
+      fecha_efectiva: fechaEfectiva,
+      estado: 'PREPARACION',
+      ticket_referencia: '',
+      observaciones: ''
+    }),
+    webTestRegistroV18_('Movimientos', {
+      movimiento_id: 'MOV-DETALLE-OFF',
+      codigo: 'OFF-DETALLE',
+      persona_id: 'P-1',
+      tipo: 'OFFBOARDING',
+      operacion_id: 'SV1',
+      departamento_id: 'VENTAS',
+      puesto_id: 'VENDEDOR',
+      fecha_efectiva: new Date('2026-10-02T03:30:00Z'),
+      estado: 'EN_BAJA',
+      ticket_referencia: 'TK-1',
+      observaciones: 'nota de baja'
+    })
+  );
+
+  datos.Tareas.push(
+    webTestRegistroV18_('Tareas', {
+      tarea_id: 'T-DET-2',
+      movimiento_id: 'MOV-DETALLE',
+      codigo_catalogo: 'ON-2',
+      descripcion: 'Segunda tarea',
+      categoria: 'IT',
+      fecha_limite: new Date('2026-10-02T03:30:00Z'),
+      obligatoria: true,
+      estado: 'COMPLETADA',
+      creado_at: new Date('2026-09-29T15:00:00Z'),
+      completado_at: new Date('2026-09-30T15:30:00Z')
+    }),
+    webTestRegistroV18_('Tareas', {
+      tarea_id: 'T-DET-1',
+      movimiento_id: 'MOV-DETALLE',
+      codigo_catalogo: 'ON-1',
+      descripcion: 'Primera tarea',
+      categoria: 'RRHH',
+      fecha_limite: new Date('2026-10-01T03:30:00Z'),
+      obligatoria: true,
+      estado: 'PENDIENTE',
+      creado_at: new Date('2026-09-28T15:00:00Z')
+    }),
+    webTestRegistroV18_('Tareas', {
+      tarea_id: 'T-DET-3',
+      movimiento_id: 'MOV-DETALLE',
+      codigo_catalogo: 'ON-3',
+      descripcion: 'Tercera tarea',
+      categoria: 'IT',
+      fecha_limite: new Date('2026-10-03T03:30:00Z'),
+      obligatoria: true,
+      estado: 'NO_APLICA',
+      creado_at: new Date('2026-09-30T15:00:00Z'),
+      completado_at: new Date('2026-09-30T16:30:00Z'),
+      observaciones: ''
+    })
+  );
+
+  datos.Accesos.push(
+    webTestRegistroV18_('Accesos', {
+      acceso_id: 'A-2',
+      persona_id: 'P-1',
+      sistema_id: 'CORREO',
+      usuario_sistema: 'p1',
+      estado: 'PENDIENTE',
+      fecha_alta: new Date('2026-10-01T03:30:00Z')
+    }),
+    webTestRegistroV18_('Accesos', {
+      acceso_id: 'A-1',
+      persona_id: 'P-1',
+      sistema_id: 'CORREO',
+      usuario_sistema: '',
+      estado: 'ACTIVO',
+      fecha_alta: new Date('2026-10-02T03:30:00Z'),
+      confirmado_por: 'it@example.test'
+    })
+  );
+
+  datos.Activos.push(
+    webTestRegistroV18_('Activos', {
+      asignacion_id: 'AS-2',
+      persona_id: 'P-1',
+      tipo_activo: 'LAPTOP',
+      identificador: 'LT-2',
+      descripcion: '',
+      fecha_asignacion: new Date('2026-10-01T03:30:00Z'),
+      estado: 'ASIGNADO'
+    }),
+    webTestRegistroV18_('Activos', {
+      asignacion_id: 'AS-1',
+      persona_id: 'P-1',
+      tipo_activo: 'CELULAR',
+      identificador: 'CE-1',
+      descripcion: 'Equipo devuelto',
+      fecha_asignacion: new Date('2026-09-29T03:30:00Z'),
+      estado: 'DEVUELTO'
+    })
+  );
+
+  const ctx = webTestContextoV18_(datos, true);
+  const perfil = authConstruirPerfilContextoV18_(
+    ctx,
+    'local@ejemplo.test'
+  );
+
+  const movimiento = webExigirMovimientoContextoV18_(
+    ctx,
+    'MOV-DETALLE'
+  );
+
+  const actual = webDetalleMovimientoContextoV18_(
+    ctx,
+    movimiento,
+    'MOV-DETALLE',
+    perfil
+  );
+
+  const esperado = webTestDetalleLegacyV173_(
+    datos,
+    'MOV-DETALLE',
+    'ONBOARDING'
+  );
+
+  webTestAssertV18_(
+    JSON.stringify(actual) === JSON.stringify(esperado),
+    'Detalle onboarding debe conservar la respuesta semántica V1.7.3.'
+  );
+
+  webTestAssertV18_(
+    actual.tareas.map(t => t.tarea_id).join(',') ===
+      'T-DET-2,T-DET-1,T-DET-3',
+    'Debe conservar el orden físico de tareas.'
+  );
+
+  webTestAssertV18_(
+    actual.accesos.map(a => a.acceso_id).join(',') === 'A-2,A-1' &&
+      actual.activos.map(a => a.asignacion_id).join(',') === 'AS-2,AS-1',
+    'Debe conservar el orden físico de accesos y activos.'
+  );
+
+  webTestAssertV18_(
+    actual.movimiento.fecha_efectiva === '2026-09-30' &&
+      actual.tareas[0].fecha_limite === '2026-10-01' &&
+      actual.accesos[0].fecha_alta === '2026-09-30',
+    'Fechas del detalle deben usar la zona horaria de la operación.'
+  );
+
+  const detailProfile = {
+    email: 'local@ejemplo.test',
+    permisos: [{ rol: 'RRHH', operacion_id: 'SV1' }]
+  };
+  const offMovimiento = webExigirMovimientoContextoV18_(
+    ctx,
+    'MOV-DETALLE-OFF'
+  );
+
+  webTestAssertV18_(
+    JSON.stringify(webDetalleMovimientoContextoV18_(
+      ctx,
+      offMovimiento,
+      'MOV-DETALLE-OFF',
+      detailProfile
+    )) === JSON.stringify(webTestDetalleLegacyV173_(
+      datos,
+      'MOV-DETALLE-OFF',
+      'OFFBOARDING'
+    )),
+    'Detalle offboarding debe conservar su respuesta V1.7.3.'
+  );
+
+  const cargas = ctxMetricasV18_(ctx).tables;
+  [
+    'Movimientos', 'Usuarios', 'Permisos', 'Operaciones',
+    'Personas', 'Tareas', 'Accesos', 'Activos'
+  ].forEach(tabla => {
+    webTestAssertV18_(
+      cargas[tabla] && cargas[tabla].loads === 1,
+      'La tabla ' + tabla + ' debe cargarse una sola vez por contexto.'
+    );
+  });
+
+  webTestAssertErrorV18_(
+    () => webExigirMovimientoContextoV18_(ctx, 'NO-EXISTE'),
+    'Movimiento inexistente.'
+  );
+
+  webTestAssertErrorV18_(
+    () => webDetalleMovimientoContextoV18_(
+      ctx,
+      movimiento,
+      'MOV-DETALLE',
+      {
+        email: 'local@ejemplo.test',
+        permisos: [{ rol: 'RRHH', operacion_id: 'SV2' }]
+      }
+    ),
+    'No tenés acceso a este movimiento.'
+  );
+
+  const movimientoSinPersona = webTestRegistroV18_(
+    'Movimientos',
+    {
+      movimiento_id: 'MOV-SIN-PERSONA-DET',
+      persona_id: 'P-NO-EXISTE',
+      tipo: 'ONBOARDING',
+      operacion_id: 'SV1'
+    }
+  );
+  const datosSinPersona = webTestDatosV18_(0);
+  datosSinPersona.Movimientos.push(movimientoSinPersona);
+  const ctxSinPersona = webTestContextoV18_(datosSinPersona, true);
+  const moveSinPersona = webExigirMovimientoContextoV18_(
+    ctxSinPersona,
+    'MOV-SIN-PERSONA-DET'
+  );
+
+  webTestAssertErrorV18_(
+    () => webDetalleMovimientoContextoV18_(
+      ctxSinPersona,
+      moveSinPersona,
+      'MOV-SIN-PERSONA-DET',
+      perfil
+    ),
+    'No se encontró la persona del movimiento.'
+  );
+
+  return {
+    ok: true,
+    comprobaciones: [
+      'respuesta onboarding vs semántica V1.7.3',
+      'respuesta offboarding vs semántica V1.7.3',
+      'estados de tareas y resumen',
+      'accesos/activos en varios estados',
+      'campos vacíos, fechas y zona horaria',
+      'orden físico de arrays',
+      'cargas únicas de las ocho tablas',
+      'movimiento inexistente',
+      'acceso no autorizado',
+      'persona inexistente'
+    ]
+  };
+}
+
+
+function webTestDetalleLegacyV173_(datos, movimientoId, tipo) {
+  const id = tipo === 'ONBOARDING'
+    ? onbTexto_(movimientoId, 100)
+    : offTexto_(movimientoId, 100);
+
+  const movimiento = datos.Movimientos
+    .map(fila => webTestObjetoDesdeFilaV18_('Movimientos', fila))
+    .find(registro => registro.movimiento_id === id);
+
+  if (!movimiento) throw new Error('Movimiento inexistente.');
+
+  const persona = datos.Personas
+    .map(fila => webTestObjetoDesdeFilaV18_('Personas', fila))
+    .find(registro => registro.persona_id === movimiento.persona_id);
+
+  if (!persona && tipo === 'ONBOARDING') {
+    throw new Error('No se encontró la persona del movimiento.');
+  }
+
+  const operacion = datos.Operaciones
+    .map(fila => webTestObjetoDesdeFilaV18_('Operaciones', fila))
+    .find(registro => registro.operacion_id === movimiento.operacion_id);
+
+  if (!operacion) throw new Error('No se encontró la operación.');
+
+  const zona = operacion.zona_horaria || Session.getScriptTimeZone();
+  const tareas = datos.Tareas
+    .map(fila => webTestObjetoDesdeFilaV18_('Tareas', fila))
+    .filter(registro => registro.movimiento_id === id);
+  const accesos = datos.Accesos
+    .map(fila => webTestObjetoDesdeFilaV18_('Accesos', fila))
+    .filter(registro => registro.persona_id === movimiento.persona_id);
+  const activos = datos.Activos
+    .map(fila => webTestObjetoDesdeFilaV18_('Activos', fila))
+    .filter(registro => registro.persona_id === movimiento.persona_id);
+
+  const movimientoRespuesta = {
+    movimiento_id: movimiento.movimiento_id,
+    codigo: movimiento.codigo,
+    operacion_id: movimiento.operacion_id,
+    departamento_id: movimiento.departamento_id,
+    puesto_id: movimiento.puesto_id
+  };
+  if (tipo === 'ONBOARDING') movimientoRespuesta.perfil = movimiento.perfil;
+  movimientoRespuesta[tipo === 'ONBOARDING' ? 'fecha_efectiva' : 'fecha_salida'] =
+    tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
+  movimientoRespuesta.estado = movimiento.estado;
+  movimientoRespuesta.estado_etiqueta = tareaEtiquetaMovimiento_(movimiento.estado);
+  movimientoRespuesta.ticket_referencia = movimiento.ticket_referencia || '';
+  movimientoRespuesta.rrhh_email = movimiento.rrhh_email;
+  movimientoRespuesta.it_email = movimiento.it_email;
+  movimientoRespuesta.jefatura_email = movimiento.jefatura_email;
+  movimientoRespuesta.observaciones = movimiento.observaciones || '';
+
+  return {
+    ok: true,
+    persona: {
+      persona_id: persona.persona_id,
+      nombre_completo: persona.nombre_completo,
+      correo_corporativo: persona.correo_corporativo || '',
+      estado_laboral: persona.estado_laboral
+    },
+    movimiento: movimientoRespuesta,
+    resumen: tareaResumenEstados_(tareas),
+    tareas: tareas.map(tarea => tareaSerializarTarea_(tarea, zona)),
+    accesos: accesos.map(acceso => onbSerializarAcceso_(acceso, zona)),
+    activos: activos.map(activo => onbSerializarActivo_(activo, zona))
+  };
+}
+
+
+function webTestObjetoDesdeFilaV18_(tabla, fila) {
+  const registro = {};
+  DB[tabla].forEach((columna, indice) => {
+    registro[columna] = fila[indice];
+  });
+  return registro;
+}
+
+
+function webTestAssertErrorV18_(ejecutar, mensajeEsperado) {
+  let mensaje = '';
+  try {
+    ejecutar();
+  } catch (error) {
+    mensaje = error.message;
+  }
+
+  webTestAssertV18_(
+    mensaje === mensajeEsperado,
+    'Error esperado "' + mensajeEsperado + '", recibido "' + mensaje + '".'
+  );
+}
