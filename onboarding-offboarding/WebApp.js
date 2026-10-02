@@ -764,25 +764,26 @@ function apiWebDetalleMovimientoInternoV18_(
 function apiWebCrearOnboarding(
   entrada
 ) {
-
-  const creado =
-    apiCrearOnboarding(
-      entrada
-    );
-
-  return {
-
-    ok: true,
-
-    creado:
-      creado,
-
-    detalle:
-      apiDetalleOnboarding(
-        creado.movimiento_id
-      )
-
-  };
+  return perfV18Ejecutar_('apiWebCrearOnboarding', medicion => {
+    const ctx = ctxCrearV18_({ metricas: !!medicion });
+    try {
+      if (!entrada || typeof entrada !== 'object' || Array.isArray(entrada)) {
+        throw new Error('Datos de onboarding inválidos.');
+      }
+      // El flujo legacy valida primero que la operación exista y esté activa,
+      // antes de construir el perfil y validar el permiso de creación.
+      const operacionId = movTexto_(entrada.operacion_id, 30);
+      const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', operacionId);
+      if (!operacion || operacion.activa !== true) {
+        throw new Error('Operación inexistente o inactiva.');
+      }
+      const perfil = authPerfilContextoV18_(ctx);
+      if (medicion) medicion.detailMs = 0;
+      return apiCrearOnboardingContextoV18_(ctx, entrada, perfil);
+    } finally {
+      if (medicion) perfV18AdjuntarMetricasDB_(ctx);
+    }
+  });
 
 }
 

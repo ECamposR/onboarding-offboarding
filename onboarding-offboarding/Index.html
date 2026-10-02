@@ -6984,6 +6984,8 @@
     button
   ) {
 
+    if (!button || button.disabled) return;
+
     setButtonBusy(
       button,
       true,
@@ -7099,33 +7101,48 @@
           data
         );
 
+      if (!response || !response.creado || !response.creado.codigo || !response.detalle || !response.dashboard_patch ||
+          !response.dashboard_patch.movimiento) {
+        throw new Error('No se recibió el onboarding creado.');
+      }
 
-      STATE.dashboardDirty =
-        true;
-
-
-      document
-        .getElementById(
-          'modalRoot'
-        )
-        .innerHTML =
-          '';
-
-
-      await refreshDashboard();
-
-
-      toast(
-        'Onboarding ' +
-        response.creado.codigo +
-        ' creado.'
+      const dashboardWasDirty = STATE.dashboardDirty;
+      const dashboardActual = STATE.dashboard;
+      const dashboard = {
+        ...dashboardActual,
+        movimientos: (dashboardActual.movimientos || []).slice(),
+        mis_tareas: (dashboardActual.mis_tareas || []).slice(),
+        resumen: { ...(dashboardActual.resumen || {}) }
+      };
+      const patch = response.dashboard_patch;
+      dashboard.movimientos = dashboard.movimientos
+        .filter(m => m.movimiento_id !== patch.movimiento.movimiento_id);
+      dashboard.movimientos.push(patch.movimiento);
+      dashboard.movimientos.sort((a, b) =>
+        a.fecha_efectiva !== b.fecha_efectiva
+          ? a.fecha_efectiva.localeCompare(b.fecha_efectiva)
+          : a.codigo.localeCompare(b.codigo)
       );
 
+      const nuevasTareas = patch.mis_tareas || [];
+      const idsNuevasTareas = new Set(nuevasTareas.map(t => t.tarea_id));
+      dashboard.mis_tareas = dashboard.mis_tareas
+        .filter(t => !idsNuevasTareas.has(t.tarea_id))
+        .concat(nuevasTareas)
+        .sort((a, b) => (a.fecha_limite || '9999').localeCompare(b.fecha_limite || '9999'));
 
-      await openMovement(
-        response.creado
-          .movimiento_id
-      );
+      Object.keys(patch.resumen_delta || {}).forEach(clave => {
+        dashboard.resumen[clave] = (dashboard.resumen[clave] || 0) + patch.resumen_delta[clave];
+      });
+      STATE.dashboard = dashboard;
+      STATE.dashboardDirty = dashboardWasDirty;
+      STATE.detalle = response.detalle;
+      STATE.activeDetailTab = 'summary';
+
+      document.getElementById('modalRoot').innerHTML = '';
+      renderDashboard();
+      renderDetail();
+      toast('Onboarding ' + response.creado.codigo + ' creado.');
 
     } catch (
       error

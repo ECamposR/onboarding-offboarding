@@ -189,18 +189,18 @@ function movFechaISO_(fecha) {
 
 function movCatalogo_(
   tipo,
-  codigo
+  codigo,
+  ctx
 ) {
 
-  const resultados =
-    dbBuscar_(
-      'Catalogos',
-      {
-        tipo: tipo,
-        codigo: codigo,
-        activo: true
-      }
-    );
+  const resultados = ctx
+    ? ctxFilasPorIndiceV18_(ctx, 'Catalogos', 'tipo', tipo)
+        .map(registro => registro.data)
+        .filter(registro => registro.codigo === codigo && registro.activo === true)
+    : dbBuscar_(
+        'Catalogos',
+        { tipo: tipo, codigo: codigo, activo: true }
+      );
 
   if (
     resultados.length !== 1
@@ -221,18 +221,16 @@ function movCatalogo_(
 function movValidarResponsable_(
   email,
   rol,
-  operacionId
+  operacionId,
+  ctx
 ) {
 
   const correo =
     movEmail_(email);
 
-  const usuario =
-    dbPorId_(
-      'Usuarios',
-      'email',
-      correo
-    );
+  const usuario = ctx
+    ? ctxPorIndiceV18_(ctx, 'Usuarios', 'email', correo)
+    : dbPorId_('Usuarios', 'email', correo);
 
   if (
     !usuario ||
@@ -247,14 +245,11 @@ function movValidarResponsable_(
 
   }
 
-  const permisos =
-    dbBuscar_(
-      'Permisos',
-      {
-        email: correo,
-        rol: rol
-      }
-    );
+  const permisos = ctx
+    ? ctxFilasPorIndiceV18_(ctx, 'Permisos', 'email', correo)
+        .map(registro => registro.data)
+        .filter(permiso => permiso.rol === rol)
+    : dbBuscar_('Permisos', { email: correo, rol: rol });
 
   const autorizado =
     permisos.some(
@@ -280,6 +275,17 @@ function movValidarResponsable_(
 }
 
 
+function movExigirCreadorContextoV18_(perfil, operacionId, ctx) {
+  const autorizado = ['RRHH', 'ADMIN'].some(rol =>
+    authTienePermisoContextoV18_(perfil, rol, operacionId, ctx)
+  );
+  if (!autorizado) {
+    throw new Error('No tenés permisos suficientes para esta operación.');
+  }
+  return perfil;
+}
+
+
 /**
  * ============================================================
  * PREPARAR ONBOARDING
@@ -290,7 +296,7 @@ function movValidarResponsable_(
  * No escribe información.
  */
 
-function movPrepararOnboarding_(entrada) {
+function movPrepararOnboarding_(entrada, ctx, perfilContexto) {
 
   if (
     !entrada ||
@@ -310,12 +316,9 @@ function movPrepararOnboarding_(entrada) {
       30
     );
 
-  const operacion =
-    dbPorId_(
-      'Operaciones',
-      'operacion_id',
-      operacionId
-    );
+  const operacion = ctx
+    ? ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', operacionId)
+    : dbPorId_('Operaciones', 'operacion_id', operacionId);
 
   if (
     !operacion ||
@@ -334,11 +337,9 @@ function movPrepararOnboarding_(entrada) {
    * RRHH autorizado
    * o ADMIN global/autorizado.
    */
-  const creador =
-    authExigirAlguno_(
-      ['RRHH', 'ADMIN'],
-      operacionId
-    );
+  const creador = ctx
+    ? movExigirCreadorContextoV18_(perfilContexto, operacionId, ctx)
+    : authExigirAlguno_(['RRHH', 'ADMIN'], operacionId);
 
   const nombre =
     movTexto_(
@@ -370,13 +371,15 @@ function movPrepararOnboarding_(entrada) {
 
   movCatalogo_(
     'DEPARTAMENTO',
-    departamentoId
+    departamentoId,
+    ctx
   );
 
   const puesto =
     movCatalogo_(
       'PUESTO',
-      puestoId
+      puestoId,
+      ctx
     );
 
   if (
@@ -408,21 +411,24 @@ function movPrepararOnboarding_(entrada) {
     movValidarResponsable_(
       entrada.rrhh_email,
       'RRHH',
-      operacionId
+      operacionId,
+      ctx
     );
 
   const itEmail =
     movValidarResponsable_(
       entrada.it_email,
       'IT',
-      operacionId
+      operacionId,
+      ctx
     );
 
   const jefaturaEmail =
     movValidarResponsable_(
       entrada.jefatura_email,
       'GERENCIA',
-      operacionId
+      operacionId,
+      ctx
     );
 
   const personaId =
@@ -435,12 +441,9 @@ function movPrepararOnboarding_(entrada) {
 
   if (personaId) {
 
-    const persona =
-      dbPorId_(
-        'Personas',
-        'persona_id',
-        personaId
-      );
+    const persona = ctx
+      ? ctxPorIndiceV18_(ctx, 'Personas', 'persona_id', personaId)
+      : dbPorId_('Personas', 'persona_id', personaId);
 
     if (!persona) {
 
@@ -461,14 +464,11 @@ function movPrepararOnboarding_(entrada) {
 
     }
 
-    const abiertos =
-      dbBuscar_(
-        'Movimientos',
-        {
-          persona_id:
-            personaId
-        }
-      ).filter(
+    const abiertos = (ctx
+      ? ctxFilasPorIndiceV18_(ctx, 'Movimientos', 'persona_id', personaId)
+          .map(registro => registro.data)
+      : dbBuscar_('Movimientos', { persona_id: personaId })
+    ).filter(
         m =>
           m.estado !== 'COMPLETADO' &&
           m.estado !== 'CANCELADO'
@@ -617,7 +617,8 @@ function movPrepararOnboarding_(entrada) {
 
 function movResolverResponsable_(
   datos,
-  reglaResponsable
+  reglaResponsable,
+  ctx
 ) {
 
   let rol =
@@ -631,17 +632,14 @@ function movResolverResponsable_(
     ].includes(rol)
   ) {
 
-    const reglas =
-      dbBuscar_(
-        'ReglasResponsables',
-        {
-          operacion_id:
-            datos.operacion_id,
-
-          accion:
-            reglaResponsable
-        }
-      );
+    const reglas = ctx
+      ? ctxFilasPorIndiceV18_(ctx, 'ReglasResponsables', 'operacion_id', datos.operacion_id)
+          .map(registro => registro.data)
+          .filter(regla => regla.accion === reglaResponsable)
+      : dbBuscar_('ReglasResponsables', {
+          operacion_id: datos.operacion_id,
+          accion: reglaResponsable
+        });
 
     if (
       reglas.length !== 1
@@ -813,15 +811,11 @@ function movAplicaPlantilla_(
  * No escribe información.
  */
 
-function movGenerarTareas_(datos) {
+function movGenerarTareas_(datos, ctx) {
 
-  const plantillas =
-    dbBuscar_(
-      'Plantillas',
-      {
-        activa: true
-      }
-    );
+  const plantillas = ctx
+    ? ctxLeerTablaV18_(ctx, 'Plantillas').filter(p => p.activa === true)
+    : dbBuscar_('Plantillas', { activa: true });
 
   const aplicables =
     plantillas.filter(
@@ -857,7 +851,8 @@ function movGenerarTareas_(datos) {
         const responsable =
           movResolverResponsable_(
             datos,
-            p.regla_responsable
+            p.regla_responsable,
+            ctx
           );
 
         const fechaLimite =
@@ -947,7 +942,8 @@ function movGenerarTareas_(datos) {
 
 function movSiguienteCodigo_(
   tipo,
-  fechaRegistro
+  fechaRegistro,
+  ctx
 ) {
 
   const prefijo =
@@ -965,10 +961,9 @@ function movSiguienteCodigo_(
     anio +
     '-';
 
-  const movimientos =
-    dbLeer_(
-      'Movimientos'
-    );
+  const movimientos = ctx
+    ? ctxLeerTablaV18_(ctx, 'Movimientos')
+    : dbLeer_('Movimientos');
 
   let mayor = 0;
 
@@ -1577,4 +1572,218 @@ function apiCrearOnboarding(
 
   }
 
+}
+
+
+/**
+ * Creación Web contextual V1.8. El perfil viene de authPerfilContextoV18_;
+ * las referencias y snapshots mutables se leen una vez dentro del lock.
+ */
+function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
+  const marcaLock = perfV18FaseInicio_('lockWait');
+  const lock = LockService.getScriptLock();
+  let lockHeld = false;
+  let obtenido = false;
+  try {
+    try {
+      obtenido = lock.tryLock(30000);
+    } finally {
+      perfV18FaseFin_(marcaLock, 'lockWaitMs');
+    }
+    if (!obtenido) {
+      throw new Error('El sistema está procesando otra solicitud. Intentá nuevamente.');
+    }
+    lockHeld = true;
+
+    // El correlativo y las comprobaciones de persona/movimientos usan datos frescos bajo lock.
+    ctxLeerTablaV18_(ctx, 'Movimientos');
+    const datos = movPrepararOnboarding_(entrada, ctx, perfil);
+    const tareasBase = movGenerarTareas_(datos, ctx);
+    if (!tareasBase.length) {
+      throw new Error('No se encontraron plantillas aplicables.');
+    }
+
+    const ahora = new Date();
+    const personaNueva = !datos.persona_id;
+    const personaId = datos.persona_id || dbNuevoId_();
+    const persona = personaNueva
+      ? {
+          persona_id: personaId,
+          nombre_completo: datos.nombre_completo,
+          correo_corporativo: '',
+          estado_laboral: 'PREINGRESO'
+        }
+      : ctxPorIndiceV18_(ctx, 'Personas', 'persona_id', personaId);
+    if (!persona) {
+      throw new Error('La persona indicada no existe.');
+    }
+
+    const movimientoId = dbNuevoId_();
+    const codigo = movSiguienteCodigo_('ONBOARDING', ahora, ctx);
+    const movimiento = {
+      movimiento_id: movimientoId,
+      codigo,
+      persona_id: personaId,
+      tipo: 'ONBOARDING',
+      operacion_id: datos.operacion_id,
+      departamento_id: datos.departamento_id,
+      puesto_id: datos.puesto_id,
+      perfil: datos.perfil,
+      jefatura_email: datos.jefatura_email,
+      rrhh_email: datos.rrhh_email,
+      it_email: datos.it_email,
+      fecha_efectiva: datos.fecha_ingreso,
+      registrado_at: ahora,
+      creado_por: datos.creado_por,
+      estado: 'NUEVO',
+      ticket_referencia: '',
+      cerrado_at: '',
+      observaciones: datos.observaciones
+    };
+    const tareas = tareasBase.map(t => ({
+      tarea_id: dbNuevoId_(),
+      movimiento_id: movimientoId,
+      plantilla_id: t.plantilla_id,
+      origen: 'PLANTILLA',
+      codigo_catalogo: t.codigo_catalogo,
+      descripcion: t.descripcion,
+      categoria: t.categoria,
+      sistema_id: t.sistema_id,
+      responsable_rol: t.responsable_rol,
+      responsable_email: t.responsable_email,
+      obligatoria: t.obligatoria,
+      critica_preingreso: t.critica_preingreso,
+      fecha_limite: t.fecha_limite,
+      estado: 'PENDIENTE',
+      motivo_bloqueo: '',
+      observaciones: '',
+      creado_at: ahora,
+      creado_por: datos.creado_por,
+      completado_at: '',
+      completado_por: ''
+    }));
+    const auditoria = {
+      evento_id: dbNuevoId_(),
+      fecha_hora: ahora,
+      usuario: datos.creado_por,
+      entidad: 'MOVIMIENTO',
+      entidad_id: movimientoId,
+      accion: 'CREAR_ONBOARDING',
+      valor_anterior: '',
+      valor_nuevo: JSON.stringify({
+        codigo,
+        persona_id: personaId,
+        operacion_id: datos.operacion_id,
+        fecha_ingreso: datos.fecha_ingreso_iso,
+        tareas_generadas: tareas.length
+      }),
+      motivo: 'Registro inicial de onboarding'
+    };
+
+    // Validar todas las filas completas, encabezados y límites antes del primer dato.
+    const filas = { Personas: personaNueva ? [persona] : [], Movimientos: [movimiento], Tareas: tareas, Auditoria: [auditoria] };
+    const limites = {};
+    ['Personas', 'Movimientos', 'Tareas'].forEach(tabla => {
+      if (filas[tabla].length) {
+        ctxCabecerasV18_(ctx, tabla);
+        filas[tabla].forEach(obj => dbObjetoFila_(tabla, obj));
+        limites[tabla] = ctxLimitesFilasV18_(ctx, tabla);
+      }
+    });
+    ctxCabecerasV18_(ctx, 'Auditoria');
+    dbObjetoFila_('Auditoria', auditoria);
+    const hojaAuditoria = ctxHojaV18_(ctx, 'Auditoria');
+    const inicioAuditoria = Math.max(2, hojaAuditoria.getLastRow() + 1);
+    const auditoriaFila = dbObjetoFila_('Auditoria', auditoria);
+    const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', datos.operacion_id);
+    if (!operacion) throw new Error('Operación inexistente o inactiva.');
+
+    const salida = movConstruirDetalleYDashboardCreacionV18_(
+      ctx, movimiento, persona, tareas, operacion, perfil, personaNueva
+    );
+
+    // Ampliar filas requeridas antes de escribir datos en cualquier tabla.
+    if (filas.Personas.length) ctxAsegurarFilasV18_(ctx, 'Personas', limites.Personas.firstAvailableRow);
+    ctxAsegurarFilasV18_(ctx, 'Movimientos', limites.Movimientos.firstAvailableRow);
+    ctxAsegurarFilasV18_(ctx, 'Tareas', limites.Tareas.firstAvailableRow + tareas.length - 1);
+    ctxAsegurarFilasV18_(ctx, 'Auditoria', inicioAuditoria);
+
+    perfV18Fase_('escritura', () => {
+      const medicion = PERF_DIAGNOSTICO_V18_ACTUAL_;
+      if (personaNueva) {
+        ctxEscribirRangoV18_(ctx, 'Personas', limites.Personas.firstAvailableRow, 1, [dbObjetoFila_('Personas', persona)]);
+        if (medicion) medicion.personaInsertada = 1;
+      }
+      ctxEscribirRangoV18_(ctx, 'Movimientos', limites.Movimientos.firstAvailableRow, 1, [dbObjetoFila_('Movimientos', movimiento)]);
+      if (medicion) medicion.movimientosInsertados = 1;
+      ctxEscribirRangoV18_(ctx, 'Tareas', limites.Tareas.firstAvailableRow, 1, tareas.map(t => dbObjetoFila_('Tareas', t)));
+      if (medicion) medicion.tareasInsertadas = tareas.length;
+      ctxEscribirRangoV18_(ctx, 'Auditoria', inicioAuditoria, 1, [auditoriaFila]);
+      if (medicion) medicion.auditoriasInsertadas = 1;
+    }, 'writesMs');
+
+    const creado = {
+      ok: true,
+      movimiento_id: movimientoId,
+      codigo,
+      persona_id: personaId,
+      tareas_generadas: tareas.length,
+      estado: 'NUEVO'
+    };
+    return {
+      ok: true,
+      creado,
+      detalle: salida.detalle,
+      dashboard_patch: salida.dashboard_patch
+    };
+  } finally {
+    if (lockHeld) lock.releaseLock();
+  }
+}
+
+
+function movConstruirDetalleYDashboardCreacionV18_(ctx, movimiento, persona, tareas, operacion, perfil, personaNueva) {
+  // Una persona recién creada no puede tener historiales previos de acceso/activos.
+  // Si se reutiliza una persona, el detalle legacy sí incluye sus historiales.
+  const accesos = personaNueva
+    ? []
+    : ctxLeerTablaV18_(ctx, 'Accesos').filter(a => a.persona_id === persona.persona_id);
+  const activos = personaNueva
+    ? []
+    : ctxLeerTablaV18_(ctx, 'Activos').filter(a => a.persona_id === persona.persona_id);
+  const zona = operacion.zona_horaria || Session.getScriptTimeZone();
+  const detalle = webDetalleRespuestaDesdeDatosV18_(
+    movimiento, persona, zona, tareas, accesos, activos, 'ONBOARDING'
+  );
+  const indices = movIndicesDashboardCreacionV18_(movimiento, persona, tareas, operacion);
+  const dashboard = webDashboardV18_(perfil, indices, [{ operacion_id: operacion.operacion_id }]);
+  return {
+    detalle,
+    dashboard_patch: {
+      movimiento: dashboard.movimientos[0],
+      mis_tareas: dashboard.mis_tareas,
+      resumen_delta: {
+        movimientos_abiertos: 1,
+        mis_tareas_pendientes: dashboard.mis_tareas.length,
+        bloqueadas: dashboard.resumen.bloqueadas,
+        onboardings: 1,
+        offboardings: 0
+      }
+    }
+  };
+}
+
+
+function movIndicesDashboardCreacionV18_(movimiento, persona, tareas, operacion) {
+  const wrap = data => [{ data }];
+  return {
+    movimientos: [movimiento],
+    personas: [persona],
+    tareas,
+    operaciones: [operacion],
+    personasPorId: new Map([[persona.persona_id, wrap(persona)]]),
+    tareasPorMovimiento: new Map([[movimiento.movimiento_id, tareas.map(t => ({ data: t }))]]),
+    operacionesPorId: new Map([[operacion.operacion_id, wrap(operacion)]]),
+    movimientosPorPersona: new Map([[persona.persona_id, [movimiento]]])
+  };
 }
