@@ -825,14 +825,20 @@ function apiWebCambiarEstadoTarea(
 
   return perfV18Ejecutar_(
     'apiWebCambiarEstadoTarea',
-    () => apiWebCambiarEstadoTareaInternoV18_(entrada)
+    medicion => apiWebCambiarEstadoTareaInternoV18_(
+      entrada,
+      ctxCrearV18_({
+        metricas: !!medicion
+      })
+    )
   );
 
 }
 
 
 function apiWebCambiarEstadoTareaInternoV18_(
-  entrada
+  entrada,
+  ctx
 ) {
 
   if (
@@ -846,60 +852,11 @@ function apiWebCambiarEstadoTareaInternoV18_(
 
   }
 
-  const tarea =
-    dbPorId_(
-      'Tareas',
-      'tarea_id',
-      entrada.tarea_id
-    );
-
-  if (!tarea) {
-
-    throw new Error(
-      'Tarea inexistente.'
-    );
-
+  try {
+    return tareaCambiarEstadoContextoV18_(ctx, entrada);
+  } finally {
+    perfV18AdjuntarMetricasDB_(ctx);
   }
-
-  const movimiento =
-    tareaMovimiento_(
-      tarea.movimiento_id
-    );
-
-  let resultado;
-
-  if (
-    movimiento.tipo ===
-    'OFFBOARDING'
-  ) {
-
-    resultado =
-      apiCambiarEstadoTareaOffboarding(
-        entrada
-      );
-
-  } else {
-
-    resultado =
-      apiCambiarEstadoTarea(
-        entrada
-      );
-
-  }
-
-  return {
-
-    ok: true,
-
-    resultado:
-      resultado,
-
-    detalle:
-      apiWebDetalleMovimiento(
-        movimiento.movimiento_id
-      )
-
-  };
 
 }
 

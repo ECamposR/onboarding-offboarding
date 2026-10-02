@@ -7983,6 +7983,13 @@
     state
   ) {
 
+    if (
+      button &&
+      button.disabled
+    ) {
+      return;
+    }
+
     const task =
       STATE.detalle
         .tareas
@@ -8078,33 +8085,68 @@
     }
 
 
-    await detailAction(
-
+    setButtonBusy(
       button,
-
-      'apiWebCambiarEstadoTarea',
-
-      {
-
-        tarea_id:
-          taskId,
-
-        estado:
-          state,
-
-        motivo:
-          reason,
-
-        observaciones:
-          ''
-
-      },
-
-      'Guardando…',
-
-      'Tarea actualizada.'
-
+      true,
+      'Guardando…'
     );
+
+    const detalleAnterior = STATE.detalle;
+    const dashboardDirtyAnterior = STATE.dashboardDirty;
+
+    try {
+      const response = await server(
+        'apiWebCambiarEstadoTarea',
+        {
+          tarea_id: taskId,
+          estado: state,
+          estado_esperado: task.estado,
+          motivo: reason,
+          observaciones: ''
+        }
+      );
+
+      const delta = response.delta;
+      if (!delta || !delta.tarea || !delta.resumen || !delta.movimiento) {
+        throw new Error('La respuesta del cambio de tarea está incompleta.');
+      }
+      if (delta.tarea.tarea_id !== taskId) {
+        throw new Error('La respuesta no corresponde a la tarea solicitada.');
+      }
+
+      const tareas = detalleAnterior.tareas || [];
+      let encontrada = false;
+      const tareasActualizadas = tareas.map(tarea => {
+        if (tarea.tarea_id !== delta.tarea.tarea_id) return tarea;
+        encontrada = true;
+        return delta.tarea;
+      });
+      if (!encontrada) tareasActualizadas.push(delta.tarea);
+
+      STATE.detalle = {
+        ...detalleAnterior,
+        tareas: tareasActualizadas,
+        resumen: delta.resumen,
+        movimiento: {
+          ...detalleAnterior.movimiento,
+          ...delta.movimiento
+        },
+        persona: delta.persona
+          ? {
+              ...detalleAnterior.persona,
+              ...delta.persona
+            }
+          : detalleAnterior.persona
+      };
+      STATE.dashboardDirty = true;
+      renderDetail();
+      toast('Tarea actualizada.');
+    } catch (error) {
+      STATE.detalle = detalleAnterior;
+      STATE.dashboardDirty = dashboardDirtyAnterior;
+      setButtonBusy(button, false);
+      toast(error.message, true);
+    }
 
   }
 

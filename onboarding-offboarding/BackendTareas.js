@@ -414,45 +414,15 @@ function tareaRegistrarAuditoriaInternoV18_(
   motivo
 ) {
 
-  const evento = {
-
-    evento_id:
-      dbNuevoId_(),
-
-    fecha_hora:
-      new Date(),
-
-    usuario:
-      usuario,
-
-    entidad:
-      entidad,
-
-    entidad_id:
-      entidadId,
-
-    accion:
-      accion,
-
-    valor_anterior:
-      anterior === '' ||
-      anterior == null
-        ? ''
-        : JSON.stringify(anterior),
-
-    valor_nuevo:
-      nuevo === '' ||
-      nuevo == null
-        ? ''
-        : JSON.stringify(nuevo),
-
-    motivo:
-      tareaTexto_(
-        motivo,
-        1000
-      )
-
-  };
+  const evento = tareaCrearEventoAuditoriaV18_(
+    usuario,
+    entidad,
+    entidadId,
+    accion,
+    anterior,
+    nuevo,
+    motivo
+  );
 
   movInsertarFilas_(
     'Auditoria',
@@ -834,7 +804,8 @@ function tareaResumenEstados_(tareas) {
 
 function tareaCalcularEstadoOnboarding_(
   movimiento,
-  tareas
+  tareas,
+  zonaContexto
 ) {
 
   if (
@@ -851,10 +822,8 @@ function tareaCalcularEstadoOnboarding_(
       tareas
     );
 
-  const zona =
-    tareaZonaOperacion_(
-      movimiento.operacion_id
-    );
+  const zona = zonaContexto ||
+    tareaZonaOperacion_(movimiento.operacion_id);
 
   const hoy =
     Utilities.formatDate(
@@ -1199,6 +1168,514 @@ function tareaRecalcularMovimientoSinLockInternoV18_(
 
   };
 
+}
+
+
+/**
+ * Ruta transaccional V1.8 para el endpoint Web de cambio de estado.
+ * Conserva las validaciones legacy y prepara todo el delta antes de escribir.
+ */
+function tareaCambiarEstadoContextoV18_(ctx, entrada) {
+  if (!entrada || typeof entrada !== 'object' || Array.isArray(entrada)) {
+    throw new Error('Datos de tarea inválidos.');
+  }
+
+  if (!entrada.tarea_id) {
+    throw new Error('Tarea inválida.');
+  }
+
+  const tareaId = tareaTexto_(entrada.tarea_id, 100);
+  const nuevoEstado = tareaTexto_(entrada.estado, 30);
+  const motivo = tareaTexto_(entrada.motivo, 1000);
+  const observacionesNuevas = tareaTexto_(entrada.observaciones, 1000);
+  const estadoEsperado = entrada.estado_esperado == null
+    ? ''
+    : tareaTexto_(entrada.estado_esperado, 30);
+
+  if (!TAREA_ESTADOS.includes(nuevoEstado)) {
+    throw new Error('Estado de tarea inválido.');
+  }
+
+  const perfil = authPerfilContextoV18_(ctx);
+  let estadoObservadoAntesLock = '';
+
+  // Compatibilidad con clientes Web todavía abiertos que no mandan el
+  // estado que tenían renderizado. La versión actual evita esta lectura.
+  if (!estadoEsperado) {
+    const inicial = ctxFilasPorIndiceV18_(
+      ctx,
+      'Tareas',
+      'tarea_id',
+      entrada.tarea_id
+    );
+    if (inicial.length > 1) {
+      throw new Error('Existen registros duplicados en Tareas para tarea_id.');
+    }
+    if (!inicial.length) throw new Error('Tarea inexistente.');
+    estadoObservadoAntesLock = inicial[0].data.estado;
+  }
+
+  const lock = LockService.getScriptLock();
+  const marcaLock = perfV18FaseInicio_('lockWait');
+  let lockObtenido = false;
+  try {
+    lockObtenido = lock.tryLock(30000);
+  } finally {
+    perfV18FaseFin_(marcaLock, 'lockWaitMs');
+  }
+
+  if (!lockObtenido) {
+    throw new Error('El sistema está procesando otra operación.');
+  }
+
+  try {
+    // Las tablas mutables se cargan una vez, ya dentro del lock. Así el
+    // snapshot completo de tareas sirve tanto para el conflicto como para
+    // recalcular el movimiento con los cambios de otros usuarios ya visibles.
+    if (!estadoEsperado) {
+      ctxInvalidarTablaV18_(ctx, 'Tareas');
+    }
+
+    const coincidencias = ctxFilasPorIndiceV18_(
+      ctx,
+      'Tareas',
+      'tarea_id',
+      entrada.tarea_id
+    );
+
+    if (coincidencias.length > 1) {
+      throw new Error('Existen registros duplicados en Tareas para tarea_id.');
+    }
+
+    if (!coincidencias.length) {
+      throw new Error(
+        estadoEsperado || estadoObservadoAntesLock
+          ? 'La tarea dejó de existir.'
+          : 'Tarea inexistente.'
+      );
+    }
+
+    const tareaFila = coincidencias[0];
+    const tareaActual = tareaFila.data;
+    const movimiento = tareaMovimientoContextoV18_(ctx, tareaActual.movimiento_id);
+    tareaExigirAccesoMovimientoContextoV18_(movimiento, perfil, ctx);
+    const estadoBaseConflicto = estadoEsperado || estadoObservadoAntesLock;
+    if (tareaActual.estado !== estadoBaseConflicto) {
+      tareaValidarConflictoV18_(tareaActual, estadoBaseConflicto);
+    }
+    tareaValidarResponsableV18_(tareaActual, perfil);
+    tareaValidarCambioEstadoV18_(
+      tareaActual,
+      movimiento,
+      perfil,
+      nuevoEstado,
+      motivo
+    );
+
+    // Preparar estado, recálculo y auditorías antes de la primera escritura.
+    const ahora = new Date();
+    const cambiosTarea = tareaCalcularCambiosEstadoV18_(
+      tareaActual,
+      nuevoEstado,
+      motivo,
+      observacionesNuevas,
+      perfil.email,
+      ahora
+    );
+    const tareaActualizada = { ...tareaActual, ...cambiosTarea };
+    const tareasMovimiento = ctxFilasPorIndiceV18_(
+      ctx,
+      'Tareas',
+      'movimiento_id',
+      movimiento.movimiento_id
+    ).map(fila => fila.data === tareaActual ? tareaActualizada : fila.data);
+
+    // Reemplazar por ID conserva el orden físico del snapshot.
+    const tareasPostCambio = tareasMovimiento.map(tarea =>
+      tarea.tarea_id === tareaId ? tareaActualizada : tarea
+    );
+
+    const perfilCalculo = perfV18Fase_(
+      'recalculo',
+      () => tareaPrepararRecalculoContextoV18_(
+        ctx,
+        movimiento,
+        tareasPostCambio,
+        perfil.email,
+        motivo
+      ),
+      'recalcMs'
+    );
+
+    const eventos = [
+      tareaCrearEventoAuditoriaV18_(
+        perfil.email,
+        'TAREA',
+        tareaId,
+        'CAMBIAR_ESTADO_TAREA',
+        {
+          estado: tareaActual.estado,
+          motivo_bloqueo: tareaActual.motivo_bloqueo || ''
+        },
+        {
+          estado: nuevoEstado,
+          motivo_bloqueo: cambiosTarea.motivo_bloqueo
+        },
+        motivo
+      ),
+      ...perfilCalculo.eventos
+    ];
+
+    const columnasAuditoria = ctxColumnasV18_(ctx, 'Auditoria');
+    eventos.forEach(evento => {
+      Object.keys(evento).forEach(campo => {
+        if (!columnasAuditoria.includes(campo)) {
+          throw new Error('Campo desconocido en Auditoria: ' + campo);
+        }
+      });
+    });
+
+    // Auditoria solo necesita encabezados y límites físicos; no cargamos su
+    // historial completo en memoria para añadir unos pocos eventos.
+    const columnasAuditoriaValidadas = ctxCabecerasV18_(ctx, 'Auditoria');
+    const hojaAuditoria = ctxHojaV18_(ctx, 'Auditoria');
+    ctxContarV18_(ctx, 'rowBoundaryReads');
+    const ultimaFilaAuditoria = hojaAuditoria.getLastRow();
+    const primeraFilaAuditoria = Math.max(2, ultimaFilaAuditoria + 1);
+    ctxAsegurarFilasV18_(
+      ctx,
+      'Auditoria',
+      primeraFilaAuditoria + eventos.length - 1
+    );
+    const filasAuditoria = eventos.map(evento =>
+      columnasAuditoriaValidadas.map(columna => evento[columna] ?? '')
+    );
+
+    perfV18Fase_(
+      'escritura',
+      () => {
+        tareaEscribirFilaContextoV18_(
+          ctx,
+          'Tareas',
+          tareaFila.rowNumber,
+          tareaActualizada
+        );
+
+        if (perfilCalculo.personaActualizada) {
+          tareaEscribirFilaContextoV18_(
+            ctx,
+            'Personas',
+            perfilCalculo.personaFila.rowNumber,
+            perfilCalculo.personaActualizada
+          );
+        }
+
+        if (perfilCalculo.movimientoActualizado) {
+          tareaEscribirFilaContextoV18_(
+            ctx,
+            'Movimientos',
+            perfilCalculo.movimientoFila.rowNumber,
+            perfilCalculo.movimientoActualizado
+          );
+        }
+
+        ctxEscribirRangoV18_(
+          ctx,
+          'Auditoria',
+          primeraFilaAuditoria,
+          1,
+          filasAuditoria
+        );
+      },
+      'writesMs'
+    );
+
+    return {
+      ok: true,
+      delta: {
+        tarea: tareaSerializarTarea_(tareaActualizada, perfilCalculo.zona),
+        resumen: perfilCalculo.resumen,
+        movimiento: {
+          movimiento_id: movimiento.movimiento_id,
+          estado: perfilCalculo.movimiento.estado,
+          estado_etiqueta: tareaEtiquetaMovimiento_(perfilCalculo.movimiento.estado),
+          cerrado_at: perfilCalculo.movimiento.cerrado_at instanceof Date
+            ? Utilities.formatDate(
+                perfilCalculo.movimiento.cerrado_at,
+                perfilCalculo.zona,
+                'yyyy-MM-dd HH:mm:ss'
+              )
+            : ''
+        },
+        persona: perfilCalculo.personaActualizada
+          ? {
+              persona_id: perfilCalculo.personaActualizada.persona_id,
+              nombre_completo: perfilCalculo.personaActualizada.nombre_completo,
+              correo_corporativo: perfilCalculo.personaActualizada.correo_corporativo || '',
+              estado_laboral: perfilCalculo.personaActualizada.estado_laboral
+            }
+          : null
+      }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function tareaValidarCambioEstadoV18_(tarea, movimiento, perfil, nuevoEstado, motivo) {
+  if (movimiento.estado === 'CANCELADO') {
+    throw new Error('No se puede modificar un movimiento cancelado.');
+  }
+
+  if (movimiento.estado === 'COMPLETADO' && !tareaEsAdminGlobal_(perfil)) {
+    throw new Error('El movimiento ya está cerrado.');
+  }
+
+  if (tarea.estado === nuevoEstado) {
+    throw new Error('La tarea ya se encuentra en ese estado.');
+  }
+
+  if (nuevoEstado === 'BLOQUEADA' && motivo.length < 3) {
+    throw new Error('Debés indicar el motivo del bloqueo.');
+  }
+
+  if (nuevoEstado === 'NO_APLICA' && motivo.length < 3) {
+    throw new Error('Debés justificar por qué la tarea no aplica.');
+  }
+
+  if (
+    tareaEsResuelta_(tarea.estado) &&
+    !tareaEsResuelta_(nuevoEstado) &&
+    motivo.length < 3
+  ) {
+    throw new Error('Debés indicar el motivo de la reapertura.');
+  }
+}
+
+
+function tareaValidarResponsableV18_(tarea, perfil) {
+  if (
+    !tareaEsAdminGlobal_(perfil) &&
+    authNormalizarEmail_(tarea.responsable_email) !== perfil.email
+  ) {
+    throw new Error('La tarea está asignada a otro responsable.');
+  }
+}
+
+
+function tareaValidarConflictoV18_(tareaActual, estadoInicial) {
+  if (!tareaActual || tareaActual.estado !== estadoInicial) {
+    throw new Error(
+      'La tarea fue modificada por otro usuario. ' +
+      'Actualizá la vista e intentá nuevamente.'
+    );
+  }
+}
+
+
+function tareaCalcularCambiosEstadoV18_(actual, nuevoEstado, motivo, observacionesNuevas, email, ahora) {
+  const cambios = {
+    estado: nuevoEstado,
+    motivo_bloqueo: '',
+    completado_at: '',
+    completado_por: ''
+  };
+
+  let observaciones = actual.observaciones || '';
+  if (observacionesNuevas) {
+    observaciones = tareaAgregarNota_(observaciones, observacionesNuevas);
+  }
+  if (nuevoEstado === 'BLOQUEADA') cambios.motivo_bloqueo = motivo;
+  if (tareaEsResuelta_(nuevoEstado)) {
+    cambios.completado_at = ahora;
+    cambios.completado_por = email;
+  }
+  if (nuevoEstado === 'NO_APLICA') {
+    observaciones = tareaAgregarNota_(observaciones, 'NO APLICA: ' + motivo);
+  }
+  if (tareaEsResuelta_(actual.estado) && !tareaEsResuelta_(nuevoEstado)) {
+    observaciones = tareaAgregarNota_(observaciones, 'REAPERTURA: ' + motivo);
+  }
+  cambios.observaciones = observaciones;
+  return cambios;
+}
+
+
+function tareaMovimientoContextoV18_(ctx, movimientoId) {
+  const movimiento = ctxPorIndiceV18_(
+    ctx,
+    'Movimientos',
+    'movimiento_id',
+    movimientoId
+  );
+  if (!movimiento) throw new Error('Movimiento inexistente.');
+  return movimiento;
+}
+
+
+function tareaLeerFilaContextoV18_(ctx, tabla, rowNumber) {
+  const columnas = ctxColumnasV18_(ctx, tabla);
+  const hoja = ctxHojaV18_(ctx, tabla);
+  ctxContarV18_(ctx, 'rangeReads');
+  const fila = hoja.getRange(rowNumber, 1, 1, columnas.length).getValues()[0];
+  return dbFilaObjeto_(tabla, fila);
+}
+
+
+function tareaEscribirFilaContextoV18_(ctx, tabla, rowNumber, objeto) {
+  ctxColumnasV18_(ctx, tabla);
+  const fila = dbObjetoFila_(tabla, objeto);
+  ctxEscribirRangoV18_(ctx, tabla, rowNumber, 1, [fila]);
+}
+
+
+function tareaPrepararRecalculoContextoV18_(ctx, movimiento, tareas, usuario, motivo) {
+  const operacion = ctxPorIndiceV18_(
+    ctx,
+    'Operaciones',
+    'operacion_id',
+    movimiento.operacion_id
+  );
+  if (!operacion) throw new Error('No se encontró la operación.');
+  const zona = operacion.zona_horaria || Session.getScriptTimeZone();
+  const hoy = Utilities.formatDate(new Date(), zona, 'yyyy-MM-dd');
+  const fechaMovimiento = tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
+  const resumen = tareaResumenEstados_(tareas);
+  const movimientoActualizado = { ...movimiento };
+  let personaActualizada = null;
+  let personaFila = null;
+  const eventos = [];
+
+  if (movimiento.tipo === 'ONBOARDING') {
+    movimientoActualizado.estado = tareaCalcularEstadoOnboarding_(
+      movimiento,
+      tareas,
+      zona
+    );
+
+    if (fechaMovimiento && hoy >= fechaMovimiento) {
+      const personaCoincidencias = ctxFilasPorIndiceV18_(
+        ctx,
+        'Personas',
+        'persona_id',
+        movimiento.persona_id
+      );
+      if (personaCoincidencias.length > 1) {
+        throw new Error('Se encontraron identificadores duplicados en Personas');
+      }
+      personaFila = personaCoincidencias[0] || null;
+      if (personaFila && personaFila.data.estado_laboral === 'PREINGRESO') {
+        personaActualizada = {
+          ...personaFila.data,
+          estado_laboral: 'ACTIVO'
+        };
+        eventos.push(tareaCrearEventoAuditoriaV18_(
+          usuario,
+          'PERSONA',
+          movimiento.persona_id,
+          'ACTIVAR_PERSONA',
+          { estado_laboral: personaFila.data.estado_laboral },
+          { estado_laboral: 'ACTIVO' },
+          'Fecha efectiva de ingreso alcanzada'
+        ));
+      }
+    }
+  } else if (movimiento.tipo === 'OFFBOARDING') {
+    if (fechaMovimiento && hoy >= fechaMovimiento) {
+      const personaCoincidencias = ctxFilasPorIndiceV18_(
+        ctx,
+        'Personas',
+        'persona_id',
+        movimiento.persona_id
+      );
+      if (personaCoincidencias.length > 1) {
+        throw new Error('Se encontraron identificadores duplicados en Personas');
+      }
+      personaFila = personaCoincidencias[0] || null;
+      if (personaFila && personaFila.data.estado_laboral !== 'INACTIVO') {
+        personaActualizada = {
+          ...personaFila.data,
+          estado_laboral: 'INACTIVO'
+        };
+        eventos.push(tareaCrearEventoAuditoriaV18_(
+          usuario,
+          'PERSONA',
+          movimiento.persona_id,
+          'DESACTIVAR_PERSONA',
+          { estado_laboral: personaFila.data.estado_laboral },
+          { estado_laboral: 'INACTIVO' },
+          'Fecha efectiva de salida alcanzada'
+        ));
+      }
+    }
+
+    movimientoActualizado.estado = 'EN_BAJA';
+    if (movimiento.estado === 'CANCELADO') {
+      movimientoActualizado.estado = 'CANCELADO';
+    } else if (
+      resumen.obligatorias > 0 &&
+      resumen.pendientes_obligatorias === 0 &&
+      fechaMovimiento &&
+      hoy >= fechaMovimiento
+    ) {
+      movimientoActualizado.estado = 'COMPLETADO';
+    }
+  }
+
+  const cambioMovimiento = movimientoActualizado.estado !== movimiento.estado;
+  if (cambioMovimiento) {
+    if (movimientoActualizado.estado === 'COMPLETADO') {
+      movimientoActualizado.cerrado_at = new Date();
+    } else if (movimiento.estado === 'COMPLETADO') {
+      movimientoActualizado.cerrado_at = '';
+    }
+    const accion = movimiento.tipo === 'OFFBOARDING'
+      ? 'CAMBIAR_ESTADO_OFFBOARDING'
+      : 'CAMBIAR_ESTADO_MOVIMIENTO';
+    eventos.push(tareaCrearEventoAuditoriaV18_(
+      usuario,
+      'MOVIMIENTO',
+      movimiento.movimiento_id,
+      accion,
+      { estado: movimiento.estado },
+      { estado: movimientoActualizado.estado },
+      motivo || 'Recalculado automáticamente'
+    ));
+  }
+
+  const movimientoCoincidencias = ctxFilasPorIndiceV18_(
+    ctx,
+    'Movimientos',
+    'movimiento_id',
+    movimiento.movimiento_id
+  );
+
+  return {
+    zona,
+    resumen,
+    movimiento: movimientoActualizado,
+    movimientoActualizado: cambioMovimiento ? movimientoActualizado : null,
+    movimientoFila: movimientoCoincidencias[0] || null,
+    personaActualizada,
+    personaFila,
+    eventos
+  };
+}
+
+
+function tareaCrearEventoAuditoriaV18_(usuario, entidad, entidadId, accion, anterior, nuevo, motivo) {
+  return {
+    evento_id: dbNuevoId_(),
+    fecha_hora: new Date(),
+    usuario,
+    entidad,
+    entidad_id: entidadId,
+    accion,
+    valor_anterior: anterior === '' || anterior == null ? '' : JSON.stringify(anterior),
+    valor_nuevo: nuevo === '' || nuevo == null ? '' : JSON.stringify(nuevo),
+    motivo: tareaTexto_(motivo, 1000)
+  };
 }
 
 
@@ -1662,104 +2139,14 @@ function apiCambiarEstadoTareaInternoV18_(
     const ahora =
       new Date();
 
-    const cambios = {
-
-      estado:
-        nuevoEstado,
-
-      motivo_bloqueo:
-        '',
-
-      completado_at:
-        '',
-
-      completado_por:
-        ''
-
-    };
-
-    /**
-     * Observaciones libres.
-     */
-    let observaciones =
-      actual.observaciones || '';
-
-    if (observacionesNuevas) {
-
-      observaciones =
-        tareaAgregarNota_(
-          observaciones,
-          observacionesNuevas
-        );
-
-    }
-
-    /**
-     * BLOQUEADA.
-     */
-    if (
-      nuevoEstado ===
-      'BLOQUEADA'
-    ) {
-
-      cambios.motivo_bloqueo =
-        motivo;
-
-    }
-
-    /**
-     * COMPLETADA / NO_APLICA
-     * cuentan como resolución.
-     */
-    if (
-      tareaEsResuelta_(
-        nuevoEstado
-      )
-    ) {
-
-      cambios.completado_at =
-        ahora;
-
-      cambios.completado_por =
-        perfil.email;
-
-    }
-
-    if (
-      nuevoEstado ===
-      'NO_APLICA'
-    ) {
-
-      observaciones =
-        tareaAgregarNota_(
-          observaciones,
-          'NO APLICA: ' + motivo
-        );
-
-    }
-
-    /**
-     * Reapertura.
-     */
-    if (
-      tareaEsResuelta_(
-        estadoAnterior
-      ) &&
-      !tareaEsResuelta_(
-        nuevoEstado
-      )
-    ) {
-
-      observaciones =
-        tareaAgregarNota_(
-          observaciones,
-          'REAPERTURA: ' + motivo
-        );
-
-    }
-
-    cambios.observaciones =
-      observaciones;
+    const cambios = tareaCalcularCambiosEstadoV18_(
+      actual,
+      nuevoEstado,
+      motivo,
+      observacionesNuevas,
+      perfil.email,
+      ahora
+    );
 
     const resultadoCambio =
       tareaActualizarSinLock_(
