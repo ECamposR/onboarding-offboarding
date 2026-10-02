@@ -275,6 +275,17 @@ function ctxCabecerasV18_(ctx, tabla) {
     columnas.length
   ).getValues()[0];
 
+  ctxValidarCabecerasV18_(ctx, tabla, columnas, actuales);
+
+  return ctx.headers[tabla];
+
+}
+
+
+function ctxValidarCabecerasV18_(ctx, tabla, columnas, actuales) {
+
+  // headerReads cuenta validaciones lógicas; rangeReads cuenta únicamente
+  // lecturas físicas de un rango. La carga de tabla valida desde su matriz.
   ctxContarV18_(ctx, 'headerReads');
 
   if (
@@ -317,9 +328,9 @@ function ctxLeerTablaInternaV18_(ctx, tabla) {
     return ctx.tables[tabla];
   }
 
-  const columnas = ctxCabecerasV18_(ctx, tabla);
+  const columnas = ctxColumnasV18_(ctx, tabla);
 
-  const sh = ctx.sheets[tabla];
+  const sh = ctxHojaV18_(ctx, tabla);
 
   ctxContarV18_(ctx, 'rowBoundaryReads', 2);
 
@@ -327,50 +338,64 @@ function ctxLeerTablaInternaV18_(ctx, tabla) {
 
   const filasFisicas = sh.getMaxRows();
 
+  ctxContarV18_(ctx, 'columnBoundaryReads');
+
+  if (sh.getMaxColumns() < columnas.length) {
+
+    throw new Error(
+      'Cantidad incorrecta de columnas en ' + tabla
+    );
+
+  }
+
   const rowRecords = [];
 
   let lastDataRow = 1;
 
-  if (ultimaFilaConContenido > 1) {
+  // Se usa el rango explícito y limitado al esquema (en vez de getDataRange)
+  // para no traer columnas auxiliares ajenas a la tabla. Incluye encabezados
+  // y filas con contenido en una sola llamada getValues(). Incluso con solo
+  // encabezados se lee una matriz de alto 1 para validar el esquema.
+  const filasALeer = Math.max(1, ultimaFilaConContenido);
 
-    const cantidadFilas = ultimaFilaConContenido - 1;
+  ctxContarV18_(ctx, 'rangeReads');
 
-    ctxContarV18_(ctx, 'rangeReads');
-
-    const valores = sh.getRange(
-      2,
+  const valores = sh.getRange(
       1,
-      cantidadFilas,
+      1,
+      filasALeer,
       columnas.length
-    ).getValues();
+  ).getValues();
 
-    valores.forEach((fila, indice) => {
+  ctxValidarCabecerasV18_(ctx, tabla, columnas, valores[0]);
 
-      if (fila[0] === '' || fila[0] == null) {
-        return;
-      }
+  for (let indice = 1; indice < valores.length; indice++) {
 
-      const datos = {};
+    const fila = valores[indice];
 
-      columnas.forEach((columna, indiceColumna) => {
+    if (fila[0] === '' || fila[0] == null) {
+      continue;
+    }
 
-        datos[columna] = fila[indiceColumna];
+    const datos = {};
 
-      });
+    columnas.forEach((columna, indiceColumna) => {
 
-      const rowNumber = indice + 2;
-
-      rowRecords.push(Object.freeze({
-
-        rowNumber: rowNumber,
-
-        data: Object.freeze(datos)
-
-      }));
-
-      lastDataRow = rowNumber;
+      datos[columna] = fila[indiceColumna];
 
     });
+
+    const rowNumber = indice + 1;
+
+    rowRecords.push(Object.freeze({
+
+      rowNumber: rowNumber,
+
+      data: Object.freeze(datos)
+
+    }));
+
+    lastDataRow = rowNumber;
 
   }
 
@@ -430,7 +455,7 @@ function ctxLeerTablaInternaV18_(ctx, tabla) {
 
 function ctxIndiceV18_(ctx, tabla, columna) {
 
-  const columnas = ctxCabecerasV18_(ctx, tabla);
+  const columnas = ctxColumnasV18_(ctx, tabla);
 
   if (!columnas.includes(columna)) {
 

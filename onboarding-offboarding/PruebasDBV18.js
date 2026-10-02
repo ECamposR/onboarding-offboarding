@@ -108,17 +108,91 @@ function pruebaContextoDBV18Puro() {
 
   const primera = ctxLeerTablaV18_(ctx, 'Tareas');
 
+  const llamadasPrimeraCarga = {
+    rangeCalls: hojas.Tareas.calls.rangeCalls,
+    valuesCalls: hojas.Tareas.calls.valuesCalls,
+    maxRowsCalls: hojas.Tareas.calls.maxRowsCalls,
+    lastRowCalls: hojas.Tareas.calls.lastRowCalls,
+    maxColumnsCalls: hojas.Tareas.calls.maxColumnsCalls
+  };
+
   const segunda = ctxLeerTablaV18_(ctx, 'Tareas');
 
   ctxPruebaIgualDBV18_(primera, segunda, 'La tabla debe reutilizarse.');
 
   ctxPruebaIgualDBV18_(primera.length, 2, 'Debe ignorar filas sin clave.');
+  ctxPruebaIgualDBV18_(ctxLimitesFilasV18_(ctx, 'Tareas').lastContentRow, 4, 'El límite de contenido debe incluir la última fila con contenido.');
+  ctxPruebaIgualDBV18_(ctxLimitesFilasV18_(ctx, 'Tareas').lastDataRow, 4, 'La última fila con clave debe conservar su número físico.');
+  ctxPruebaIgualDBV18_(ctxLimitesFilasV18_(ctx, 'Tareas').firstAvailableRow, 5, 'La primera fila disponible debe seguir después del contenido.');
+  ctxPruebaIgualDBV18_(ctxLimitesFilasV18_(ctx, 'Tareas').physicalRows, 12, 'Las filas físicas preparadas deben conservarse.');
 
   ctxPruebaIgualDBV18_(spreadsheetFactoryCalls, 1, 'Debe reutilizar Spreadsheet.');
 
-  ctxPruebaIgualDBV18_(hojas.Tareas.calls.headerReads, 1, 'Debe validar encabezados una vez.');
+  ctxPruebaIgualDBV18_(
+    hojas.Tareas.calls.rangeCalls,
+    llamadasPrimeraCarga.rangeCalls,
+    'La segunda lectura no debe solicitar otro rango.'
+  );
 
-  ctxPruebaIgualDBV18_(hojas.Tareas.calls.dataReads, 1, 'Debe leer el cuerpo una vez.');
+  ctxPruebaIgualDBV18_(
+    hojas.Tareas.calls.valuesCalls,
+    1,
+    'Encabezados y filas deben llegar en una llamada getValues.'
+  );
+
+  ctxPruebaIgualDBV18_(
+    llamadasPrimeraCarga.valuesCalls,
+    1,
+    'La primera carga debe leer encabezado y datos juntos.'
+  );
+
+  ctxPruebaIgualDBV18_(
+    ctxMetricasV18_(ctx).headerReads,
+    1,
+    'Debe validar lógicamente el encabezado una vez.'
+  );
+
+  ctxPruebaIgualDBV18_(
+    ctxMetricasV18_(ctx).rangeReads,
+    1,
+    'La validación del encabezado no debe sumar otra lectura física.'
+  );
+
+  ctxPruebaIgualDBV18_(
+    ctxMetricasV18_(ctx).rowBoundaryReads,
+    2,
+    'La carga consulta una vez última fila con contenido y filas físicas.'
+  );
+
+  ctxPruebaIgualDBV18_(
+    ctxMetricasV18_(ctx).columnBoundaryReads,
+    1,
+    'La carga consulta una vez el límite físico de columnas.'
+  );
+
+  ctxPruebaIgualDBV18_(
+    llamadasPrimeraCarga.rangeCalls,
+    1,
+    'Una tabla normal debe leerse mediante un único rango.'
+  );
+
+  ctxPruebaIgualDBV18_(
+    hojas.Tareas.calls.lastRowCalls,
+    1,
+    'La última fila con contenido se consulta una vez.'
+  );
+
+  ctxPruebaIgualDBV18_(
+    hojas.Tareas.calls.maxRowsCalls,
+    1,
+    'Las filas físicas se consultan una vez.'
+  );
+
+  ctxPruebaIgualDBV18_(
+    hojas.Tareas.calls.maxColumnsCalls,
+    1,
+    'Las columnas físicas se consultan una vez.'
+  );
 
   resultados.push('caché de Spreadsheet, Sheet, encabezados y tabla');
 
@@ -169,6 +243,9 @@ function pruebaContextoDBV18Puro() {
 
   ctxPruebaIgualDBV18_(errorEncabezados, true, 'Debe rechazar encabezados incorrectos.');
 
+  ctxPruebaIgualDBV18_(hojas.Incorrecta.calls.valuesCalls, 1, 'La validación fallida usa la matriz única de lectura.');
+  ctxPruebaIgualDBV18_(hojas.Incorrecta.calls.rangeCalls, 1, 'Los encabezados incorrectos no deben causar una lectura física adicional.');
+
   resultados.push('validación de encabezados incorrectos');
 
   const vacia = ctxLeerTablaV18_(ctx, 'Vacia');
@@ -183,7 +260,11 @@ function pruebaContextoDBV18Puro() {
 
   ctxPruebaIgualDBV18_(limitesVacios.firstAvailableRow, 2, 'Tabla vacía: primera fila de inserción es 2.');
 
-  ctxPruebaIgualDBV18_(hojas.Vacia.calls.dataReads, 0, 'Tabla vacía no debe leer un rango de datos.');
+  ctxPruebaIgualDBV18_(hojas.Vacia.calls.valuesCalls, 1, 'Tabla con solo encabezados hace una sola lectura conjunta.');
+
+  ctxPruebaIgualDBV18_(hojas.Vacia.calls.rangeCalls, 1, 'Tabla con solo encabezados usa un solo rango.');
+
+  ctxPruebaIgualDBV18_(ctxMetricasV18_(ctx).rangeReads, 4, 'Cada una de las cuatro tablas intentadas debe producir una lectura física.');
 
   resultados.push('tabla vacía y límites físicos/lógicos');
 
@@ -194,6 +275,11 @@ function pruebaContextoDBV18Puro() {
   ctxPruebaIgualDBV18_(limitesDispersos.lastDataRow, 2, 'La última fila de dato usa la clave de columna A.');
 
   ctxPruebaIgualDBV18_(limitesDispersos.firstAvailableRow, 4, 'La inserción debe quedar después del contenido.');
+  ctxPruebaIgualDBV18_(limitesDispersos.physicalRows, 12, 'La hoja dispersa conserva su límite físico independiente.');
+
+  ctxPruebaIgualDBV18_(hojas.Dispersa.calls.valuesCalls, 1, 'El contenido con clave vacía llega en la matriz conjunta.');
+
+  ctxPruebaIgualDBV18_(hojas.Dispersa.calls.rowsReturned, 3, 'No debe leer filas físicas vacías precreadas.');
 
   const insercionDispersa = ctxInsertarFilasV18_(ctx, 'Dispersa', [
     { clave: 'D-2', valor: 'nuevo' }
@@ -312,9 +398,17 @@ function ctxPruebaHojaDBV18_(matriz) {
 
   const calls = {
 
-    headerReads: 0,
+    rangeCalls: 0,
 
-    dataReads: 0
+    valuesCalls: 0,
+
+    rowsReturned: 0,
+
+    maxColumnsCalls: 0,
+
+    maxRowsCalls: 0,
+
+    lastRowCalls: 0
 
   };
 
@@ -322,11 +416,19 @@ function ctxPruebaHojaDBV18_(matriz) {
 
     calls: calls,
 
-    getMaxColumns: () => celdas[0].length,
+    getMaxColumns: () => {
+      calls.maxColumnsCalls++;
+      return celdas[0].length;
+    },
 
-    getMaxRows: () => filasFisicas,
+    getMaxRows: () => {
+      calls.maxRowsCalls++;
+      return filasFisicas;
+    },
 
     getLastRow: () => {
+
+      calls.lastRowCalls++;
 
       for (let fila = celdas.length - 1; fila >= 0; fila--) {
 
@@ -340,15 +442,17 @@ function ctxPruebaHojaDBV18_(matriz) {
 
     },
 
-    getRange: (fila, columna, alto, ancho) => ({
+    getRange: (fila, columna, alto, ancho) => {
+
+      calls.rangeCalls++;
+
+      return {
 
       getValues: () => {
 
-        if (fila === 1) {
-          calls.headerReads++;
-        } else {
-          calls.dataReads++;
-        }
+        calls.valuesCalls++;
+
+        calls.rowsReturned += alto;
 
         const resultado = [];
 
@@ -395,7 +499,9 @@ function ctxPruebaHojaDBV18_(matriz) {
 
       }
 
-    }),
+      };
+
+    },
 
     insertRowsAfter: (fila, cantidad) => {
 
