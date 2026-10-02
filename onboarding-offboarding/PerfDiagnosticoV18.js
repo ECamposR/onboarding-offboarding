@@ -45,6 +45,8 @@ function perfV18Ejecutar_(endpoint, ejecutar) {
     batchAccessInserted: 0,
     batchAccessUpdated: 0,
     batchAuditEvents: 0,
+    ticketTasksUpdated: 0,
+    ticketAuditEvents: 0,
     v18Db: null
   };
   PERF_DIAGNOSTICO_V18_ACTUAL_ = medicion;
@@ -80,6 +82,8 @@ function perfV18Resumen_(m) {
     batchAccessInserted: m.batchAccessInserted,
     batchAccessUpdated: m.batchAccessUpdated,
     batchAuditEvents: m.batchAuditEvents,
+    ticketTasksUpdated: m.ticketTasksUpdated,
+    ticketAuditEvents: m.ticketAuditEvents,
     v18Db: m.v18Db
   };
 }

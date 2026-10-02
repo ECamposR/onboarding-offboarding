@@ -1168,6 +1168,237 @@ function apiRegistrarReferenciaTicket(
 
 
 /**
+ * Planifica el mismo flujo de apiRegistrarReferenciaTicket sobre snapshots
+ * V1.8. Las comprobaciones y el delta quedan listos antes de cualquier write.
+ */
+function onbPrepararReferenciaTicketContextoV18_(ctx, entrada, perfil) {
+  const movimientoId = onbTexto_(entrada.movimiento_id, 100);
+  const referencia = onbTexto_(entrada.referencia, 100);
+  if (referencia.length < 2) {
+    throw new Error('La referencia del ticket es obligatoria.');
+  }
+
+  const movimiento = webExigirMovimientoContextoV18_(ctx, movimientoId);
+  if (movimiento.tipo !== 'ONBOARDING') {
+    throw new Error('El movimiento indicado no es un onboarding.');
+  }
+  onbExigirAbierto_(movimiento);
+  tareaExigirAccesoMovimientoContextoV18_(movimiento, perfil, ctx);
+
+  const filasTareas = ctxFilasPorIndiceV18_(ctx, 'Tareas', 'movimiento_id', movimientoId);
+  const porCodigo = codigo => {
+    const encontradas = filasTareas.filter(f => f.data.codigo_catalogo === codigo);
+    if (encontradas.length > 1) {
+      throw new Error('Existe más de una tarea con código ' + codigo + '.');
+    }
+    return encontradas[0] || null;
+  };
+  const tareasTicket = [porCodigo('ON-003'), porCodigo('ON-004')];
+  const admin = onbEsAdmin_(perfil);
+  const autorizado = admin || tareasTicket.some(f => f &&
+    authNormalizarEmail_(f.data.responsable_email) === perfil.email);
+  if (!autorizado) {
+    throw new Error('No sos responsable de registrar esta solicitud.');
+  }
+
+  const ticketActual = movimiento.ticket_referencia || '';
+  const ticketAplicadoPorIntentoAnterior = onbTicketValidarVersionEsperadaV18_(
+    movimiento,
+    referencia,
+    entrada.ticket_referencia_esperada,
+    entrada.estado_esperado,
+    entrada.tareas_esperadas,
+    tareasTicket
+  );
+
+  const ahora = new Date();
+  const eventos = [];
+  const tareasActualizadas = [];
+  const idsTareasActualizadas = Object.create(null);
+  const filasParaEscribir = [];
+
+  if (ticketActual !== referencia) {
+    eventos.push(tareaCrearEventoAuditoriaV18_(
+      perfil.email,
+      'MOVIMIENTO',
+      movimientoId,
+      'REGISTRAR_REFERENCIA_TICKET',
+      { ticket_referencia: ticketActual },
+      { ticket_referencia: referencia },
+      'Registro de solicitud de usuarios y credenciales'
+    ));
+  }
+
+  const notas = [
+    'Solicitud registrada: ' + referencia,
+    'Referencia registrada: ' + referencia
+  ];
+  tareasTicket.forEach((fila, indice) => {
+    if (!fila) return;
+    const tarea = fila.data;
+    if (tareaEsResuelta_(tarea.estado)) return;
+    const actualizada = {
+      ...tarea,
+      estado: 'COMPLETADA',
+      motivo_bloqueo: '',
+      observaciones: tareaAgregarNota_(tarea.observaciones, notas[indice]),
+      completado_at: ahora,
+      completado_por: perfil.email
+    };
+    const coincidenciasId = ctxFilasPorIndiceV18_(ctx, 'Tareas', 'tarea_id', tarea.tarea_id);
+    if (coincidenciasId.length !== 1) {
+      throw new Error('Existen registros duplicados en Tareas para tarea_id.');
+    }
+    filasParaEscribir.push({ rowNumber: coincidenciasId[0].rowNumber, data: actualizada });
+    tareasActualizadas.push(actualizada);
+    idsTareasActualizadas[tarea.tarea_id] = actualizada;
+    eventos.push(tareaCrearEventoAuditoriaV18_(
+      perfil.email,
+      'TAREA',
+      tarea.tarea_id,
+      'COMPLETAR_TAREA_AUTOMATICA',
+      { estado: tarea.estado },
+      { estado: 'COMPLETADA' },
+      notas[indice]
+    ));
+  });
+
+  const tareasFinales = filasTareas.map(f => idsTareasActualizadas[f.data.tarea_id] || f.data);
+  const recalculo = perfV18Fase_('recalculo', () => tareaPrepararRecalculoContextoV18_(
+    ctx,
+    movimiento,
+    tareasFinales,
+    perfil.email,
+    'Referencia de solicitud registrada'
+  ), 'recalcMs');
+  eventos.push(...recalculo.eventos);
+
+  const movimientoFila = ctxFilasPorIndiceV18_(ctx, 'Movimientos', 'movimiento_id', movimientoId);
+  if (movimientoFila.length !== 1) {
+    throw new Error('Existen identificadores duplicados en Movimientos.');
+  }
+  const ticketCambia = ticketActual !== referencia;
+  const cambioMovimiento = ticketCambia || !!recalculo.movimientoActualizado;
+  const movimientoFinal = {
+    ...(recalculo.movimiento || movimiento),
+    ticket_referencia: referencia
+  };
+
+  const columnasMovimiento = ctxColumnasV18_(ctx, 'Movimientos');
+  const columnasTareas = ctxColumnasV18_(ctx, 'Tareas');
+  const columnasAuditoria = ctxColumnasV18_(ctx, 'Auditoria');
+  const validarColumnas = (obj, columnas, tabla) => Object.keys(obj).forEach(campo => {
+    if (!columnas.includes(campo)) throw new Error('Campo desconocido en ' + tabla + ': ' + campo);
+  });
+  if (cambioMovimiento) {
+    validarColumnas({ ticket_referencia: referencia }, columnasMovimiento, 'Movimientos');
+    if (recalculo.movimientoActualizado) validarColumnas(recalculo.movimientoActualizado, columnasMovimiento, 'Movimientos');
+  }
+  filasParaEscribir.forEach(f => validarColumnas(f.data, columnasTareas, 'Tareas'));
+  eventos.forEach(e => validarColumnas(e, columnasAuditoria, 'Auditoria'));
+
+  const resumen = recalculo.resumen;
+  const zona = recalculo.zona;
+  const delta = {
+    referencia,
+    tareas: tareasActualizadas.map(t => tareaSerializarTarea_(t, zona)),
+    resumen,
+    movimiento: {
+      movimiento_id: movimientoId,
+      ticket_referencia: referencia,
+      estado: movimientoFinal.estado,
+      estado_etiqueta: tareaEtiquetaMovimiento_(movimientoFinal.estado),
+      cerrado_at: movimientoFinal.cerrado_at instanceof Date
+        ? Utilities.formatDate(movimientoFinal.cerrado_at, zona, 'yyyy-MM-dd HH:mm:ss')
+        : ''
+    },
+    persona: recalculo.personaActualizada || null
+  };
+
+  return {
+    referencia,
+    movimiento: {
+      movimiento_id: movimientoId,
+      estado: movimientoFinal.estado,
+      estado_etiqueta: tareaEtiquetaMovimiento_(movimientoFinal.estado),
+      resumen
+    },
+    delta,
+    eventos,
+    tareasActualizadas: filasParaEscribir,
+    movimientoActualizado: cambioMovimiento ? movimientoFinal : null,
+    movimientoRowNumber: movimientoFila[0].rowNumber,
+    recalculo
+  };
+}
+
+
+function onbTicketValidarVersionEsperadaV18_(movimiento, referencia, ticketEsperadoEntrada, estadoEsperadoEntrada, tareasEsperadasEntrada, tareasTicket) {
+  const ticketEsperado = ticketEsperadoEntrada == null
+    ? null
+    : onbTexto_(ticketEsperadoEntrada, 100);
+  const estadoEsperado = estadoEsperadoEntrada == null
+    ? null
+    : onbTexto_(estadoEsperadoEntrada, 30);
+  const ticketActual = movimiento.ticket_referencia || '';
+  const ticketAplicadoPorIntentoAnterior = ticketEsperado !== null &&
+    ticketEsperado !== referencia && ticketActual === referencia;
+  const conflictoTicket = ticketEsperado !== null && ticketActual !== ticketEsperado && !ticketAplicadoPorIntentoAnterior;
+  const conflictoEstado = estadoEsperado !== null && movimiento.estado !== estadoEsperado && !ticketAplicadoPorIntentoAnterior;
+  if (conflictoTicket || conflictoEstado) onbTicketErrorConflictoV18_();
+
+  if (tareasEsperadasEntrada == null) return ticketAplicadoPorIntentoAnterior;
+  if (!Array.isArray(tareasEsperadasEntrada)) throw new Error('Datos inválidos.');
+  const esperadas = Object.create(null);
+  tareasEsperadasEntrada.forEach(item => {
+    if (!item || !['ON-003', 'ON-004'].includes(item.codigo_catalogo) ||
+        Object.prototype.hasOwnProperty.call(esperadas, item.codigo_catalogo)) {
+      throw new Error('Datos inválidos.');
+    }
+    esperadas[item.codigo_catalogo] = onbTexto_(item.estado, 30);
+  });
+  ['ON-003', 'ON-004'].forEach((codigo, indice) => {
+    const filaActual = tareasTicket[indice];
+    const esperadoExiste = Object.prototype.hasOwnProperty.call(esperadas, codigo);
+    if (!!filaActual !== esperadoExiste) onbTicketErrorConflictoV18_();
+    if (!filaActual || filaActual.data.estado === esperadas[codigo]) return;
+    // Reintento: el primer intento ya guardó la referencia y completó una
+    // tarea antes de que una escritura posterior fallara.
+    const notaEsperada = codigo === 'ON-003'
+      ? 'Solicitud registrada: ' + referencia
+      : 'Referencia registrada: ' + referencia;
+    const notaDeEsteTicket = String(filaActual.data.observaciones || '')
+      .split('\n')
+      .some(nota => nota === notaEsperada);
+    if (ticketAplicadoPorIntentoAnterior && filaActual.data.estado === 'COMPLETADA' && notaDeEsteTicket) return;
+    onbTicketErrorConflictoV18_();
+  });
+  return ticketAplicadoPorIntentoAnterior;
+}
+
+
+function onbTicketErrorConflictoV18_() {
+  throw new Error('El movimiento fue modificado por otro usuario. Actualizá la vista e intentá nuevamente.');
+}
+
+
+function onbEscribirFilasContinuasContextoV18_(ctx, tabla, filas) {
+  if (!filas.length) return;
+  const columnas = ctxCabecerasV18_(ctx, tabla);
+  const ordenadas = filas.slice().sort((a, b) => a.rowNumber - b.rowNumber);
+  let inicio = 0;
+  while (inicio < ordenadas.length) {
+    let fin = inicio + 1;
+    while (fin < ordenadas.length && ordenadas[fin].rowNumber === ordenadas[fin - 1].rowNumber + 1) fin++;
+    const bloque = ordenadas.slice(inicio, fin);
+    ctxEscribirRangoV18_(ctx, tabla, bloque[0].rowNumber, 1,
+      bloque.map(f => columnas.map(c => f.data[c] == null ? '' : f.data[c])));
+    inicio = fin;
+  }
+}
+
+
+/**
  * ============================================================
  * CONFIRMAR RECEPCIÓN DE UN ACCESO
  * ============================================================

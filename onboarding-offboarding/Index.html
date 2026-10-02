@@ -7510,33 +7510,39 @@
   async function saveTicket(
     button
   ) {
+    if (!button || button.disabled) return;
+    const movimiento = STATE.detalle.movimiento;
+    const tareas = STATE.detalle.tareas || [];
+    setButtonBusy(button, true, 'Registrando…');
+    try {
+      const response = await server('apiWebRegistrarTicket', {
+        movimiento_id: movimiento.movimiento_id,
+        referencia: document.getElementById('ticketReference').value,
+        estado_esperado: movimiento.estado,
+        ticket_referencia_esperada: movimiento.ticket_referencia || '',
+        tareas_esperadas: tareas
+          .filter(t => t.codigo_catalogo === 'ON-003' || t.codigo_catalogo === 'ON-004')
+          .map(t => ({ codigo_catalogo: t.codigo_catalogo, estado: t.estado }))
+      });
 
-    await detailAction(
-
-      button,
-
-      'apiWebRegistrarTicket',
-
-      {
-
-        movimiento_id:
-          STATE.detalle
-            .movimiento
-            .movimiento_id,
-
-        referencia:
-          document
-            .getElementById(
-              'ticketReference'
-            ).value
-
-      },
-
-      'Registrando…',
-
-      'Solicitud registrada.'
-
-    );
+      const delta = response.delta;
+      if (!delta || !delta.movimiento || !delta.resumen) {
+        throw new Error('No se recibió la actualización del movimiento.');
+      }
+      Object.assign(STATE.detalle.movimiento, delta.movimiento);
+      (delta.tareas || []).forEach(tareaDelta => {
+        const tarea = tareas.find(t => t.tarea_id === tareaDelta.tarea_id);
+        if (tarea) Object.assign(tarea, tareaDelta);
+      });
+      STATE.detalle.resumen = delta.resumen;
+      if (delta.persona && STATE.detalle.persona) Object.assign(STATE.detalle.persona, delta.persona);
+      STATE.dashboardDirty = true;
+      renderDetail();
+      toast('Solicitud registrada.');
+    } catch (error) {
+      setButtonBusy(button, false);
+      toast(error.message, true);
+    }
 
   }
 

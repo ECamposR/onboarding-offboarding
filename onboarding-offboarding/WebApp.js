@@ -1072,26 +1072,93 @@ function apiWebAgregarObservacionMovimiento(
 function apiWebRegistrarTicket(
   entrada
 ) {
+  return perfV18Ejecutar_('apiWebRegistrarTicket', medicion => {
+    const valores = onbNormalizarEntradaTicketV18_(entrada);
+    const ctx = ctxCrearV18_({ metricas: !!medicion });
+    let lock = null;
+    let lockHeld = false;
+    try {
+      const perfil = authPerfilContextoV18_(ctx);
+      if (medicion) medicion.detailMs = 0;
+      lock = LockService.getScriptLock();
+      const marcaLock = perfV18FaseInicio_('lockWait');
+      let obtenido = false;
+      try {
+        obtenido = lock.tryLock(30000);
+      } finally {
+        perfV18FaseFin_(marcaLock, 'lockWaitMs');
+      }
+      if (!obtenido) throw new Error('El sistema está procesando otra operación.');
+      lockHeld = true;
 
-  const resultado =
-    apiRegistrarReferenciaTicket(
-      entrada
-    );
+      // Ambos snapshots mutables se cargan frescos dentro del único lock.
+      ctxLeerTablaV18_(ctx, 'Movimientos');
+      ctxLeerTablaV18_(ctx, 'Tareas');
+      const plan = onbPrepararReferenciaTicketContextoV18_(ctx, valores, perfil);
 
-  return {
+      const columnasAuditoria = plan.eventos.length
+        ? ctxCabecerasV18_(ctx, 'Auditoria')
+        : [];
+      let primeraFilaAuditoria = null;
+      let filasAuditoria = [];
+      if (plan.eventos.length) {
+        const hojaAuditoria = ctxHojaV18_(ctx, 'Auditoria');
+        const ultimaFila = hojaAuditoria.getLastRow();
+        primeraFilaAuditoria = Math.max(2, ultimaFila + 1);
+        ctxAsegurarFilasV18_(ctx, 'Auditoria', primeraFilaAuditoria + plan.eventos.length - 1);
+        filasAuditoria = plan.eventos.map(evento => columnasAuditoria.map(c => evento[c] == null ? '' : evento[c]));
+      }
 
-    ok: true,
+      if (medicion) {
+        medicion.ticketTasksUpdated = plan.tareasActualizadas.length;
+        medicion.ticketAuditEvents = plan.eventos.length;
+      }
+      perfV18Fase_('escritura', () => {
+        if (plan.movimientoActualizado) {
+          tareaEscribirFilaContextoV18_(ctx, 'Movimientos', plan.movimientoRowNumber, plan.movimientoActualizado);
+        }
+        onbEscribirFilasContinuasContextoV18_(ctx, 'Tareas', plan.tareasActualizadas);
+        if (plan.recalculo.personaActualizada) {
+          tareaEscribirFilaContextoV18_(ctx, 'Personas', plan.recalculo.personaFila.rowNumber, plan.recalculo.personaActualizada);
+        }
+        if (filasAuditoria.length) {
+          ctxEscribirRangoV18_(ctx, 'Auditoria', primeraFilaAuditoria, 1, filasAuditoria);
+        }
+      }, 'writesMs');
 
-    resultado:
-      resultado,
+      return {
+        ok: true,
+        resultado: {
+          ok: true,
+          referencia: plan.referencia,
+          movimiento: plan.movimiento
+        },
+        delta: plan.delta
+      };
+    } finally {
+      if (medicion) perfV18AdjuntarMetricasDB_(ctx);
+      if (lockHeld) lock.releaseLock();
+    }
+  });
 
-    detalle:
-      apiDetalleOnboarding(
-        entrada.movimiento_id
-      )
+}
 
+
+function onbNormalizarEntradaTicketV18_(entrada) {
+  if (!entrada || typeof entrada !== 'object' || Array.isArray(entrada)) {
+    throw new Error('Datos inválidos.');
+  }
+  const valores = {
+    movimiento_id: onbTexto_(entrada.movimiento_id, 100),
+    referencia: onbTexto_(entrada.referencia, 100),
+    ticket_referencia_esperada: entrada.ticket_referencia_esperada,
+    estado_esperado: entrada.estado_esperado,
+    tareas_esperadas: entrada.tareas_esperadas
   };
-
+  if (valores.referencia.length < 2) {
+    throw new Error('La referencia del ticket es obligatoria.');
+  }
+  return valores;
 }
 
 
