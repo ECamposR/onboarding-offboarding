@@ -2933,60 +2933,17 @@
   function applyAccessReceiptDelta(
     response
   ) {
-
-    response.cambios
-      .forEach(
-        change => {
-
-          const access =
-            ensureLocalAccess(
-              change.sistema_id
-            );
-
-
-          /**
-           * Nunca degradar HABILITADO
-           * a REPORTADO en memoria.
-           */
-          if (
-            access.estado !==
-            'HABILITADO'
-          ) {
-
-            access.estado =
-              'REPORTADO';
-
-          }
-
-
-          access.confirmado_por =
-            currentUserEmail();
-
-
-          const task =
-            credentialTaskForSystem(
-              change.sistema_id
-            );
-
-
-          if (task) {
-
-            task.estado =
-              'COMPLETADA';
-
-            task.motivo_bloqueo =
-              '';
-
-            task.completado_por =
-              currentUserEmail();
-
-          }
-
-        }
-      );
-
-
-    recalculateLocalSummary();
+    const delta = response.delta || {};
+    (delta.accesos || []).forEach(accessDelta => {
+      Object.assign(ensureLocalAccess(accessDelta.sistema_id), accessDelta);
+    });
+    (delta.tareas || []).forEach(taskDelta => {
+      const local = (STATE.detalle.tareas || []).find(t => t.tarea_id === taskDelta.tarea_id);
+      if (local) Object.assign(local, taskDelta);
+    });
+    if (delta.resumen) STATE.detalle.resumen = delta.resumen;
+    if (delta.movimiento) Object.assign(STATE.detalle.movimiento, delta.movimiento);
+    if (delta.persona && STATE.detalle.persona) Object.assign(STATE.detalle.persona, delta.persona);
 
   }
 
@@ -2994,26 +2951,10 @@
   function applyAccessEnableDelta(
     response
   ) {
-
-    response.cambios
-      .forEach(
-        change => {
-
-          const access =
-            ensureLocalAccess(
-              change.sistema_id
-            );
-
-
-          access.estado =
-            'HABILITADO';
-
-
-          access.confirmado_por =
-            currentUserEmail();
-
-        }
-      );
+    const delta = response.delta || {};
+    (delta.accesos || []).forEach(accessDelta => {
+      Object.assign(ensureLocalAccess(accessDelta.sistema_id), accessDelta);
+    });
 
   }
 
@@ -5259,6 +5200,8 @@
     button
   ) {
 
+    if (!button || button.disabled) return;
+
     const systems =
       selectedSystems(
         '.batch-receive'
@@ -5383,6 +5326,8 @@
   async function batchEnable(
     button
   ) {
+
+    if (!button || button.disabled) return;
 
     const systems =
       selectedSystems(

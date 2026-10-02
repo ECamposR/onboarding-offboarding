@@ -38,6 +38,13 @@ function perfV18Ejecutar_(endpoint, ejecutar) {
     writesMs: 0,
     recalcMs: 0,
     detailMs: 0,
+    rangeReads: 0,
+    rangeWrites: 0,
+    batchSystems: 0,
+    batchTasksUpdated: 0,
+    batchAccessInserted: 0,
+    batchAccessUpdated: 0,
+    batchAuditEvents: 0,
     v18Db: null
   };
   PERF_DIAGNOSTICO_V18_ACTUAL_ = medicion;
@@ -66,6 +73,13 @@ function perfV18Resumen_(m) {
     writesMs: m.writesMs,
     recalcMs: m.recalcMs,
     detailMs: m.detailMs,
+    rangeReads: m.rangeReads,
+    rangeWrites: m.rangeWrites,
+    batchSystems: m.batchSystems,
+    batchTasksUpdated: m.batchTasksUpdated,
+    batchAccessInserted: m.batchAccessInserted,
+    batchAccessUpdated: m.batchAccessUpdated,
+    batchAuditEvents: m.batchAuditEvents,
     v18Db: m.v18Db
   };
 }
@@ -116,6 +130,8 @@ function perfV18AdjuntarMetricasDB_(ctx) {
   if (!PERF_DIAGNOSTICO_V18_ACTUAL_ || !ctx) return;
   const metricas = ctxMetricasV18_(ctx);
   PERF_DIAGNOSTICO_V18_ACTUAL_.v18Db = metricas;
+  PERF_DIAGNOSTICO_V18_ACTUAL_.rangeReads = metricas.rangeReads;
+  PERF_DIAGNOSTICO_V18_ACTUAL_.rangeWrites = metricas.rangeWrites;
   Object.keys(metricas.tables || {}).forEach(tabla => {
     PERF_DIAGNOSTICO_V18_ACTUAL_.tableLoads[tabla] =
       metricas.tables[tabla].loads;
