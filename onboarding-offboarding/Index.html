@@ -1390,6 +1390,32 @@
 
     }
 
+    .workflow-guide {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--primary);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+      background: var(--surface-soft);
+    }
+
+    .workflow-guide h4 { margin: 0 0 5px; }
+    .workflow-guide p { margin: 4px 0 10px; color: var(--muted); }
+    .workflow-progress { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+    .workflow-progress span { border-radius: 999px; padding: 4px 9px; background: var(--surface); font-size: 11px; }
+    .workflow-progress .done { color: var(--success); }
+    .onboarding-task .task-code { opacity: .72; }
+    .task-more { position: relative; }
+    .task-more summary { cursor: pointer; list-style: none; }
+    .task-more summary::-webkit-details-marker { display: none; }
+    .task-more[open] { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .task-more-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    :where(button, input, select, summary):focus-visible {
+      outline: 3px solid var(--primary);
+      outline-offset: 2px;
+    }
+
 
     /* ======================================================
        ACCESS MATRIX
@@ -3051,10 +3077,10 @@
         'Se resuelve al registrar la solicitud.',
 
       ACCESS_RECEIPT:
-        'Se resuelve desde Accesos.',
+        'Se completa al confirmar la recepción en Accesos.',
 
       EQUIPMENT:
-        'Se resuelve al registrar el equipo.',
+        'Se completa al registrar el equipo en Activos.',
 
       OFF_EXTERNAL_REQUEST:
         'Se resuelve al registrar la solicitud de baja.',
@@ -3074,6 +3100,127 @@
     return map[type] ||
       '';
 
+  }
+
+
+  function onboardingGuideV18_(detail, user) {
+    const movement = detail.movimiento || {};
+    const tasks = detail.tareas || [];
+    const accesses = detail.accesos || [];
+    const email = String(user.email || '').toLowerCase();
+    const admin = user.admin === true;
+    const roles = user.roles || [];
+    const canRole = role => admin || roles.includes(role);
+    const canTask = task => admin || String(task.responsable_email || '').toLowerCase() === email;
+    const taskByCode = code => tasks.find(task => task.codigo_catalogo === code);
+    const resolved = task => task && ['COMPLETADA', 'NO_APLICA'].includes(task.estado);
+    const ticketTasks = tasks.filter(task => task.codigo_catalogo === 'ON-003' || task.codigo_catalogo === 'ON-004');
+    const ticketTask = ticketTasks.find(canTask) || ticketTasks[0];
+    const ticketDone = !!movement.ticket_referencia;
+    const credentialTasks = tasks.filter(task => task.categoria === 'CREDENCIALES' && task.sistema_id &&
+      (/^ON-005-/.test(task.codigo_catalogo || '') || /^ON-030-/.test(task.codigo_catalogo || '')));
+    const pendingReceipt = credentialTasks.filter(task => !resolved(task));
+    const enabledCount = accesses.filter(access => access.estado === 'HABILITADO').length;
+    const accessSystems = new Set(credentialTasks.map(task => task.sistema_id));
+    const pendingEnable = [...accessSystems].filter(systemId => {
+      const access = accesses.find(item => item.sistema_id === systemId);
+      return access && access.estado !== 'HABILITADO';
+    });
+    const equipmentTask = taskByCode('ON-011');
+    const equipmentAssigned = (detail.activos || []).some(asset =>
+      asset.estado === 'ASIGNADO' && ['LAPTOP', 'ESCRITORIO'].includes(asset.tipo_activo));
+    const manualPending = tasks.find(task => !resolved(task) && !structuredTaskType(task));
+    const firstPendingOperational = tasks.find(task => !resolved(task) &&
+      task.codigo_catalogo !== 'ON-003' && task.codigo_catalogo !== 'ON-004' &&
+      !/^ON-005-|^ON-030-/.test(task.codigo_catalogo || ''));
+    const manualMine = manualPending && canTask(manualPending);
+    const waitingRole = task => {
+      const role = task && task.responsable_rol;
+      return ({ RRHH: 'RR. HH.', IT: 'IT', GERENCIA: 'Gerencia', ASIGNAR_EQUIPO: 'asignación de equipo' })[role] ||
+        (task && task.responsable_email) || 'la persona responsable';
+    };
+    const progress = [
+      { label: 'Solicitud', done: ticketDone, detail: ticketDone ? 'Registrada' : 'Pendiente' },
+      { label: 'Recepción de accesos', done: pendingReceipt.length === 0, detail: `${credentialTasks.length - pendingReceipt.length} de ${credentialTasks.length}` },
+      { label: 'Habilitación', done: pendingEnable.length === 0, detail: `${enabledCount} de ${accessSystems.size}` },
+      { label: 'Equipo', done: !!resolved(equipmentTask) || equipmentAssigned, detail: equipmentAssigned ? 'Asignado' : (resolved(equipmentTask) ? 'Resuelto' : 'Pendiente') },
+      { label: 'Preparación', done: tasks.filter(task => !structuredTaskType(task) && task.codigo_catalogo !== 'ON-011' && task.codigo_catalogo !== 'ON-012').every(resolved), detail: `${tasks.filter(task => !structuredTaskType(task) && !resolved(task) && task.codigo_catalogo !== 'ON-011' && task.codigo_catalogo !== 'ON-012').length} pendientes` }
+    ];
+
+    if (movement.estado === 'COMPLETADO') {
+      return { title: 'Onboarding completado', message: 'Todas las tareas obligatorias están resueltas.', destination: '', focus: '', progress };
+    }
+    if (!ticketDone) {
+      return ticketTasks.some(canTask)
+        ? { title: 'Registrar la solicitud de usuarios y credenciales', message: 'Guardá la referencia del ticket para continuar.', action: 'Registrar ticket', destination: 'summary', focus: 'ticketReference', progress }
+        : { title: 'En espera de ' + waitingRole(ticketTask), message: 'La persona responsable debe registrar la solicitud.', destination: '', focus: '', progress };
+    }
+    if (pendingReceipt.length) {
+      return (admin || pendingReceipt.some(canTask)) && canRole('RRHH')
+        ? { title: 'Confirmar la recepción de accesos', message: `${credentialTasks.length - pendingReceipt.length} de ${credentialTasks.length} recibidos.`, action: 'Gestionar accesos', destination: 'resources', focus: 'access-section', progress }
+        : { title: 'En espera de RR. HH.', message: `${credentialTasks.length - pendingReceipt.length} de ${credentialTasks.length} accesos recibidos.`, destination: '', focus: '', progress };
+    }
+    if (pendingEnable.length) {
+      return canRole('IT')
+        ? { title: 'Habilitar los accesos recibidos', message: `${enabledCount} de ${accessSystems.size} habilitados.`, action: 'Gestionar accesos', destination: 'resources', focus: 'access-section', progress }
+        : { title: 'En espera de IT', message: `${enabledCount} de ${accessSystems.size} accesos habilitados.`, destination: '', focus: '', progress };
+    }
+    if (equipmentTask && firstPendingOperational && firstPendingOperational.codigo_catalogo === 'ON-011' &&
+        !resolved(equipmentTask) && !equipmentAssigned) {
+      return canRole('IT') && canTask(equipmentTask)
+        ? { title: 'Registrar el equipo asignado', message: 'La tarea de equipo se resuelve desde la sección de activos.', action: 'Gestionar equipo', destination: 'resources', focus: 'equipment-section', progress }
+        : { title: 'En espera de asignación de equipo', message: 'IT debe registrar el equipo asignado.', destination: '', focus: '', progress };
+    }
+    if (manualPending) {
+      return manualMine
+        ? { title: 'Completar tareas pendientes', message: `${tasks.filter(task => !resolved(task) && !structuredTaskType(task)).length} tareas manuales requieren atención.`, action: 'Ver tareas', destination: 'tasks', focus: '', progress }
+        : { title: 'En espera de ' + waitingRole(manualPending), message: manualPending.descripcion || 'La persona responsable debe continuar.', destination: '', focus: '', progress };
+    }
+    const linked = tasks.find(task => !resolved(task) && structuredTaskType(task));
+    if (linked) {
+      const type = structuredTaskType(linked);
+      const destination = type === 'EQUIPMENT' ? 'resources' : (type === 'ACCESS_RECEIPT' ? 'resources' : 'summary');
+      return { title: 'Continuar: ' + (linked.descripcion || 'acción pendiente'), message: structuredTaskMessage(type), action: type === 'EQUIPMENT' ? 'Gestionar equipo' : (type === 'ACCESS_RECEIPT' ? 'Gestionar accesos' : 'Ir a la solicitud'), destination, focus: type === 'EQUIPMENT' ? 'equipment-section' : (type === 'ACCESS_RECEIPT' ? 'access-section' : 'ticketReference'), progress };
+    }
+    return { title: 'Revisar el avance del onboarding', message: 'El movimiento sigue abierto y no hay una acción local pendiente.', action: 'Ver tareas', destination: 'tasks', focus: '', progress };
+  }
+
+
+  function onboardingTaskActionsV18_(task) {
+    const actions = [];
+    if (task.estado === 'PENDIENTE') actions.push({ state: 'EN_PROCESO', label: 'Iniciar' });
+    if (!isResolved(task.estado)) {
+      if (task.estado !== 'BLOQUEADA') actions.push({ state: 'BLOQUEADA', label: 'Bloquear' });
+      actions.push({ state: 'NO_APLICA', label: 'No aplica' });
+    } else {
+      actions.push({ state: 'PENDIENTE', label: 'Reabrir' });
+    }
+    return actions;
+  }
+
+
+  function renderWorkflowGuideV18_(detail) {
+    const movement = detail.movimiento;
+    const guide = onboardingGuideV18_(detail, {
+      email: currentUserEmail(),
+      admin: isAdmin(),
+      roles: ['RRHH', 'IT', 'GERENCIA'].filter(role => hasRole(role, movement.operacion_id))
+    });
+    const progress = guide.progress.map(step =>
+      '<span class="' + (step.done ? 'done' : '') + '">' +
+        (step.done ? '✓ ' : '') + esc(step.label) + ': ' + esc(step.detail) +
+      '</span>'
+    ).join('');
+    const action = guide.action
+      ? '<button type="button" class="btn btn-primary" data-workflow-go="' +
+        esc(guide.destination) + '" data-workflow-focus="' + esc(guide.focus || '') + '">' +
+        esc(guide.action) + '</button>'
+      : '';
+    return '<section class="workflow-guide" aria-live="polite" aria-label="Siguiente paso">' +
+      '<h4>' + (movement.estado === 'COMPLETADO' ? '✓ ' : '') + esc(guide.title) + '</h4>' +
+      '<p>' + esc(guide.message) + '</p>' + action +
+      '<div class="workflow-progress" aria-label="Progreso del onboarding">' + progress + '</div>' +
+      '</section>';
   }
 
 
@@ -3902,7 +4049,7 @@
         '</div>' +
 
 
-        '<div class="tab-panel ' +
+        '<div id="detail-panel-summary" role="tabpanel" class="tab-panel ' +
           (
             STATE.activeDetailTab ===
               'summary'
@@ -3918,7 +4065,7 @@
         '</div>' +
 
 
-        '<div class="tab-panel ' +
+        '<div id="detail-panel-tasks" role="tabpanel" class="tab-panel ' +
           (
             STATE.activeDetailTab ===
               'tasks'
@@ -3934,7 +4081,7 @@
         '</div>' +
 
 
-        '<div class="tab-panel ' +
+        '<div id="detail-panel-resources" role="tabpanel" class="tab-panel ' +
           (
             STATE.activeDetailTab ===
               'resources'
@@ -3950,7 +4097,7 @@
         '</div>' +
 
 
-        '<div class="tab-panel ' +
+        '<div id="detail-panel-notes" role="tabpanel" class="tab-panel ' +
           (
             STATE.activeDetailTab ===
               'notes'
@@ -3988,6 +4135,8 @@
               : ''
           ) +
         '" ' +
+        'role="tab" aria-controls="detail-panel-' + esc(id) + '" ' +
+        'aria-selected="' + (STATE.activeDetailTab === id ? 'true' : 'false') + '" ' +
         'data-detail-tab="' +
           esc(
             id
@@ -4058,9 +4207,7 @@
 
       (
         onboarding
-          ? renderOnboardingSummary(
-              detail
-            )
+          ? renderWorkflowGuideV18_(detail) + renderOnboardingSummary(detail)
           : renderOffboardingSummary(
               detail
             )
@@ -4127,6 +4274,15 @@
     let ticket =
       '';
 
+    const ticketTasks = detail.tareas.filter(task =>
+      task.codigo_catalogo === 'ON-003' || task.codigo_catalogo === 'ON-004'
+    );
+    const canRegisterTicket = isAdmin() || ticketTasks.some(task =>
+      task.responsable_email === currentUserEmail()
+    );
+    const ticketOwner = ticketTasks.find(task =>
+      task.responsable_email && task.responsable_email !== currentUserEmail()
+    );
 
     if (
       movement.ticket_referencia
@@ -4134,7 +4290,7 @@
 
       ticket =
 
-        '<div class="info-panel">' +
+        '<div class="info-panel" id="ticket-section">' +
 
           '<div class="info-panel-header">' +
 
@@ -4162,11 +4318,21 @@
 
         '</div>';
 
+    } else if (!canRegisterTicket) {
+      ticket =
+        '<div class="info-panel" id="ticket-section">' +
+          '<strong>Solicitud de usuarios y credenciales pendiente</strong>' +
+          '<small>En espera de ' +
+            esc(ticketOwner ? (ticketOwner.responsable_rol || ticketOwner.responsable_email) : 'la persona responsable') +
+            (ticketOwner && ticketOwner.responsable_email ? ' · ' + esc(ticketOwner.responsable_email) : '') +
+            ' para registrar la referencia.' +
+          '</small>' +
+        '</div>';
     } else {
 
       ticket =
 
-        '<div class="info-panel">' +
+        '<div class="info-panel" id="ticket-section">' +
 
           '<strong>Solicitud de usuarios y credenciales</strong>' +
 
@@ -4510,6 +4676,7 @@
       structuredTaskType(
         task
       );
+    const onboarding = STATE.detalle.movimiento.codigo.startsWith('ONB-');
 
 
     let actions =
@@ -4519,22 +4686,16 @@
     if (
       structured
     ) {
-
-      actions =
-
-        '<div class="task-actions">' +
-
-          '<span class="structured-note">' +
-
-            esc(
-              structuredTaskMessage(
-                structured
-              )
-            ) +
-
-          '</span>' +
-
-        '</div>';
+      const guide = isResolved(task.estado)
+        ? { action: '', destination: '', focus: '' }
+        : onboardingTaskGuideV18_(task, structured);
+      actions = '<div class="task-actions"><span class="structured-note">' +
+        esc(structuredTaskMessage(structured)) + '</span>' +
+        (guide.action
+          ? '<button type="button" class="btn btn-small btn-secondary" data-workflow-go="' +
+            esc(guide.destination) + '" data-workflow-focus="' + esc(guide.focus) + '">' +
+            esc(guide.action) + '</button>'
+          : '') + '</div>';
 
     } else if (
       editable
@@ -4542,7 +4703,8 @@
 
       actions =
         renderGenericTaskActions(
-          task
+          task,
+          onboarding
         );
 
     }
@@ -4550,7 +4712,7 @@
 
     return (
 
-      '<div class="task ' +
+      '<div class="task ' + (onboarding ? 'onboarding-task ' : '') +
         (
           mine
             ? 'mine'
@@ -4568,7 +4730,7 @@
               ) +
             '</div>' +
 
-            '<div class="task-code">' +
+            '<div class="task-code" title="Código interno y responsable">' +
 
               esc(
                 task.codigo_catalogo
@@ -4626,79 +4788,56 @@
 
 
   function renderGenericTaskActions(
-    task
+    task,
+    compact
   ) {
-
-    let html =
-      '';
-
-
-    if (
-      task.estado ===
-      'PENDIENTE'
-    ) {
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'EN_PROCESO',
-          'Iniciar'
-        );
-
+    if (!compact) {
+      let legacy = '';
+      if (task.estado === 'PENDIENTE') legacy += taskButton(task.tarea_id, 'EN_PROCESO', 'Iniciar');
+      if (!isResolved(task.estado)) {
+        legacy += taskButton(task.tarea_id, 'COMPLETADA', 'Completar', 'success');
+        legacy += taskButton(task.tarea_id, 'BLOQUEADA', 'Bloquear', 'warning');
+        legacy += taskButton(task.tarea_id, 'NO_APLICA', 'No aplica');
+      } else {
+        legacy += taskButton(task.tarea_id, 'PENDIENTE', 'Reabrir');
+      }
+      return '<div class="task-actions">' + legacy + '</div>';
     }
-
-
-    if (
-      !isResolved(
-        task.estado
-      )
-    ) {
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'COMPLETADA',
-          'Completar',
-          'success'
-        );
-
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'BLOQUEADA',
-          'Bloquear',
-          'warning'
-        );
-
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'NO_APLICA',
-          'No aplica'
-        );
-
-    } else {
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'PENDIENTE',
-          'Reabrir'
-        );
-
+    if (isResolved(task.estado)) {
+      return '<div class="task-actions">' +
+        taskButton(task.tarea_id, 'PENDIENTE', 'Reabrir') +
+        '</div>';
     }
+    const more = onboardingTaskActionsV18_(task).map(action =>
+      taskButton(task.tarea_id, action.state, action.label, action.state === 'BLOQUEADA' ? 'warning' : '')
+    ).join('');
+    return '<div class="task-actions">' +
+      taskButton(task.tarea_id, 'COMPLETADA', 'Completar', 'success') +
+      '<details class="task-more"><summary class="btn btn-small btn-secondary" aria-expanded="false" aria-controls="task-more-' +
+      esc(task.tarea_id) + '">Más ▾</summary><div class="task-more-actions" id="task-more-' +
+      esc(task.tarea_id) + '">' + more + '</div></details></div>';
+  }
 
 
-    return (
-
-      '<div class="task-actions">' +
-        html +
-      '</div>'
-
-    );
-
+  function onboardingTaskGuideV18_(task, type) {
+    const movement = STATE.detalle.movimiento;
+    if (type === 'ACCESS_RECEIPT') {
+      return (isAdmin() || task.responsable_email === currentUserEmail()) && hasRole('RRHH', movement.operacion_id)
+        ? { action: 'Ir a Accesos', destination: 'resources', focus: 'access-section' }
+        : { action: '', destination: '', focus: '' };
+    }
+    if (type === 'EQUIPMENT') {
+      return (isAdmin() || task.responsable_email === currentUserEmail()) && hasRole('IT', movement.operacion_id)
+        ? { action: 'Gestionar equipo', destination: 'resources', focus: 'equipment-section' }
+        : { action: '', destination: '', focus: '' };
+    }
+    if (type === 'TICKET') {
+      const canAct = isAdmin() || task.responsable_email === currentUserEmail();
+      return canAct
+        ? { action: 'Ir a la solicitud', destination: 'summary', focus: 'ticket-section' }
+        : { action: '', destination: '', focus: '' };
+    }
+    return { action: '', destination: '', focus: '' };
   }
 
 
@@ -4764,6 +4903,7 @@
   function renderResourcesTab(
     detail
   ) {
+    const onboarding = detail.movimiento.codigo.startsWith('ONB-');
 
     return (
 
@@ -4771,7 +4911,7 @@
 
         '<div class="subsection">' +
 
-          '<h4>Accesos</h4>' +
+          '<h4 id="access-section">Accesos</h4>' +
 
           renderAccessSection(
             detail
@@ -4781,7 +4921,7 @@
 
         '<div class="subsection">' +
 
-          '<h4>Activos</h4>' +
+          '<h4 id="equipment-section">' + (onboarding ? 'Equipo y activos' : 'Activos') + '</h4>' +
 
           renderAssetSection(
             detail
@@ -4908,6 +5048,12 @@
 
     let pendingEnable =
       0;
+
+    const receivedCount = systems.filter(systemId => accessMap.has(systemId)).length;
+    const enabledCount = systems.filter(systemId => {
+      const access = accessMap.get(systemId);
+      return access && access.estado === 'HABILITADO';
+    }).length;
 
 
     const rows =
@@ -5152,6 +5298,11 @@
 
 
     return (
+
+      '<div class="card-subtitle" style="margin-bottom:10px">' +
+        receivedCount + ' de ' + systems.length + ' recibidos · ' +
+        enabledCount + ' de ' + systems.length + ' habilitados' +
+      '</div>' +
 
       toolbar +
 
@@ -8130,6 +8281,28 @@
       const target =
         event.target;
 
+      const workflowGo = target.closest('[data-workflow-go]');
+      if (workflowGo) {
+        const destination = workflowGo.dataset.workflowGo;
+        const focusId = workflowGo.dataset.workflowFocus;
+        if (destination) STATE.activeDetailTab = destination;
+        renderDetail();
+        if (focusId) {
+          requestAnimationFrame(() => {
+            const focusTarget = document.getElementById(focusId);
+            if (focusTarget) {
+              if (focusTarget.matches('input')) focusTarget.focus();
+              else {
+                focusTarget.setAttribute('tabindex', '-1');
+                focusTarget.focus();
+              }
+              focusTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          });
+        }
+        return;
+      }
+
 
       const open =
         target.closest(
@@ -8207,6 +8380,12 @@
 
         return;
 
+      }
+
+      const moreSummary = target.closest('.task-more > summary');
+      if (moreSummary) {
+        const details = moreSummary.parentElement;
+        window.setTimeout(() => moreSummary.setAttribute('aria-expanded', details.open ? 'true' : 'false'), 0);
       }
 
 
