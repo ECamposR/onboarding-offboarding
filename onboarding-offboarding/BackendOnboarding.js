@@ -2214,6 +2214,22 @@ function onbEquipoTieneAuditoriaActivoV18_(ctx, asignacionId) {
 }
 
 
+/** Contrato serializable para google.script.run: datos simples y delta solamente. */
+function onbEquipoRespuestaV18_(delta) {
+  return {
+    ok: true,
+    delta: {
+      activo: delta.activo,
+      tareas: delta.tareas,
+      resumen: delta.resumen,
+      movimiento: delta.movimiento,
+      persona: delta.persona || null,
+      recuperado: delta.recuperado === true
+    }
+  };
+}
+
+
 /** Ruta contextual V1.8 del endpoint Web de registro de equipo. */
 function onbRegistrarEquipoContextoV18_(entrada, medicion) {
   const input = onbNormalizarEntradaEquipoV18_(entrada);
@@ -2346,6 +2362,7 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
       } : null,
       recuperado: recuperado
     };
+    const respuesta = onbEquipoRespuestaV18_(delta);
 
     if (medicion) {
       medicion.assetInserted = recuperado ? 0 : 1;
@@ -2363,11 +2380,7 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
       if (appendAuditoria) ctxEscribirRangoV18_(ctx, 'Auditoria', appendAuditoria.firstRow, 1, appendAuditoria.values);
     }, 'writesMs');
 
-    return {
-      ok: true,
-      resultado: { ok: true, activo: activo, tareas_generadas: nuevas.map(t => t.codigo_catalogo), movimiento: recalculo.movimiento },
-      delta: delta
-    };
+    return respuesta;
   } finally {
     if (medicion) perfV18AdjuntarMetricasDB_(ctx);
     if (lockHeld) lock.releaseLock();

@@ -70,7 +70,7 @@ if ((equipmentHandler.match(/\bserver\s*\(/g) || []).length !== 1) throw new Err
 if (/detailAction\s*\(|response\.detalle|apiWebDetalleMovimiento|apiDetalleOnboarding/.test(equipmentHandler)) {
   throw new Error('Equipment handler must apply the delta without a full detail RPC');
 }
-if (!/button\.disabled/.test(equipmentHandler) || !/STATE\.detalle\s*=\s*\{/.test(equipmentHandler)) {
+if (!/button\.disabled/.test(equipmentHandler) || !/STATE\.detalle\s*=\s*applyEquipmentDeltaToDetail\(/.test(equipmentHandler)) {
   throw new Error('Equipment handler must guard duplicate clicks and replace detail from the delta');
 }
 const onboardingBackend = fs.readFileSync(path.join(root, 'BackendOnboarding.js'), 'utf8');
@@ -86,3 +86,106 @@ if (/ctxLeerTablaV18_\(ctx,\s*'Accesos'\)|ctxLeerTablaV18_\(ctx,\s*'Auditoria'\)
 new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1], { filename: 'Index.html inline script' });
 console.log('PASS equipment frontend one-RPC delta and backend no-detail contract');
 console.log('PASS Index.html inline script syntax');
+
+function extractInlineFunction(name) {
+  const functionStart = html.indexOf('function ' + name + '(');
+  if (functionStart < 0) throw new Error('Missing inline function: ' + name);
+  const bodyStart = html.indexOf('{', functionStart);
+  let depth = 0;
+  for (let i = bodyStart; i < html.length; i++) {
+    if (html[i] === '{') depth++;
+    if (html[i] === '}' && --depth === 0) return html.slice(functionStart, i + 1);
+  }
+  throw new Error('Unclosed inline function: ' + name);
+}
+
+const validateEquipmentResponse = vm.runInNewContext(
+  '(' + extractInlineFunction('validateEquipmentResponse') + ')'
+);
+const applyEquipmentDeltaToDetail = vm.runInNewContext(
+  '(' + extractInlineFunction('applyEquipmentDeltaToDetail') + ')'
+);
+const taskChanged = { tarea_id: 'T-011', estado: 'COMPLETADA', observaciones: 'Equipo asignado' };
+const newConditionalTasks = ['ON-013', 'ON-014', 'FIXTURE-COND-03', 'FIXTURE-COND-04'].map((code, index) => ({
+  tarea_id: 'T-NEW-' + index, codigo_catalogo: code, estado: 'PENDIENTE'
+}));
+const initialDetail = {
+  movimiento: { movimiento_id: 'M-EQ', estado: 'PREPARACION', estado_etiqueta: 'Preparación' },
+  persona: { persona_id: 'P-EQ', nombre_completo: 'Fixture', estado_laboral: 'PREINGRESO' },
+  resumen: { total: 5, pendientes_obligatorias: 4 },
+  tareas: [{ tarea_id: 'T-011', estado: 'PENDIENTE' }, { tarea_id: 'T-BASE', estado: 'PENDIENTE' }],
+  activos: []
+};
+const expectedDetail = {
+  ...initialDetail,
+  movimiento: { ...initialDetail.movimiento, estado: 'PREPARACION', estado_etiqueta: 'Preparación' },
+  resumen: { total: 9, pendientes_obligatorias: 7 },
+  tareas: [taskChanged, initialDetail.tareas[1], ...newConditionalTasks],
+  activos: [{ asignacion_id: 'AS-EQ', tipo_activo: 'LAPTOP', estado: 'ASIGNADO' }]
+};
+const delta = {
+  activo: expectedDetail.activos[0], tareas: [taskChanged, ...newConditionalTasks],
+  resumen: expectedDetail.resumen,
+  movimiento: expectedDetail.movimiento,
+  persona: null, recuperado: false
+};
+const endpointResponse = { ok: true, delta };
+const acceptedDelta = validateEquipmentResponse(endpointResponse);
+const resultingDetail = applyEquipmentDeltaToDetail(initialDetail, acceptedDelta);
+if (JSON.stringify(resultingDetail) !== JSON.stringify(expectedDetail)) {
+  throw new Error('Equipment delta application differs from full detail fixture');
+}
+if (newConditionalTasks.length <= 1 || resultingDetail.tareas.length !== 6) {
+  throw new Error('Equipment fixture must append multiple conditional tasks');
+}
+if (validateEquipmentResponse({ ...endpointResponse, delta: { ...delta, recuperado: true } }).recuperado !== true) {
+  throw new Error('Equipment response validator rejected recoverable asset delta');
+}
+const updatedExistingAsset = applyEquipmentDeltaToDetail(
+  { ...initialDetail, activos: [expectedDetail.activos[0]] },
+  { ...delta, recuperado: true }
+);
+if (updatedExistingAsset.activos.length !== 1) throw new Error('Recovered asset must not be duplicated in local state');
+const personDelta = { ...delta, persona: { ...initialDetail.persona, estado_laboral: 'ACTIVO' } };
+if (applyEquipmentDeltaToDetail(initialDetail, personDelta).persona.estado_laboral !== 'ACTIVO') {
+  throw new Error('Optional person delta was not applied');
+}
+for (const invalid of [null, {}, { ok: true, resultado: {} }, { ok: true, delta: { ...delta, tareas: null } }]) {
+  let rejected = false;
+  try { validateEquipmentResponse(invalid); } catch (_) { rejected = true; }
+  if (!rejected) throw new Error('Frontend accepted an invalid equipment response');
+}
+function assertSerializable(value, pathName) {
+  if (typeof value === 'undefined') throw new Error('Undefined equipment response value at ' + pathName);
+  if (value instanceof Date || typeof value === 'function' || value instanceof Map || value instanceof Set) {
+    throw new Error('Non-serializable equipment response at ' + pathName);
+  }
+  if (!value || typeof value !== 'object') return;
+  if (Object.getPrototypeOf(value) !== Object.prototype && !Array.isArray(value)) {
+    throw new Error('Unexpected equipment response object at ' + pathName);
+  }
+  Object.keys(value).forEach(key => assertSerializable(value[key], pathName + '.' + key));
+}
+assertSerializable(endpointResponse, 'response');
+if (/resultado:\s*\{\s*ok:\s*true,\s*activo:\s*activo/.test(onboardingBackend)) {
+  throw new Error('Equipment response must not expose raw Date-bearing result objects');
+}
+if (!/const respuesta = onbEquipoRespuestaV18_\(delta\)/.test(onboardingBackend) ||
+    !/medicion\.assetInserted = recuperado \? 0 : 1/.test(onboardingBackend) ||
+    !/medicion\.assetReused = recuperado \? 1 : 0/.test(onboardingBackend)) {
+  throw new Error('Equipment endpoint contract or normal/recovered PERF counters are missing');
+}
+console.log('PASS equipment response contract, serializability, recovery, and delta/detail equivalence');
+
+const returnWithoutPerf = { marker: 'callback-return' };
+if (context.perfV18Ejecutar_('equipment-contract-test', () => returnWithoutPerf) !== returnWithoutPerf) {
+  throw new Error('PERF wrapper changed callback return with diagnostics disabled');
+}
+context.PERF_DIAGNOSTICO_V18_HABILITACION_LEIDA_ = true;
+context.PERF_DIAGNOSTICO_V18_HABILITADO_ = true;
+const returnWithPerf = { marker: 'callback-return-perf' };
+if (context.perfV18Ejecutar_('equipment-contract-test', () => returnWithPerf) !== returnWithPerf) {
+  throw new Error('PERF wrapper changed callback return with diagnostics enabled');
+}
+context.PERF_DIAGNOSTICO_V18_HABILITADO_ = false;
+console.log('PASS PERF wrapper preserves callback return in both modes');

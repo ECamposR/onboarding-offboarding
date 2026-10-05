@@ -1,5 +1,13 @@
 /** Fixtures puras de planificación y recuperación del registro de equipo. */
 function pruebaRegistroEquipoV18Pura() {
+  const respuestaContrato = onbEquipoRespuestaV18_({ activo: { asignacion_id: 'AS-C' }, tareas: [],
+    resumen: {}, movimiento: { movimiento_id: 'M-C', estado: 'PREPARACION' }, persona: null, recuperado: false,
+    resultado: { activo: { fecha_asignacion: new Date('2026-10-05T12:00:00Z') } } });
+  equipoAfirmarV18_(Object.keys(respuestaContrato).join(',') === 'ok,delta', 'contrato Web explícito contiene únicamente ok y delta');
+  equipoAfirmarV18_(respuestaContrato.ok === true && respuestaContrato.delta.activo.asignacion_id === 'AS-C', 'el wrapper interno preserva los datos autoritativos');
+  equipoAfirmarV18_(!Object.prototype.hasOwnProperty.call(respuestaContrato, 'resultado') &&
+    Object.keys(respuestaContrato.delta).join(',') === 'activo,tareas,resumen,movimiento,persona,recuperado',
+    'el contrato Web excluye el objeto interno con fechas Date y limita el delta a campos consumidos');
   const movimiento = {
     movimiento_id: 'M-EQ', persona_id: 'P-EQ', tipo: 'ONBOARDING', operacion_id: 'OP-EQ',
     departamento_id: 'DEP', puesto_id: 'PUESTO', perfil: 'GENERAL',

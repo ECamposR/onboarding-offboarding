@@ -7772,6 +7772,45 @@
   }
 
 
+  function validateEquipmentResponse(response) {
+    const delta = response && response.delta;
+    if (!response || response.ok !== true || !delta || !delta.activo ||
+        !delta.activo.asignacion_id || !Array.isArray(delta.tareas) ||
+        delta.tareas.some(t => !t || !t.tarea_id) ||
+        !delta.resumen || typeof delta.resumen !== 'object' ||
+        !delta.movimiento || !delta.movimiento.movimiento_id ||
+        typeof delta.movimiento.estado !== 'string' ||
+        typeof delta.recuperado !== 'boolean') {
+      throw new Error('La respuesta del registro de equipo no tiene el formato esperado.');
+    }
+    return delta;
+  }
+
+
+  function applyEquipmentDeltaToDetail(detalleAnterior, delta) {
+    const tareas = (detalleAnterior.tareas || []).map(t => ({ ...t }));
+    delta.tareas.forEach(tareaDelta => {
+      const existente = tareas.find(t => t.tarea_id === tareaDelta.tarea_id);
+      if (existente) Object.assign(existente, tareaDelta);
+      else tareas.push(tareaDelta);
+    });
+    const activos = (detalleAnterior.activos || []).map(a => ({ ...a }));
+    const indiceActivo = activos.findIndex(a => a.asignacion_id === delta.activo.asignacion_id);
+    if (indiceActivo >= 0) activos[indiceActivo] = { ...activos[indiceActivo], ...delta.activo };
+    else activos.push(delta.activo);
+    return {
+      ...detalleAnterior,
+      tareas,
+      activos,
+      resumen: delta.resumen,
+      movimiento: { ...detalleAnterior.movimiento, ...delta.movimiento },
+      persona: delta.persona && detalleAnterior.persona
+        ? { ...detalleAnterior.persona, ...delta.persona }
+        : detalleAnterior.persona
+    };
+  }
+
+
   async function registerEquipment(
     button
   ) {
@@ -7786,32 +7825,8 @@
         descripcion: document.getElementById('assetDescription').value,
         fecha_asignacion: document.getElementById('assetDate').value
       });
-      const delta = response && response.delta;
-      if (!response || response.ok !== true || !delta || !delta.activo ||
-          !Array.isArray(delta.tareas) || !delta.resumen || !delta.movimiento) {
-        throw new Error('La respuesta del registro de equipo no tiene el formato esperado.');
-      }
-
-      const tareas = (detalleAnterior.tareas || []).map(t => ({ ...t }));
-      delta.tareas.forEach(tareaDelta => {
-        const existente = tareas.find(t => t.tarea_id === tareaDelta.tarea_id);
-        if (existente) Object.assign(existente, tareaDelta);
-        else tareas.push(tareaDelta);
-      });
-      const activos = (detalleAnterior.activos || []).map(a => ({ ...a }));
-      const indiceActivo = activos.findIndex(a => a.asignacion_id === delta.activo.asignacion_id);
-      if (indiceActivo >= 0) activos[indiceActivo] = { ...activos[indiceActivo], ...delta.activo };
-      else activos.push(delta.activo);
-      STATE.detalle = {
-        ...detalleAnterior,
-        tareas,
-        activos,
-        resumen: delta.resumen,
-        movimiento: { ...detalleAnterior.movimiento, ...delta.movimiento },
-        persona: delta.persona && detalleAnterior.persona
-          ? { ...detalleAnterior.persona, ...delta.persona }
-          : detalleAnterior.persona
-      };
+      const delta = validateEquipmentResponse(response);
+      STATE.detalle = applyEquipmentDeltaToDetail(detalleAnterior, delta);
       STATE.dashboardDirty = true;
       renderDetail();
       toast(delta.recuperado ? 'Equipo y pasos pendientes recuperados.' : 'Equipo registrado.');
