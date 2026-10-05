@@ -1,0 +1,165 @@
+/** Fixtures puras de planificación y recuperación del registro de equipo. */
+function pruebaRegistroEquipoV18Pura() {
+  const movimiento = {
+    movimiento_id: 'M-EQ', persona_id: 'P-EQ', tipo: 'ONBOARDING', operacion_id: 'OP-EQ',
+    departamento_id: 'DEP', puesto_id: 'PUESTO', perfil: 'GENERAL',
+    rrhh_email: 'rrhh@example.test', it_email: 'it@example.test', jefatura_email: 'gerencia@example.test',
+    fecha_efectiva: new Date('2099-05-05T12:00:00Z'), estado: 'PREPARACION', cerrado_at: ''
+  };
+  const perfil = { email: 'it@example.test', permisos: [{ rol: 'IT', operacion_id: 'OP-EQ' }] };
+  const tarea011 = equipoTareaV18_('T-011', 'ON-011', 'PENDIENTE');
+  const tarea012 = equipoTareaV18_('T-012', 'ON-012', 'EN_PROGRESO');
+  const plantillas = [
+    equipoPlantillaV18_('P-013', 'ON-013', 'EQUIPO_ASIGNADO', 'IT', ''),
+    equipoPlantillaV18_('P-014', 'ON-014', 'RECURSO_ASIGNADO', 'RRHH', 'ON-013')
+  ];
+  const ctx = equipoContextoV18_({
+    Operaciones: [{ operacion_id: 'OP-EQ', activa: true, pais: 'SV', zona_horaria: 'America/El_Salvador' }],
+    Plantillas: plantillas,
+    Tareas: [tarea011, tarea012]
+  });
+  const nuevas = onbPrepararTareasEquipoV18_(ctx, movimiento, perfil, [tarea011, tarea012]);
+  equipoAfirmarV18_(nuevas.map(t => t.codigo_catalogo).join(',') === 'ON-013,ON-014', 'genera tareas de ambas condiciones reales');
+  equipoAfirmarV18_(nuevas[0].responsable_rol === 'IT' && nuevas[1].responsable_rol === 'RRHH', 'resuelve responsables desde responsables del movimiento');
+  equipoAfirmarV18_(nuevas[1].estado === 'PENDIENTE', 'dependencia validada sin persistir un campo ajeno al contrato');
+  equipoAfirmarV18_(nuevas.every(t => t.estado === 'PENDIENTE' && t.origen === 'PLANTILLA'), 'condicionales salen pendientes y de plantilla');
+  equipoAfirmarV18_(!Object.prototype.hasOwnProperty.call(ctx.tables, 'Accesos'), 'no carga Accesos');
+  equipoAfirmarV18_(!Object.prototype.hasOwnProperty.call(ctx.tables, 'Activos'), 'plan condicional no carga Activos');
+
+  const input = { tipo_activo: 'LAPTOP', identificador: 'Test002', fecha_asignacion: movFecha_('2026-10-05') };
+  equipoAfirmarV18_(onbNormalizarEntradaEquipoV18_({ movimiento_id: 'M-EQ', tipo_activo: 'ESCRITORIO', identificador: 'EQ-2', fecha_asignacion: '2026-10-05', descripcion: '' }).tipo_activo === 'ESCRITORIO', 'acepta el otro tipo de equipo permitido');
+  const exacto = {
+    asignacion_id: 'AS-EQ',
+    persona_id: 'P-EQ', movimiento_alta_id: 'M-EQ', tipo_activo: 'LAPTOP',
+    identificador: ' test002 ', fecha_asignacion: new Date('2026-10-05T12:00:00Z'), estado: 'ASIGNADO'
+  };
+  equipoAfirmarV18_(onbEquipoActivoCoincideReintentoV18_(exacto, movimiento, input, 'America/El_Salvador'), 'recupera el activo exacto del mismo intento TEST1');
+  const movimientoCerradoRetry = { ...movimiento, estado: 'COMPLETADO' };
+  equipoAfirmarV18_(onbEquipoResolverActivoExistenteV18_([exacto], movimientoCerradoRetry, input, 'America/El_Salvador').recuperado, 'permite reparar una operación exacta que alcanzó cierre antes de una falla');
+  equipoEsperarErrorV18_(() => onbEquipoResolverActivoExistenteV18_([], movimientoCerradoRetry, input, 'America/El_Salvador'), 'onboarding ya está cerrado');
+  equipoEsperarErrorV18_(() => onbEquipoResolverActivoExistenteV18_([{ ...exacto, identificador: 'OTHER' }], movimientoCerradoRetry, input, 'America/El_Salvador'), 'onboarding ya está cerrado');
+  equipoEsperarErrorV18_(() => onbEquipoResolverActivoExistenteV18_([exacto, exacto], movimiento, input, 'America/El_Salvador'), 'computadora asignada');
+  const fixtureTest1 = equipoContextoV18_({
+    Operaciones: [{ operacion_id: 'OP-EQ', activa: true, pais: 'SV', zona_horaria: 'America/El_Salvador' }],
+    Plantillas: plantillas,
+    Tareas: [tarea011, tarea012],
+    Activos: [exacto]
+  });
+  const recuperacionTest1 = onbEquipoResolverActivoExistenteV18_(fixtureTest1.tables.Activos, movimiento, input, 'America/El_Salvador');
+  const pendientesTest1 = [
+    onbEquipoAplicarComplecionV18_({ rowNumber: 2, data: tarea011 }, perfil.email, 'Equipo asignado: Test002'),
+    onbEquipoAplicarComplecionV18_({ rowNumber: 3, data: tarea012 }, perfil.email, 'Activo registrado: Test002')
+  ];
+  const condicionalesTest1 = onbPrepararTareasEquipoV18_(fixtureTest1, movimiento, perfil, [tarea011, tarea012]);
+  equipoAfirmarV18_(recuperacionTest1.recuperado && recuperacionTest1.activo.asignacion_id === exacto.asignacion_id, 'TEST1 reutiliza el activo persistido y no crea otro');
+  equipoAfirmarV18_(pendientesTest1.every(c => c && c.data.estado === 'COMPLETADA'), 'TEST1 repara ambas tareas automáticas pendientes');
+  equipoAfirmarV18_(condicionalesTest1.length === 2, 'TEST1 crea condicionales que aún faltaban');
+  equipoAfirmarV18_(ctxMetricasV18_(fixtureTest1).rangeWrites === 0, 'fixture de recuperación prepara el plan sin escribir');
+  equipoAfirmarV18_(!onbEquipoActivoCoincideReintentoV18_({ ...exacto, movimiento_alta_id: 'M-OTRO' }, movimiento, input, 'America/El_Salvador'), 'rechaza activo de otro movimiento');
+  equipoAfirmarV18_(!onbEquipoActivoCoincideReintentoV18_({ ...exacto, identificador: 'OTRO' }, movimiento, input, 'America/El_Salvador'), 'rechaza identificador distinto');
+  equipoAfirmarV18_(!onbEquipoActivoCoincideReintentoV18_({ ...exacto, tipo_activo: 'ESCRITORIO' }, movimiento, input, 'America/El_Salvador'), 'rechaza tipo distinto');
+  equipoAfirmarV18_(!onbEquipoActivoCoincideReintentoV18_({ ...exacto, estado: 'DEVUELTO' }, movimiento, input, 'America/El_Salvador'), 'no confunde DEVUELTO con ASIGNADO');
+
+  const cambio = onbEquipoAplicarComplecionV18_({ rowNumber: 4, data: tarea011 }, perfil.email, 'Equipo asignado: Test002');
+  equipoAfirmarV18_(cambio.data.estado === 'COMPLETADA' && cambio.evento.accion === 'COMPLETAR_TAREA_AUTOMATICA', 'completa ON-011 y prepara auditoría');
+  equipoAfirmarV18_(onbEquipoAplicarComplecionV18_({ rowNumber: 4, data: { ...tarea011, estado: 'COMPLETADA' } }, perfil.email, 'reintento') === null, 'reintento no vuelve a completar ni duplica auditoría');
+
+  equipoEsperarErrorV18_(() => onbPrepararTareasEquipoV18_(
+    equipoContextoV18_({
+      Operaciones: [{ operacion_id: 'OP-EQ', activa: true, pais: 'SV' }],
+      Plantillas: [equipoPlantillaV18_('P-BAD', 'ON-BAD', 'EQUIPO_ASIGNADO', 'IT', 'NO-EXISTE')],
+      Tareas: [tarea011, tarea012]
+    }), movimiento, perfil, [tarea011, tarea012]
+  ), 'Dependencia inexistente');
+  equipoEsperarErrorV18_(() => onbPrepararTareasEquipoV18_(
+    equipoContextoV18_({ Operaciones: [{ operacion_id: 'OP-EQ', activa: false }], Plantillas: [], Tareas: [] }),
+    movimiento, perfil, []
+  ), 'operación del movimiento no es válida');
+  const contextoErrorDependencia = equipoContextoV18_({
+    Operaciones: [{ operacion_id: 'OP-EQ', activa: true, pais: 'SV' }],
+    Plantillas: [equipoPlantillaV18_('P-BAD', 'ON-BAD', 'EQUIPO_ASIGNADO', 'IT', 'NO-EXISTE')],
+    Tareas: [tarea011, tarea012]
+  });
+  equipoEsperarErrorV18_(() => onbPrepararTareasEquipoV18_(contextoErrorDependencia, movimiento, perfil, [tarea011, tarea012]), 'Dependencia inexistente');
+  equipoAfirmarV18_(ctxMetricasV18_(contextoErrorDependencia).rangeWrites === 0, 'error de validación ocurre antes de cualquier escritura');
+  equipoEsperarErrorV18_(() => onbPrepararTareasEquipoV18_(
+    equipoContextoV18_({
+      Operaciones: [{ operacion_id: 'OP-EQ', activa: true, pais: 'SV' }],
+      Plantillas: [equipoPlantillaV18_('P-ROLE', 'ON-ROLE', 'EQUIPO_ASIGNADO', 'ASIGNAR_EQUIPO', '')],
+      ReglasResponsables: [], Tareas: [tarea011, tarea012]
+    }), movimiento, perfil, [tarea011, tarea012]
+  ), 'No existe una regla de responsable');
+  equipoEsperarErrorV18_(() => onbNormalizarEntradaEquipoV18_({ movimiento_id: 'M-EQ', tipo_activo: 'TABLET', identificador: 'A1', fecha_asignacion: '2026-10-05' }), 'Tipo de equipo inválido');
+  equipoEsperarErrorV18_(() => onbNormalizarEntradaEquipoV18_({ movimiento_id: 'M-EQ', tipo_activo: 'LAPTOP', identificador: '', fecha_asignacion: '2026-10-05' }), 'identificador del equipo es obligatorio');
+  equipoEsperarErrorV18_(() => onbNormalizarEntradaEquipoV18_({ movimiento_id: 'M-EQ', tipo_activo: 'LAPTOP', identificador: 'A1', fecha_asignacion: '2026-02-30' }), 'Fecha de ingreso inválida');
+  equipoEsperarErrorV18_(() => movFecha_('2026-02-30'), 'Fecha de ingreso inválida');
+
+  const ctxAuth = equipoContextoV18_({
+    Operaciones: [{ operacion_id: 'OP-EQ', activa: true }],
+    Movimientos: [movimiento],
+    Tareas: [tarea011]
+  });
+  const inputValido = { movimiento_id: 'M-EQ', tipo_activo: 'LAPTOP', identificador: 'Test002', descripcion: '', fecha_asignacion: input.fecha_asignacion };
+  equipoAfirmarV18_(onbValidarMovimientoEquipoContextoV18_(ctxAuth, inputValido, perfil).tareaAsignacion.data.codigo_catalogo === 'ON-011', 'movimiento y responsable válidos');
+  equipoEsperarErrorV18_(() => onbValidarMovimientoEquipoContextoV18_(ctxAuth, { ...inputValido, movimiento_id: 'M-MISSING' }, perfil), 'Movimiento inexistente');
+  equipoAfirmarV18_(onbValidarMovimientoEquipoContextoV18_(equipoContextoV18_({
+    Operaciones: [{ operacion_id: 'OP-EQ', activa: true, zona_horaria: 'America/El_Salvador' }],
+    Movimientos: [{ ...movimiento, estado: 'COMPLETADO' }], Tareas: [tarea011], Activos: [exacto]
+  }), inputValido, perfil).cerrado, 'detecta movimiento cerrado para rechazarlo salvo recuperación exacta');
+  equipoEsperarErrorV18_(() => onbValidarMovimientoEquipoContextoV18_(ctxAuth, inputValido, {
+    email: 'rrhh@example.test', permisos: [{ rol: 'RRHH', operacion_id: 'OP-EQ' }]
+  }), 'No sos responsable de asignar el equipo');
+  equipoEsperarErrorV18_(() => onbValidarMovimientoEquipoContextoV18_(ctxAuth, inputValido, {
+    email: 'it@example.test', permisos: []
+  }), 'No tenés acceso');
+  equipoEsperarErrorV18_(() => onbValidarMovimientoEquipoContextoV18_(equipoContextoV18_({
+    Operaciones: [{ operacion_id: 'OP-EQ', activa: true }], Movimientos: [movimiento], Tareas: []
+  }), inputValido, perfil), 'No existe la tarea de asignación de equipo');
+
+  const detalle = webDetalleRespuestaDesdeDatosV18_(movimiento, { persona_id: 'P-EQ' }, 'America/El_Salvador',
+    [cambio.data, tarea012, ...nuevas], [], [onbSerializarActivo_(exacto, 'America/El_Salvador')], 'ONBOARDING');
+  equipoAfirmarV18_(detalle.activos.length === 1 && detalle.tareas.length === 4, 'delta fixture representa activo y tareas del detalle completo');
+  equipoAfirmarV18_(!Object.prototype.hasOwnProperty.call(detalle, 'accesos') || detalle.accesos.length === 0, 'accesos iniciales pueden seguir vacíos en el fixture');
+  return { ok: true, asserts: 17 };
+}
+
+function equipoContextoV18_(tablas) {
+  const ctx = ctxCrearV18_({ metricas: true });
+  Object.keys(tablas).forEach(tabla => {
+    const rows = tablas[tabla].map((data, index) => ({ rowNumber: index + 2, data: Object.freeze({ ...data }) }));
+    ctx.tables[tabla] = Object.freeze(rows.map(r => r.data));
+    ctx._rows[tabla] = rows;
+    ctx.indexes[tabla] = Object.create(null);
+    ctx._rowBounds[tabla] = { physicalRows: rows.length + 1, lastPhysicalRow: rows.length + 1, lastContentRow: rows.length + 1, lastDataRow: rows.length + 1, firstAvailableRow: rows.length + 2 };
+  });
+  return ctx;
+}
+
+function equipoTareaV18_(id, codigo, estado) {
+  return {
+    tarea_id: id, movimiento_id: 'M-EQ', plantilla_id: '', origen: 'BASE', codigo_catalogo: codigo,
+    descripcion: codigo, categoria: 'OPERACIONES', sistema_id: '', responsable_rol: 'IT',
+    responsable_email: 'it@example.test', obligatoria: true, critica_preingreso: false,
+    fecha_limite: '', estado, motivo_bloqueo: '', observaciones: '', creado_at: new Date('2026-01-01T12:00:00Z'),
+    creado_por: 'it@example.test', completado_at: '', completado_por: ''
+  };
+}
+
+function equipoPlantillaV18_(id, codigo, condicion, rol, dependencia) {
+  return {
+    plantilla_id: id, codigo, activa: true, tipo_movimiento: 'ONBOARDING', condicion,
+    pais: 'SV', operacion_id: 'OP-EQ', departamento_id: 'DEP', puesto_id: 'PUESTO', perfil: 'GENERAL',
+    regla_responsable: rol, descripcion: codigo, categoria: 'OPERACIONES', sistema_id: '',
+    obligatoria: true, critica_preingreso: false, desfase_dias: 0, dependencia_codigo: dependencia
+  };
+}
+
+function equipoEsperarErrorV18_(fn, texto) {
+  let mensaje = '';
+  try { fn(); } catch (error) { mensaje = error.message || ''; }
+  if (!mensaje.includes(texto)) throw new Error('Prueba equipo V1.8 falló; esperado ' + texto + ', recibido ' + mensaje);
+}
+
+function equipoAfirmarV18_(condicion, texto) {
+  if (!condicion) throw new Error('Prueba equipo V1.8 falló: ' + texto);
+}

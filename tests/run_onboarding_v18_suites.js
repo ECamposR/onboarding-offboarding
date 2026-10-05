@@ -36,7 +36,8 @@ const files = [
   'PruebasTareasV18.js',
   'PruebasBatchV18.js',
   'PruebasTicketV18.js',
-  'PruebasCreacionV18.js'
+  'PruebasCreacionV18.js',
+  'PruebasEquipoV18.js'
 ];
 
 for (const file of files) {
@@ -51,10 +52,37 @@ const suites = [
   'pruebaCambioTareaV18Pura',
   'pruebaBatchAccesosV18Pura',
   'pruebaRegistroTicketV18Pura',
-  'pruebaCreacionOnboardingV18Pura'
+  'pruebaCreacionOnboardingV18Pura',
+  'pruebaRegistroEquipoV18Pura'
 ];
 for (const suite of suites) {
   if (typeof context[suite] !== 'function') throw new Error('Missing suite: ' + suite);
   context[suite]();
   console.log('PASS ' + suite);
 }
+
+const html = fs.readFileSync(path.join(root, 'Index.html'), 'utf8');
+const start = html.indexOf('async function registerEquipment(');
+const end = html.indexOf('async function requestOffboarding(', start);
+if (start < 0 || end < 0) throw new Error('Cannot locate equipment frontend handler');
+const equipmentHandler = html.slice(start, end);
+if ((equipmentHandler.match(/\bserver\s*\(/g) || []).length !== 1) throw new Error('Equipment handler must make exactly one RPC');
+if (/detailAction\s*\(|response\.detalle|apiWebDetalleMovimiento|apiDetalleOnboarding/.test(equipmentHandler)) {
+  throw new Error('Equipment handler must apply the delta without a full detail RPC');
+}
+if (!/button\.disabled/.test(equipmentHandler) || !/STATE\.detalle\s*=\s*\{/.test(equipmentHandler)) {
+  throw new Error('Equipment handler must guard duplicate clicks and replace detail from the delta');
+}
+const onboardingBackend = fs.readFileSync(path.join(root, 'BackendOnboarding.js'), 'utf8');
+const contextualStart = onboardingBackend.indexOf('function onbRegistrarEquipoContextoV18_(');
+const contextualEnd = onboardingBackend.indexOf('\nfunction apiActivarRequisitosTecnicosOnboarding(', contextualStart);
+const equipmentBackend = onboardingBackend.slice(contextualStart, contextualEnd);
+if (/apiDetalleOnboarding|apiWebDetalleMovimiento|dbLeer_|dbBuscar_|dbPorId_|apiRegistrarEquipoOnboarding/.test(equipmentBackend)) {
+  throw new Error('Contextual equipment flow must not use legacy rereads or full-detail APIs');
+}
+if (/ctxLeerTablaV18_\(ctx,\s*'Accesos'\)|ctxLeerTablaV18_\(ctx,\s*'Auditoria'\)/.test(equipmentBackend)) {
+  throw new Error('Contextual equipment flow must not load Accesses or the full Audit history');
+}
+new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1], { filename: 'Index.html inline script' });
+console.log('PASS equipment frontend one-RPC delta and backend no-detail contract');
+console.log('PASS Index.html inline script syntax');

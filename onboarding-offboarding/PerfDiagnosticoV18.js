@@ -51,6 +51,11 @@ function perfV18Ejecutar_(endpoint, ejecutar) {
     movimientosInsertados: 0,
     tareasInsertadas: 0,
     auditoriasInsertadas: 0,
+    assetInserted: 0,
+    assetReused: 0,
+    tasksUpdated: 0,
+    conditionalTasksInserted: 0,
+    auditEvents: 0,
     v18Db: null
   };
   PERF_DIAGNOSTICO_V18_ACTUAL_ = medicion;
@@ -92,6 +97,11 @@ function perfV18Resumen_(m) {
     movimientosInsertados: m.movimientosInsertados,
     tareasInsertadas: m.tareasInsertadas,
     auditoriasInsertadas: m.auditoriasInsertadas,
+    assetInserted: m.assetInserted,
+    assetReused: m.assetReused,
+    tasksUpdated: m.tasksUpdated,
+    conditionalTasksInserted: m.conditionalTasksInserted,
+    auditEvents: m.auditEvents,
     v18Db: m.v18Db
   };
 }

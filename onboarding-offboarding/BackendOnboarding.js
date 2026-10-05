@@ -2038,6 +2038,344 @@ function apiRegistrarEquipoOnboarding(
 
 
 /**
+ * Preparación pura de tareas que se desbloquean al asignar equipo.
+ * Mantiene los mismos filtros y reglas del generador legacy, pero consume
+ * snapshots del request para validar todo antes de persistir el activo.
+ */
+function onbPrepararTareasEquipoV18_(ctx, movimiento, perfil, tareasActuales) {
+  const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movimiento.operacion_id);
+  if (!operacion || operacion.activa !== true) {
+    throw new Error('La operación del movimiento no es válida.');
+  }
+  const datos = {
+    operacion_id: movimiento.operacion_id,
+    pais: operacion.pais,
+    departamento_id: movimiento.departamento_id,
+    puesto_id: movimiento.puesto_id,
+    perfil: movimiento.perfil,
+    rrhh_email: movimiento.rrhh_email,
+    it_email: movimiento.it_email,
+    jefatura_email: movimiento.jefatura_email,
+    fecha_ingreso: movimiento.fecha_efectiva,
+    condiciones: { EQUIPO_ASIGNADO: true, RECURSO_ASIGNADO: true }
+  };
+  const existentes = new Set(tareasActuales.map(t => t.codigo_catalogo));
+  const plantillas = ctxLeerTablaV18_(ctx, 'Plantillas').filter(p =>
+    p.activa === true && p.tipo_movimiento === 'ONBOARDING' &&
+    ONB_CONDICIONES_EQUIPO.includes(p.condicion) &&
+    movAplicaPlantilla_(p, datos) && !existentes.has(p.codigo)
+  );
+  const codigos = new Set();
+  const ahora = new Date();
+  const nuevas = plantillas.map(p => {
+    if (codigos.has(p.codigo)) throw new Error('Existe una tarea duplicada: ' + p.codigo);
+    codigos.add(p.codigo);
+    const responsable = movResolverResponsable_(datos, p.regla_responsable, ctx);
+    return {
+      tarea_id: dbNuevoId_(), movimiento_id: movimiento.movimiento_id,
+      plantilla_id: p.plantilla_id, origen: 'PLANTILLA', codigo_catalogo: p.codigo,
+      descripcion: p.descripcion, categoria: p.categoria, sistema_id: p.sistema_id,
+      responsable_rol: responsable.rol, responsable_email: responsable.email,
+      obligatoria: p.obligatoria === true, critica_preingreso: p.critica_preingreso === true,
+      fecha_limite: movFechaLimite_(movimiento.fecha_efectiva, p.desfase_dias),
+      estado: 'PENDIENTE', motivo_bloqueo: '', observaciones: '', creado_at: ahora,
+      creado_por: perfil.email, completado_at: '', completado_por: ''
+    };
+  });
+  const disponibles = new Set([...existentes, ...nuevas.map(t => t.codigo_catalogo)]);
+  plantillas.forEach(p => {
+    if (p.dependencia_codigo && !disponibles.has(p.dependencia_codigo)) {
+      throw new Error('Dependencia inexistente para ' + p.codigo + ': ' + p.dependencia_codigo);
+    }
+  });
+  // Valida columnas y filas de todas las tareas antes de iniciar escrituras.
+  nuevas.forEach(t => dbObjetoFila_('Tareas', t));
+  return nuevas;
+}
+
+
+function onbEquipoAplicarComplecionV18_(fila, usuario, nota) {
+  if (!fila || tareaEsResuelta_(fila.data.estado)) return null;
+  const anterior = fila.data;
+  const actualizada = {
+    ...anterior, estado: 'COMPLETADA', motivo_bloqueo: '',
+    observaciones: tareaAgregarNota_(anterior.observaciones, nota),
+    completado_at: new Date(), completado_por: usuario
+  };
+  return {
+    rowNumber: fila.rowNumber, data: actualizada,
+    evento: tareaCrearEventoAuditoriaV18_(usuario, 'TAREA', anterior.tarea_id,
+      'COMPLETAR_TAREA_AUTOMATICA', { estado: anterior.estado },
+      { estado: 'COMPLETADA' }, nota || 'Acción vinculada al onboarding')
+  };
+}
+
+
+function onbEquipoActivoCoincideReintentoV18_(activo, movimiento, input, zona) {
+  const normalizar = valor => String(valor == null ? '' : valor).trim().toLocaleLowerCase();
+  return !!activo && activo.estado === 'ASIGNADO' &&
+    activo.persona_id === movimiento.persona_id &&
+    activo.movimiento_alta_id === movimiento.movimiento_id &&
+    activo.tipo_activo === input.tipo_activo &&
+    normalizar(activo.identificador) === normalizar(input.identificador) &&
+    tareaFechaISOZona_(activo.fecha_asignacion, zona) ===
+      Utilities.formatDate(input.fecha_asignacion, zona, 'yyyy-MM-dd');
+}
+
+
+function onbEquipoResolverActivoExistenteV18_(activos, movimiento, input, zona) {
+  const asignados = activos.filter(a => a.persona_id === movimiento.persona_id &&
+    a.estado === 'ASIGNADO' && ONB_TIPOS_EQUIPO.includes(a.tipo_activo));
+  const exactos = asignados.filter(a => onbEquipoActivoCoincideReintentoV18_(a, movimiento, input, zona));
+  if (movimiento.estado === 'CANCELADO') onbExigirAbierto_(movimiento);
+  if (asignados.length === 1 && exactos.length === 1) return { activo: exactos[0], recuperado: true };
+  if (['COMPLETADO', 'CANCELADO'].includes(movimiento.estado)) onbExigirAbierto_(movimiento);
+  if (asignados.length) throw new Error('La persona ya tiene una computadora asignada.');
+  return { activo: null, recuperado: false };
+}
+
+
+function onbEquipoAuditoriaV18_(ctx, eventos) {
+  if (!eventos.length) return null;
+  eventos.forEach(e => dbObjetoFila_('Auditoria', e));
+  const headers = ctxCabecerasV18_(ctx, 'Auditoria');
+  const sheet = ctxHojaV18_(ctx, 'Auditoria');
+  ctxContarV18_(ctx, 'rowBoundaryReads');
+  const firstRow = Math.max(2, sheet.getLastRow() + 1);
+  ctxAsegurarFilasV18_(ctx, 'Auditoria', firstRow + eventos.length - 1);
+  return {
+    firstRow,
+    values: eventos.map(e => headers.map(c => e[c] == null ? '' : e[c]))
+  };
+}
+
+
+function onbNormalizarEntradaEquipoV18_(entrada) {
+  if (!entrada || typeof entrada !== 'object' || Array.isArray(entrada)) throw new Error('Datos inválidos.');
+  const input = {
+    movimiento_id: onbTexto_(entrada.movimiento_id, 100),
+    tipo_activo: onbTexto_(entrada.tipo_activo, 30),
+    identificador: onbTexto_(entrada.identificador, 100),
+    descripcion: onbTexto_(entrada.descripcion, 250),
+    fecha_asignacion: movFecha_(onbTexto_(entrada.fecha_asignacion, 10))
+  };
+  if (!ONB_TIPOS_EQUIPO.includes(input.tipo_activo)) throw new Error('Tipo de equipo inválido.');
+  if (input.identificador.length < 2) throw new Error('El identificador del equipo es obligatorio.');
+  return input;
+}
+
+
+function onbValidarMovimientoEquipoContextoV18_(ctx, input, perfil) {
+  const movimientos = ctxFilasPorIndiceV18_(ctx, 'Movimientos', 'movimiento_id', input.movimiento_id);
+  if (movimientos.length > 1) throw new Error('Existen registros duplicados en Movimientos para movimiento_id.');
+  if (!movimientos.length) throw new Error('Movimiento inexistente.');
+  const movimientoFila = movimientos[0];
+  const movimiento = movimientoFila.data;
+  if (movimiento.tipo !== 'ONBOARDING') throw new Error('El movimiento indicado no es un onboarding.');
+  const cerrado = ['COMPLETADO', 'CANCELADO'].includes(movimiento.estado);
+  if (cerrado) {
+    const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movimiento.operacion_id);
+    if (!operacion || operacion.activa !== true) onbExigirAbierto_(movimiento);
+    onbEquipoResolverActivoExistenteV18_(ctxLeerTablaV18_(ctx, 'Activos'), movimiento, input,
+      operacion.zona_horaria || Session.getScriptTimeZone());
+  }
+  tareaExigirAccesoMovimientoContextoV18_(movimiento, perfil, ctx);
+  const tareas = ctxFilasPorIndiceV18_(ctx, 'Tareas', 'movimiento_id', input.movimiento_id);
+  const asignacion = tareas.filter(f => f.data.codigo_catalogo === 'ON-011');
+  if (asignacion.length > 1) throw new Error('Existe más de una tarea con código ON-011.');
+  if (!asignacion.length) throw new Error('No existe la tarea de asignación de equipo.');
+  if (!onbEsAdmin_(perfil) && authNormalizarEmail_(asignacion[0].data.responsable_email) !== perfil.email) {
+    throw new Error('No sos responsable de asignar el equipo.');
+  }
+  return { movimientoFila, movimiento, tareas, tareaAsignacion: asignacion[0], cerrado };
+}
+
+
+function onbEquipoTieneAuditoriaActivoV18_(ctx, asignacionId) {
+  const headers = ctxCabecerasV18_(ctx, 'Auditoria');
+  const idCol = headers.indexOf('entidad_id') + 1;
+  if (!idCol) throw new Error('Encabezados incorrectos en Auditoria.');
+  const sheet = ctxHojaV18_(ctx, 'Auditoria');
+  ctxContarV18_(ctx, 'rowBoundaryReads');
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return false;
+  // Búsqueda dirigida por entidad; no se carga el historial completo.
+  ctxContarV18_(ctx, 'rangeReads');
+  const encontrados = sheet.getRange(2, idCol, lastRow - 1, 1)
+    .createTextFinder(String(asignacionId)).matchEntireCell(true).findAll();
+  for (let i = 0; i < encontrados.length; i++) {
+    ctxContarV18_(ctx, 'rangeReads');
+    const fila = sheet.getRange(encontrados[i].getRow(), 1, 1, headers.length).getValues()[0];
+    const registro = {};
+    headers.forEach((h, j) => { registro[h] = fila[j]; });
+    if (registro.entidad === 'ACTIVO' && registro.accion === 'ASIGNAR_ACTIVO') return true;
+  }
+  return false;
+}
+
+
+/** Ruta contextual V1.8 del endpoint Web de registro de equipo. */
+function onbRegistrarEquipoContextoV18_(entrada, medicion) {
+  const input = onbNormalizarEntradaEquipoV18_(entrada);
+
+  const ctx = ctxCrearV18_({ metricas: !!medicion });
+  let lock = null;
+  let lockHeld = false;
+  try {
+    const perfil = authPerfilContextoV18_(ctx);
+    if (medicion) medicion.detailMs = 0;
+    lock = LockService.getScriptLock();
+    const marcaLock = perfV18FaseInicio_('lockWait');
+    let obtenido = false;
+    try { obtenido = lock.tryLock(30000); }
+    finally { perfV18FaseFin_(marcaLock, 'lockWaitMs'); }
+    if (!obtenido) throw new Error('El sistema está procesando otra operación.');
+    lockHeld = true;
+
+    // Snapshots mutables se toman bajo lock. La autenticación ya comparte sus
+    // tablas de usuarios/permisos/operaciones dentro del mismo contexto.
+    ctxLeerTablaV18_(ctx, 'Movimientos');
+    ctxLeerTablaV18_(ctx, 'Tareas');
+    ctxLeerTablaV18_(ctx, 'Activos');
+    const validacion = onbValidarMovimientoEquipoContextoV18_(ctx, input, perfil);
+    const movimientoFila = validacion.movimientoFila;
+    const movimiento = validacion.movimiento;
+    const tareas = validacion.tareas;
+
+    const todosActivos = ctxLeerTablaV18_(ctx, 'Activos');
+    const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movimiento.operacion_id);
+    const zonaOperacion = operacion.zona_horaria || Session.getScriptTimeZone();
+    const existente = onbEquipoResolverActivoExistenteV18_(todosActivos, movimiento, input, zonaOperacion);
+    const recuperado = existente.recuperado;
+    if (validacion.cerrado && !recuperado) onbExigirAbierto_(movimiento);
+    let activo = existente.activo;
+    if (!recuperado) {
+      activo = {
+        asignacion_id: dbNuevoId_(), persona_id: movimiento.persona_id,
+        tipo_activo: input.tipo_activo, identificador: input.identificador,
+        descripcion: input.descripcion, fecha_asignacion: input.fecha_asignacion,
+        movimiento_alta_id: movimiento.movimiento_id, estado: 'ASIGNADO',
+        fecha_devolucion: '', devolucion_confirmada_por: ''
+      };
+      dbObjetoFila_('Activos', activo);
+    }
+
+    const cambios = [];
+    const eventos = [];
+    const tarea011 = tareas.find(f => f.data.codigo_catalogo === 'ON-011');
+    const cambio011 = onbEquipoAplicarComplecionV18_(tarea011, perfil.email, 'Equipo asignado: ' + input.identificador);
+    if (cambio011) cambios.push(cambio011);
+    const tarea012 = tareas.filter(f => f.data.codigo_catalogo === 'ON-012');
+    if (tarea012.length > 1) throw new Error('Existe más de una tarea con código ON-012.');
+    const cambio012 = onbEquipoAplicarComplecionV18_(tarea012[0], perfil.email, 'Activo registrado: ' + input.identificador);
+    if (cambio012) cambios.push(cambio012);
+
+    const nuevas = onbPrepararTareasEquipoV18_(ctx, movimiento, perfil, tareas.map(f => f.data));
+    const eventoCondicional = nuevas.length ? tareaCrearEventoAuditoriaV18_(perfil.email, 'MOVIMIENTO', movimiento.movimiento_id,
+        'GENERAR_TAREAS_CONDICIONALES', '', {
+          condiciones: ONB_CONDICIONES_EQUIPO,
+          tareas: nuevas.map(t => t.codigo_catalogo)
+        }, 'Nuevos requisitos identificados durante onboarding') : null;
+    let eventoActivo = null;
+    if (recuperado) {
+      if (!onbEquipoTieneAuditoriaActivoV18_(ctx, activo.asignacion_id)) {
+        eventoActivo = tareaCrearEventoAuditoriaV18_(perfil.email, 'ACTIVO', activo.asignacion_id,
+          'ASIGNAR_ACTIVO', '', {
+            persona_id: movimiento.persona_id,
+            tipo_activo: activo.tipo_activo,
+            identificador: activo.identificador
+          }, 'Equipo asignado durante onboarding');
+      }
+    }
+    else {
+      eventoActivo = tareaCrearEventoAuditoriaV18_(perfil.email, 'ACTIVO', activo.asignacion_id,
+        'ASIGNAR_ACTIVO', '', {
+          persona_id: movimiento.persona_id,
+          tipo_activo: input.tipo_activo,
+          identificador: input.identificador
+        }, 'Equipo asignado durante onboarding');
+    }
+    // Se conserva el orden histórico de auditoría del flujo.
+    if (eventoActivo) eventos.push(eventoActivo);
+    if (cambio011) eventos.push(cambio011.evento);
+    if (eventoCondicional) eventos.push(eventoCondicional);
+    if (cambio012) eventos.push(cambio012.evento);
+
+    const tareasFinales = tareas.map(f => {
+      const cambio = cambios.find(c => c.data.tarea_id === f.data.tarea_id);
+      return cambio ? cambio.data : f.data;
+    }).concat(nuevas);
+    const recalculo = perfV18Fase_('recalculo', () => tareaPrepararRecalculoContextoV18_(
+      ctx, movimiento, tareasFinales, perfil.email, 'Equipo asignado'
+    ), 'recalcMs');
+    eventos.push(...recalculo.eventos);
+
+    // Validar estructura, filas de destino y auditoría antes de persistir
+    // cualquier registro de negocio.
+    cambios.forEach(c => dbObjetoFila_('Tareas', c.data));
+    nuevas.forEach(t => dbObjetoFila_('Tareas', t));
+    if (recalculo.movimientoActualizado) dbObjetoFila_('Movimientos', recalculo.movimientoActualizado);
+    if (recalculo.personaActualizada) dbObjetoFila_('Personas', recalculo.personaActualizada);
+    const appendAuditoria = onbEquipoAuditoriaV18_(ctx, eventos);
+    const firstTasks = nuevas.length ? ctxLimitesFilasV18_(ctx, 'Tareas').firstAvailableRow : null;
+    if (nuevas.length) ctxAsegurarFilasV18_(ctx, 'Tareas', firstTasks + nuevas.length - 1);
+
+    // Construir y serializar el delta antes del primer write: tras persistir
+    // no queda reconstrucción ni cálculo de respuesta que pueda fallar.
+    const zona = recalculo.zona;
+    const afectadas = cambios.map(c => c.data).concat(nuevas);
+    const delta = {
+      activo: onbSerializarActivo_(activo, zona),
+      activos: [onbSerializarActivo_(activo, zona)],
+      tareas: afectadas.map(t => tareaSerializarTarea_(t, zona)),
+      resumen: recalculo.resumen,
+      movimiento: {
+        movimiento_id: recalculo.movimiento.movimiento_id,
+        tipo: recalculo.movimiento.tipo,
+        estado: recalculo.movimiento.estado,
+        estado_etiqueta: tareaEtiquetaMovimiento_(recalculo.movimiento.estado),
+        cerrado_at: recalculo.movimiento.cerrado_at instanceof Date
+          ? Utilities.formatDate(recalculo.movimiento.cerrado_at, zona, 'yyyy-MM-dd HH:mm:ss')
+          : recalculo.movimiento.cerrado_at || ''
+      },
+      persona: recalculo.personaActualizada ? {
+        persona_id: recalculo.personaActualizada.persona_id,
+        nombre_completo: recalculo.personaActualizada.nombre_completo,
+        correo_corporativo: recalculo.personaActualizada.correo_corporativo || '',
+        estado_laboral: recalculo.personaActualizada.estado_laboral
+      } : null,
+      recuperado: recuperado
+    };
+
+    if (medicion) {
+      medicion.assetInserted = recuperado ? 0 : 1;
+      medicion.assetReused = recuperado ? 1 : 0;
+      medicion.tasksUpdated = cambios.length;
+      medicion.conditionalTasksInserted = nuevas.length;
+      medicion.auditEvents = eventos.length;
+    }
+    perfV18Fase_('escritura', () => {
+      if (!recuperado) ctxInsertarFilasV18_(ctx, 'Activos', [activo]);
+      onbEscribirFilasContinuasContextoV18_(ctx, 'Tareas', cambios);
+      if (nuevas.length) ctxEscribirRangoV18_(ctx, 'Tareas', firstTasks, 1, nuevas.map(t => dbObjetoFila_('Tareas', t)));
+      if (recalculo.movimientoActualizado) tareaEscribirFilaContextoV18_(ctx, 'Movimientos', movimientoFila.rowNumber, recalculo.movimientoActualizado);
+      if (recalculo.personaActualizada) tareaEscribirFilaContextoV18_(ctx, 'Personas', recalculo.personaFila.rowNumber, recalculo.personaActualizada);
+      if (appendAuditoria) ctxEscribirRangoV18_(ctx, 'Auditoria', appendAuditoria.firstRow, 1, appendAuditoria.values);
+    }, 'writesMs');
+
+    return {
+      ok: true,
+      resultado: { ok: true, activo: activo, tareas_generadas: nuevas.map(t => t.codigo_catalogo), movimiento: recalculo.movimiento },
+      delta: delta
+    };
+  } finally {
+    if (medicion) perfV18AdjuntarMetricasDB_(ctx);
+    if (lockHeld) lock.releaseLock();
+  }
+}
+
+
+/**
  * ============================================================
  * ACTIVAR REQUISITOS TÉCNICOS
  * ============================================================

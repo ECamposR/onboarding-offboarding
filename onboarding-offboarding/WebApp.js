@@ -1219,24 +1219,9 @@ function apiWebRegistrarEquipo(
   entrada
 ) {
 
-  const resultado =
-    apiRegistrarEquipoOnboarding(
-      entrada
-    );
-
-  return {
-
-    ok: true,
-
-    resultado:
-      resultado,
-
-    detalle:
-      apiDetalleOnboarding(
-        entrada.movimiento_id
-      )
-
-  };
+  return perfV18Ejecutar_('apiWebRegistrarEquipo', medicion =>
+    onbRegistrarEquipoContextoV18_(entrada, medicion)
+  );
 
 }
 
