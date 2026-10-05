@@ -69,6 +69,75 @@ const dashboardPriority = vm.runInNewContext(
 const visibleDashboardTasks = vm.runInNewContext(
   '(' + extractInlineFunction('dashboardVisibleTasksV18_') + ')'
 );
+const taskGroups = vm.runInNewContext(
+  '(' + extractInlineFunction('taskPresentationGroupsV18_') + ')'
+);
+const observationHistory = vm.runInNewContext(
+  '(' + extractInlineFunction('observationHistoryV18_') + ')'
+);
+const observationDateLabel = vm.runInNewContext(
+  '(' + extractInlineFunction('observationDateLabelV18_') + ')'
+);
+const taskFixtures = [
+  { tarea_id: 'P-2', codigo_catalogo: 'ON-020', estado: 'PENDIENTE', fecha_limite: '2026-10-05' },
+  { tarea_id: 'D-1', codigo_catalogo: 'ON-001', estado: 'COMPLETADA', fecha_limite: '2026-10-04' },
+  { tarea_id: 'B-1', codigo_catalogo: 'ON-030', estado: 'BLOQUEADA', fecha_limite: '2026-10-10' },
+  { tarea_id: 'N-1', codigo_catalogo: 'ON-040', estado: 'NO_APLICA', fecha_limite: '2026-10-02' },
+  { tarea_id: 'E-1', codigo_catalogo: 'ON-010', estado: 'EN_PROCESO', fecha_limite: '2026-10-09' },
+  { tarea_id: 'P-1', codigo_catalogo: 'ON-001', estado: 'PENDIENTE', fecha_limite: '2026-10-01' }
+];
+const emptyTaskGroups = taskGroups([]);
+if (emptyTaskGroups.active.length || emptyTaskGroups.resolved.length) throw new Error('Empty task grouping failed');
+const groupedTasks = taskGroups(taskFixtures);
+if (groupedTasks.active.map(task => task.estado + ':' + task.tarea_id).join(',') !==
+    'BLOQUEADA:B-1,EN_PROCESO:E-1,PENDIENTE:P-1,PENDIENTE:P-2' ||
+    groupedTasks.resolved.map(task => task.estado + ':' + task.tarea_id).join(',') !== 'NO_APLICA:N-1,COMPLETADA:D-1') {
+  throw new Error('Active/resolved task grouping or presentation ordering failed');
+}
+if (taskGroups(taskFixtures.filter(task => !['COMPLETADA', 'NO_APLICA'].includes(task.estado))).resolved.length ||
+    taskGroups(taskFixtures.filter(task => ['COMPLETADA', 'NO_APLICA'].includes(task.estado))).active.length !== 0) {
+  throw new Error('Only-active and only-resolved task groups failed');
+}
+const observationFixture = '[2026-10-01 09:15] ana@example.test: Primera nota\ncontinúa\n[2026-10-05 14:32] juan@example.test: Nota más reciente';
+const parsedObservations = observationHistory(observationFixture);
+if (parsedObservations.length !== 2 || parsedObservations[0].author !== 'juan@example.test' ||
+    parsedObservations[0].text !== 'Nota más reciente' || parsedObservations[1].text !== 'Primera nota\ncontinúa' ||
+    observationDateLabel(parsedObservations[0]) !== '05/10/2026 · 14:32') {
+  throw new Error('Observation metadata parsing, continuation, or newest-first order failed');
+}
+const legacyObservation = observationHistory('Nota histórica\nsegunda línea');
+if (legacyObservation.length !== 1 || legacyObservation[0].author || legacyObservation[0].date ||
+    legacyObservation[0].text !== 'Nota histórica\nsegunda línea') {
+  throw new Error('Unstructured observation fallback must preserve text without inventing metadata');
+}
+if (observationHistory('[2026-10-05 14:32] ana@example.test:').length !== 0) {
+  throw new Error('Empty observation should not render as a history entry');
+}
+const taskTabSource = html.slice(html.indexOf('function renderTaskTab('), html.indexOf('function renderTask(', html.indexOf('function renderTaskTab(')));
+if (!/aria-controls="completed-task-group"/.test(taskTabSource) || !/Ver completadas \(' \+ groups\.resolved\.length/.test(taskTabSource) ||
+    !/Ocultar completadas/.test(taskTabSource) || !/groups\.resolved\.find\(task => task\.tarea_id === STATE\.dashboardTaskFocusId\)/.test(taskTabSource)) {
+  throw new Error('Completed group must be local, accessible, and auto-expanded for focused resolved task');
+}
+const completedToggleStart = html.indexOf('const toggleCompleted = target.closest');
+const completedToggleEnd = html.indexOf('const submitOn =', completedToggleStart);
+if (completedToggleStart < 0 || completedToggleEnd < 0 || /\bserver\s*\(/.test(html.slice(completedToggleStart, completedToggleEnd))) {
+  throw new Error('Expanding/collapsing completed tasks must not call backend');
+}
+const openFromDashboard = html.slice(html.indexOf('async function openMovement('), html.indexOf('function renderDetail(', html.indexOf('async function openMovement(')));
+if (!/STATE\.dashboardTaskFocusId = options && options\.taskId/.test(openFromDashboard) ||
+    !/STATE\.dashboardTaskFocusId = ''/.test(openFromDashboard)) {
+  throw new Error('Task focus request must be cleared after opening/focusing the task');
+}
+if (!/data-workflow-go/.test(html.slice(html.indexOf('function renderTask('), html.indexOf('function renderGenericTaskActions(')))) {
+  throw new Error('Structured linked tasks must retain contextual navigation');
+}
+if (!/function renderGenericTaskActions\([\s\S]*taskButton\(task\.tarea_id, 'COMPLETADA', 'Completar'/.test(html)) {
+  throw new Error('Manual task completion action was removed');
+}
+if ((html.match(/aria-label="Seleccionar (?:recepción|habilitación) de /g) || []).length < 2 || /<span>Elegir<\/span>/.test(html)) {
+  throw new Error('Access checkboxes need accessible labels without visible repeated Elegir text');
+}
+console.log('PASS task groups, resolved toggle/focus, linked/manual task actions, observation metadata/order, and access checkbox labels');
 const dueFixtures = [
   { tarea_id: 'future', codigo_movimiento: 'ONB-4', codigo_tarea: 'D', fecha_limite: '2026-10-12', estado: 'PENDIENTE' },
   { tarea_id: 'tomorrow', codigo_movimiento: 'ONB-3', codigo_tarea: 'C', fecha_limite: '2026-10-06', estado: 'PENDIENTE' },

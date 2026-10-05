@@ -1326,6 +1326,20 @@
 
     }
 
+    .task-list-resolved[hidden] { display: none; }
+    .task-group-completed { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .task-count-summary { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+    .task-group-empty { padding: 12px; }
+    .task-resolved { background: #fbfcfd; border-color: #e4e7ec; }
+    .task-resolved .task-name { color: #475467; }
+    .task:focus { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+    .observation-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .observation-item { min-width: 0; border: 1px solid var(--border); border-radius: 9px; padding: 12px; background: #fff; }
+    .observation-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 7px; color: var(--muted); font-size: 12px; }
+    .observation-meta strong { color: var(--text); overflow-wrap: anywhere; }
+    .observation-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
+
 
     .task.mine {
 
@@ -1940,7 +1954,6 @@
       .access-toolbar > .btn { width: 100%; min-height: 44px; }
       .access-stage-heading { align-items: stretch; }
       .access-stage-heading > .btn { width: 100%; min-height: 46px; }
-      .access-select span { display: none; }
       .access-select { justify-content: center; width: 36px; }
 
     }
@@ -2191,7 +2204,13 @@
       false,
 
     dashboardTasksExpanded:
-      false
+      false,
+
+    completedTasksExpandedMovementId:
+      '',
+
+    dashboardTaskFocusId:
+      ''
 
   };
 
@@ -2498,6 +2517,51 @@
 
     );
 
+  }
+
+
+  function taskPresentationGroupsV18_(tasks) {
+    const compare = (left, right) => left < right ? -1 : (left > right ? 1 : 0);
+    const dateKey = task => String(task.fecha_limite || '9999-99-99');
+    const tieBreak = (left, right) =>
+      compare(String(left.codigo_catalogo || ''), String(right.codigo_catalogo || '')) ||
+      compare(String(left.tarea_id || ''), String(right.tarea_id || ''));
+    const activeRank = { BLOQUEADA: 0, EN_PROCESO: 1, PENDIENTE: 2 };
+    const source = (tasks || []).slice();
+    const active = source.filter(task => !['COMPLETADA', 'NO_APLICA'].includes(task.estado));
+    const resolved = source.filter(task => ['COMPLETADA', 'NO_APLICA'].includes(task.estado));
+    active.sort((a, b) => (activeRank[a.estado] == null ? 3 : activeRank[a.estado]) -
+      (activeRank[b.estado] == null ? 3 : activeRank[b.estado]) ||
+      compare(dateKey(a), dateKey(b)) || tieBreak(a, b));
+    resolved.sort((a, b) => compare(dateKey(a), dateKey(b)) || tieBreak(a, b));
+    return { active, resolved };
+  }
+
+
+  function observationHistoryV18_(value) {
+    const lines = String(value || '').split(/\r?\n/);
+    const entries = [];
+    let current = null;
+    lines.forEach(line => {
+      const match = line.match(/^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})\]\s+([^:]+):\s?(.*)$/);
+      if (match) {
+        current = { date: match[1], time: match[2], author: match[3].trim(), text: match[4] };
+        entries.push(current);
+      } else if (current) {
+        current.text += (current.text ? '\n' : '') + line;
+      } else if (line.trim()) {
+        current = { date: '', time: '', author: '', text: line };
+        entries.push(current);
+      }
+    });
+    return entries.filter(entry => entry.text.trim()).reverse();
+  }
+
+
+  function observationDateLabelV18_(entry) {
+    if (!entry || !entry.date) return '';
+    const parts = entry.date.split('-');
+    return parts.length === 3 ? parts[2] + '/' + parts[1] + '/' + parts[0] + (entry.time ? ' · ' + entry.time : '') : entry.date;
   }
 
 
@@ -4020,6 +4084,7 @@
           id
         );
 
+      STATE.dashboardTaskFocusId = options && options.taskId ? options.taskId : '';
 
       STATE.activeDetailTab =
         options && options.taskId ? 'tasks' : 'summary';
@@ -4035,6 +4100,7 @@
             task.focus();
             task.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
+          STATE.dashboardTaskFocusId = '';
         });
       }
 
@@ -4751,9 +4817,13 @@
     detail
   ) {
 
-    if (
-      !detail.tareas.length
-    ) {
+    const groups = taskPresentationGroupsV18_(detail.tareas || []);
+    const movementId = detail.movimiento.movimiento_id;
+    const focusTask = groups.resolved.find(task => task.tarea_id === STATE.dashboardTaskFocusId);
+    if (focusTask) STATE.completedTasksExpandedMovementId = movementId;
+    const completedExpanded = STATE.completedTasksExpandedMovementId === movementId;
+
+    if (!(detail.tareas || []).length) {
 
       return (
 
@@ -4766,22 +4836,21 @@
     }
 
 
-    return (
+    const activeMarkup = groups.active.length
+      ? '<div class="task-list">' + groups.active.map(task => renderTask(task)).join('') + '</div>'
+      : '<div class="empty task-group-empty">No hay tareas pendientes o activas.</div>';
+    const resolvedMarkup = groups.resolved.length
+      ? '<div id="completed-task-group" class="task-list task-list-resolved"' + (completedExpanded ? '' : ' hidden') + '>' + groups.resolved.map(task => renderTask(task)).join('') + '</div>'
+      : '';
 
-      '<div class="task-list">' +
-
-        detail.tareas
-          .map(
-            task =>
-              renderTask(
-                task
-              )
-          )
-          .join('') +
-
-      '</div>'
-
-    );
+    return '<div class="task-groups">' +
+      '<div class="task-count-summary">' + groups.active.length + ' activas · ' + groups.resolved.length + ' resueltas</div>' +
+      '<section class="task-group" aria-label="Tareas pendientes y activas">' + activeMarkup + '</section>' +
+      (groups.resolved.length
+        ? '<section class="task-group task-group-completed" aria-label="Tareas completadas"><button type="button" class="btn btn-small btn-secondary" data-toggle-completed-tasks aria-expanded="' + completedExpanded + '" aria-controls="completed-task-group">' +
+          (completedExpanded ? 'Ocultar completadas' : 'Ver completadas (' + groups.resolved.length + ')') + '</button>' + resolvedMarkup + '</section>'
+        : '') +
+      '</div>';
 
   }
 
@@ -4842,7 +4911,7 @@
 
     return (
 
-      '<div id="detail-task-' + esc(task.tarea_id) + '" class="task ' + (onboarding ? 'onboarding-task ' : '') +
+      '<div id="detail-task-' + esc(task.tarea_id) + '" class="task ' + (isResolved(task.estado) ? 'task-resolved ' : '') + (onboarding ? 'onboarding-task ' : '') +
         (
           mine
             ? 'mine'
@@ -5221,10 +5290,10 @@
             const canReceiveThis = stages.receiveEligible.includes(systemId);
             const canEnableThis = stages.enableEligible.includes(systemId);
             const receiveInput = individualMode && canReceiveThis
-              ? '<label class="access-select"><input type="checkbox" class="batch-receive" data-system="' + esc(systemId) + '" aria-label="Seleccionar recepción de ' + esc(system ? system.nombre : systemId) + '"><span>Elegir</span></label>'
+              ? '<label class="access-select"><input type="checkbox" class="batch-receive" data-system="' + esc(systemId) + '" aria-label="Seleccionar recepción de ' + esc(system ? system.nombre : systemId) + '" title="Seleccionar recepción de ' + esc(system ? system.nombre : systemId) + '"></label>'
               : (canReceiveThis ? '<span class="access-action-available" aria-label="Pendiente de recepción">○</span>' : '<span class="access-na" aria-hidden="true">—</span>');
             const enableInput = individualMode && canEnableThis
-              ? '<label class="access-select"><input type="checkbox" class="batch-enable" data-system="' + esc(systemId) + '" aria-label="Seleccionar habilitación de ' + esc(system ? system.nombre : systemId) + '"><span>Elegir</span></label>'
+              ? '<label class="access-select"><input type="checkbox" class="batch-enable" data-system="' + esc(systemId) + '" aria-label="Seleccionar habilitación de ' + esc(system ? system.nombre : systemId) + '" title="Seleccionar habilitación de ' + esc(system ? system.nombre : systemId) + '"></label>'
               : (canEnableThis ? '<span class="access-action-available" aria-label="Pendiente de habilitación">○</span>' : '<span class="access-na" aria-hidden="true">—</span>');
 
 
@@ -6038,25 +6107,28 @@
     detail
   ) {
 
+    const notes = observationHistoryV18_(detail.movimiento.observaciones || '');
+    const history = notes.length
+      ? '<div class="observation-list">' + notes.map(entry =>
+          '<article class="observation-item">' +
+            (entry.author || entry.date
+        ? '<div class="observation-meta">' +
+                (entry.author ? '<strong>' + esc(entry.author) + '</strong>' : '') +
+                (entry.date ? '<time datetime="' + esc(entry.date + (entry.time ? 'T' + entry.time : '')) + '">' + esc(observationDateLabelV18_(entry)) + '</time>' : '') +
+                '</div>'
+              : '') +
+            '<div class="observation-text">' + esc(entry.text) + '</div>' +
+          '</article>'
+        ).join('') + '</div>'
+      : '<div class="empty">Sin observaciones.</div>';
+
     return (
 
       '<div class="info-panel">' +
 
         '<strong>Historial de observaciones</strong>' +
 
-        '<div style="' +
-          'white-space:pre-wrap;' +
-          'margin-top:10px;' +
-          'font-size:13px;' +
-          'line-height:1.5">' +
-
-          esc(
-            detail.movimiento
-              .observaciones ||
-            'Sin observaciones.'
-          ) +
-
-        '</div>' +
+        history +
 
       '</div>' +
 
@@ -8350,6 +8422,10 @@
       if (expandTasks) {
         STATE.dashboardTasksExpanded = !STATE.dashboardTasksExpanded;
         renderMyTasks();
+        requestAnimationFrame(() => {
+          const toggle = document.querySelector('[data-toggle-all-dashboard-tasks]');
+          if (toggle) toggle.focus();
+        });
         return;
       }
 
@@ -8466,6 +8542,21 @@
 
         return;
 
+      }
+
+
+      const toggleCompleted = target.closest('[data-toggle-completed-tasks]');
+      if (toggleCompleted) {
+        const movementId = STATE.detalle.movimiento.movimiento_id;
+        STATE.completedTasksExpandedMovementId = toggleCompleted.getAttribute('aria-expanded') === 'true'
+          ? ''
+          : movementId;
+        renderDetail();
+        requestAnimationFrame(() => {
+          const toggle = document.querySelector('[data-toggle-completed-tasks]');
+          if (toggle) toggle.focus();
+        });
+        return;
       }
 
 
