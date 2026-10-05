@@ -1460,6 +1460,32 @@
 
     }
 
+    .access-stages {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .access-stage {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-soft);
+      padding: 12px;
+      min-width: 0;
+    }
+
+    .access-stage + .access-stage { position: relative; }
+    .access-stage h5 { margin: 0 0 4px; font-size: 14px; }
+    .access-stage p { margin: 0; color: var(--muted); font-size: 12px; }
+    .access-stage-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .access-stage-heading .btn { min-height: 40px; }
+    .access-stage-hint { margin-top: 8px !important; }
+    .access-waiting { color: var(--muted); font-weight: 600; }
+    .access-select { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; cursor: pointer; font-size: 10px; }
+    .access-select input { width: 18px; height: 18px; }
+    .access-action-available { color: var(--primary); font-size: 20px; font-weight: 700; }
+
 
     .access-list {
 
@@ -1887,7 +1913,7 @@
       .access-row {
 
         grid-template-columns:
-          54px 1fr 95px 65px;
+          36px minmax(100px, 1fr) 76px 36px;
 
         gap: 6px;
 
@@ -1895,6 +1921,14 @@
           9px 8px;
 
       }
+
+      .access-stages { grid-template-columns: 1fr; }
+      .access-toolbar { align-items: stretch; }
+      .access-toolbar > .btn { width: 100%; min-height: 44px; }
+      .access-stage-heading { align-items: stretch; }
+      .access-stage-heading > .btn { width: 100%; min-height: 46px; }
+      .access-select span { display: none; }
+      .access-select { justify-content: center; width: 36px; }
 
     }
 
@@ -2145,6 +2179,9 @@
       false
 
   };
+
+  let accessSelectionModeMovementId = '';
+  let accessBatchBusy = false;
 
 
   /* ==========================================================
@@ -2446,6 +2483,37 @@
 
     );
 
+  }
+
+
+  function accessWorkflowV18_(items, permissions) {
+    const email = String(permissions.email || '').trim().toLowerCase();
+    const receivePending = [];
+    const receiveEligible = [];
+    const enablePending = [];
+    const enableEligible = [];
+    let receivedCount = 0;
+    let enabledCount = 0;
+    (items || []).forEach(item => {
+      const systemId = item.systemId;
+      const task = item.task;
+      const access = item.access;
+      if (access && ['REPORTADO', 'HABILITADO'].includes(access.estado)) receivedCount++;
+      if (access && access.estado === 'HABILITADO') enabledCount++;
+      const taskPending = task && !['COMPLETADA', 'NO_APLICA'].includes(task.estado);
+      if (taskPending) {
+        receivePending.push(systemId);
+        if (permissions.canReceiveRole &&
+            (permissions.adminGlobal || String(task.responsable_email || '').trim().toLowerCase() === email)) {
+          receiveEligible.push(systemId);
+        }
+      }
+      if (access && access.estado !== 'HABILITADO') {
+        enablePending.push(systemId);
+        if (permissions.canEnableRole) enableEligible.push(systemId);
+      }
+    });
+    return { receivedCount, enabledCount, receivePending, receiveEligible, enablePending, enableEligible };
   }
 
 
@@ -5028,11 +5096,8 @@
     }
 
 
-    const canRRHH =
-      hasRole(
-        'RRHH',
-        movement.operacion_id
-      );
+    const canReceiveRole = ['RRHH', 'IT', 'GERENCIA', 'ADMIN']
+      .some(role => hasRole(role, movement.operacion_id));
 
 
     const canIT =
@@ -5042,18 +5107,17 @@
       );
 
 
-    let pendingReceive =
-      0;
-
-
-    let pendingEnable =
-      0;
-
-    const receivedCount = systems.filter(systemId => accessMap.has(systemId)).length;
-    const enabledCount = systems.filter(systemId => {
-      const access = accessMap.get(systemId);
-      return access && access.estado === 'HABILITADO';
-    }).length;
+    const individualMode = accessSelectionModeMovementId === movement.movimiento_id;
+    const stages = accessWorkflowV18_(systems.map(systemId => ({
+      systemId,
+      task: credentialTasks.find(item => item.sistema_id === systemId),
+      access: accessMap.get(systemId) || null
+    })), {
+      canReceiveRole,
+      canEnableRole: canIT || hasRole('ADMIN', movement.operacion_id),
+      adminGlobal: isAdmin(),
+      email: currentUserEmail()
+    });
 
 
     const rows =
@@ -5082,8 +5146,7 @@
               );
 
 
-            const received =
-              !!access;
+            const received = !!access && ['REPORTADO', 'HABILITADO'].includes(access.estado);
 
 
             const enabled =
@@ -5093,38 +5156,14 @@
                 'HABILITADO';
 
 
-            const canReceiveThis =
-
-              canRRHH &&
-              task &&
-              !isResolved(
-                task.estado
-              );
-
-
-            const canEnableThis =
-
-              canIT &&
-              access &&
-              !enabled;
-
-
-            if (
-              canReceiveThis
-            ) {
-
-              pendingReceive++;
-
-            }
-
-
-            if (
-              canEnableThis
-            ) {
-
-              pendingEnable++;
-
-            }
+            const canReceiveThis = stages.receiveEligible.includes(systemId);
+            const canEnableThis = stages.enableEligible.includes(systemId);
+            const receiveInput = individualMode && canReceiveThis
+              ? '<label class="access-select"><input type="checkbox" class="batch-receive" data-system="' + esc(systemId) + '" aria-label="Seleccionar recepción de ' + esc(system ? system.nombre : systemId) + '"><span>Elegir</span></label>'
+              : (canReceiveThis ? '<span class="access-action-available" aria-label="Pendiente de recepción">○</span>' : '<span class="access-na" aria-hidden="true">—</span>');
+            const enableInput = individualMode && canEnableThis
+              ? '<label class="access-select"><input type="checkbox" class="batch-enable" data-system="' + esc(systemId) + '" aria-label="Seleccionar habilitación de ' + esc(system ? system.nombre : systemId) + '"><span>Elegir</span></label>'
+              : (canEnableThis ? '<span class="access-action-available" aria-label="Pendiente de habilitación">○</span>' : '<span class="access-na" aria-hidden="true">—</span>');
 
 
             return (
@@ -5133,26 +5172,7 @@
 
                 '<div class="access-check">' +
 
-                  (
-                    canReceiveThis
-
-                      ? '<input ' +
-                          'type="checkbox" ' +
-                          'class="batch-receive" ' +
-                          'data-system="' +
-                            esc(
-                              systemId
-                            ) +
-                        '" checked>'
-
-                      : (
-                          received
-
-                            ? '<span class="access-done">✓</span>'
-
-                            : '<span class="access-na">—</span>'
-                        )
-                  ) +
+                  (individualMode && canReceiveThis ? receiveInput : (received ? '<span class="access-done" aria-label="Recibido">✓</span>' : receiveInput)) +
 
                 '</div>' +
 
@@ -5169,21 +5189,7 @@
 
                   '</strong>' +
 
-                  '<small>' +
-
-                    (
-                      enabled
-
-                        ? 'Acceso habilitado'
-
-                        : received
-
-                          ? 'Credenciales recibidas'
-
-                          : 'Pendiente de recepción'
-                    ) +
-
-                  '</small>' +
+                  '<small>' + esc(access && access.estado === 'REVOCADO' ? 'Acceso revocado' : (received ? 'Credenciales recibidas' : 'Pendiente de recepción')) + '</small>' +
 
                 '</div>' +
 
@@ -5205,26 +5211,7 @@
 
                 '<div class="access-check">' +
 
-                  (
-                    canEnableThis
-
-                      ? '<input ' +
-                          'type="checkbox" ' +
-                          'class="batch-enable" ' +
-                          'data-system="' +
-                            esc(
-                              systemId
-                            ) +
-                        '" checked>'
-
-                      : (
-                          enabled
-
-                            ? '<span class="access-done">✓</span>'
-
-                            : '<span class="access-na">—</span>'
-                        )
-                  ) +
+                  (individualMode && canEnableThis ? enableInput : (enabled ? '<span class="access-done" aria-label="Habilitado">✓</span>' : enableInput)) +
 
                 '</div>' +
 
@@ -5237,86 +5224,46 @@
         .join('');
 
 
-    let toolbar =
-      '';
+    const stageAction = (kind, title, progress, pending, eligible, authorized, css) => {
+      const massLabel = kind === 'receive'
+        ? 'Confirmar recepción de los ' + eligible.length + ' pendientes'
+        : 'Habilitar los ' + eligible.length + ' pendientes';
+      const buttonAttr = kind === 'receive' ? 'data-batch-receive' : 'data-batch-enable';
+      const button = authorized && eligible.length
+        ? '<button type="button" class="btn ' + css + '" ' + buttonAttr + ' data-eligible-systems="' + esc(eligible.join(',')) + '">' +
+          (individualMode
+            ? (kind === 'receive' ? 'Confirmar recepción seleccionada' : 'Habilitar selección')
+            : massLabel) + '</button>'
+        : '';
+      const waiting = pending.length && !eligible.length
+        ? '<p class="access-waiting">' + (kind === 'receive'
+          ? (authorized ? 'En espera de la persona responsable' : 'Pendiente de RR. HH.')
+          : 'Pendiente de IT') + '</p>'
+        : '';
+      return '<section class="access-stage access-stage-' + kind + '" aria-label="' + title + '">' +
+        '<div class="access-stage-heading"><div><h5>' + title + '</h5><p>' + progress + '</p></div>' + button + waiting + '</div>' +
+        (individualMode && eligible.length && authorized ? '<p class="access-stage-hint">Elegí solo los sistemas que vas a confirmar.</p>' : '') +
+        '</section>';
+    };
 
-
-    if (
-      pendingReceive ||
-      pendingEnable
-    ) {
-
-      toolbar =
-
-        '<div class="access-toolbar">' +
-
-          '<div>' +
-
-            '<strong>Gestión por lote</strong>' +
-
-            '<div class="card-subtitle">' +
-              'Seleccioná los sistemas correspondientes y confirmá la acción una sola vez.' +
-            '</div>' +
-
-          '</div>' +
-
-          '<div class="access-toolbar-actions">' +
-
-            (
-              pendingReceive
-
-                ? '<button ' +
-                    'class="btn btn-small btn-secondary" ' +
-                    'data-batch-receive>' +
-
-                    'Confirmar recepción seleccionada' +
-
-                  '</button>'
-
-                : ''
-            ) +
-
-            (
-              pendingEnable
-
-                ? '<button ' +
-                    'class="btn btn-small btn-success" ' +
-                    'data-batch-enable>' +
-
-                    'Confirmar habilitados seleccionados' +
-
-                  '</button>'
-
-                : ''
-            ) +
-
-          '</div>' +
-
-        '</div>';
-
-    }
+    const hasPending = stages.receivePending.length || stages.enablePending.length;
+    const hasEligible = stages.receiveEligible.length || stages.enableEligible.length;
+    const toolbar = hasPending
+      ? '<div class="access-toolbar"><div><strong>Avance de accesos</strong><div class="card-subtitle">Cada etapa se confirma por separado. Podés habilitar un acceso en cuanto esté recibido.</div></div>' +
+        (hasEligible ? '<button type="button" class="btn btn-small btn-secondary" data-access-selection-toggle aria-pressed="' + individualMode + '">' +
+        (individualMode ? 'Salir de selección individual' : 'Seleccionar individualmente') + '</button>' : '') + '</div>' +
+        '<div class="access-stages">' +
+        stageAction('receive', 'Recepción', stages.receivedCount + ' de ' + systems.length + ' recibidos', stages.receivePending, stages.receiveEligible, canReceiveRole, 'btn-secondary') +
+        stageAction('enable', 'Habilitación', stages.enabledCount + ' de ' + systems.length + ' habilitados', stages.enablePending, stages.enableEligible, canIT || hasRole('ADMIN', movement.operacion_id), 'btn-success') +
+        '</div>'
+      : '<div class="access-stages">' +
+        '<section class="access-stage"><div class="access-stage-heading"><div><h5>Recepción</h5><p>' + stages.receivedCount + ' de ' + systems.length + ' recibidos</p></div></div></section>' +
+        '<section class="access-stage"><div class="access-stage-heading"><div><h5>Habilitación</h5><p>' + stages.enabledCount + ' de ' + systems.length + ' habilitados</p></div></div></section></div>';
 
 
     return (
 
-      '<div class="card-subtitle" style="margin-bottom:10px">' +
-        receivedCount + ' de ' + systems.length + ' recibidos · ' +
-        enabledCount + ' de ' + systems.length + ' habilitados' +
-      '</div>' +
-
       toolbar +
-
-      '<div class="access-row access-heading">' +
-
-        '<div>Recibido</div>' +
-
-        '<div>Sistema</div>' +
-
-        '<div>Estado</div>' +
-
-        '<div>Habilitado</div>' +
-
-      '</div>' +
 
       '<div class="access-list">' +
 
@@ -5347,16 +5294,28 @@
   }
 
 
+  function systemsForBatchButton(button, selector) {
+    if (accessSelectionModeMovementId === STATE.detalle.movimiento.movimiento_id) {
+      return selectedSystems(selector);
+    }
+    return String(button.dataset.eligibleSystems || '').split(',').filter(Boolean);
+  }
+
+
+  function setAccessBatchBusy(busy) {
+    accessBatchBusy = busy;
+    document.querySelectorAll('[data-batch-receive], [data-batch-enable], [data-access-selection-toggle]')
+      .forEach(control => { control.disabled = busy; });
+  }
+
+
   async function batchReceive(
     button
   ) {
 
-    if (!button || button.disabled) return;
+    if (!button || button.disabled || accessBatchBusy) return;
 
-    const systems =
-      selectedSystems(
-        '.batch-receive'
-      );
+    const systems = systemsForBatchButton(button, '.batch-receive');
 
 
     if (
@@ -5378,6 +5337,7 @@
       true,
       'Confirmando…'
     );
+    setAccessBatchBusy(true);
 
 
     const inicioCliente =
@@ -5410,6 +5370,8 @@
         response
       );
 
+      setAccessBatchBusy(false);
+
 
       STATE.dashboardDirty =
         true;
@@ -5430,7 +5392,7 @@
 
 
       console.info(
-        'V1.7.3 recepción:',
+        'V1.8 recepción:',
         {
           servidor_ms:
             response.elapsed_ms,
@@ -5458,6 +5420,8 @@
       error
     ) {
 
+      setAccessBatchBusy(false);
+
       setButtonBusy(
         button,
         false
@@ -5478,12 +5442,9 @@
     button
   ) {
 
-    if (!button || button.disabled) return;
+    if (!button || button.disabled || accessBatchBusy) return;
 
-    const systems =
-      selectedSystems(
-        '.batch-enable'
-      );
+    const systems = systemsForBatchButton(button, '.batch-enable');
 
 
     if (
@@ -5505,6 +5466,7 @@
       true,
       'Confirmando…'
     );
+    setAccessBatchBusy(true);
 
 
     const inicioCliente =
@@ -5537,6 +5499,8 @@
         response
       );
 
+      setAccessBatchBusy(false);
+
 
       STATE.dashboardDirty =
         true;
@@ -5557,7 +5521,7 @@
 
 
       console.info(
-        'V1.7.3 habilitación:',
+        'V1.8 habilitación:',
         {
           servidor_ms:
             response.elapsed_ms,
@@ -5584,6 +5548,8 @@
     } catch (
       error
     ) {
+
+      setAccessBatchBusy(false);
 
       setButtonBusy(
         button,
@@ -8484,6 +8450,16 @@
 
         return;
 
+      }
+
+
+      const accessSelectionToggle = target.closest('[data-access-selection-toggle]');
+      if (accessSelectionToggle) {
+        if (accessBatchBusy) return;
+        const movementId = STATE.detalle && STATE.detalle.movimiento.movimiento_id;
+        accessSelectionModeMovementId = accessSelectionModeMovementId === movementId ? '' : movementId;
+        renderDetail();
+        return;
       }
 
 

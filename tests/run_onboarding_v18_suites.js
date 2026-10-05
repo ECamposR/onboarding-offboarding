@@ -99,6 +99,131 @@ function extractInlineFunction(name) {
   throw new Error('Unclosed inline function: ' + name);
 }
 
+const accessWorkflow = vm.runInNewContext(
+  '(' + extractInlineFunction('accessWorkflowV18_') + ')'
+);
+const fiveSystems = Array.from({ length: 5 }, (_, index) => ({
+  systemId: 'S-' + (index + 1),
+  task: { estado: index < 3 ? 'COMPLETADA' : 'PENDIENTE', responsable_email: index < 3 ? 'rrhh@example.test' : 'rrhh@example.test' },
+  access: index < 3 ? { estado: index === 0 ? 'HABILITADO' : 'REPORTADO' } : null
+}));
+const noAccesses = accessWorkflow(fiveSystems.map(item => ({ ...item, task: { ...item.task, estado: 'PENDIENTE' }, access: null })), {
+  email: 'rrhh@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (noAccesses.receivedCount !== 0 || noAccesses.enabledCount !== 0 || noAccesses.receiveEligible.length !== 5) {
+  throw new Error('0/5 access progress or mass receipt eligibility failed');
+}
+const rrhhAccess = accessWorkflow(fiveSystems, {
+  email: 'rrhh@example.test', canReceiveRole: true, canEnableRole: false, adminGlobal: false
+});
+if (rrhhAccess.receivedCount !== 3 || rrhhAccess.receiveEligible.length !== 2 || rrhhAccess.enabledCount !== 1) {
+  throw new Error('Access stage counts/eligibility failed for 3 of 5 received');
+}
+if (rrhhAccess.enableEligible.length !== 0) throw new Error('RRHH must not receive an enable CTA');
+const itAccess = accessWorkflow(fiveSystems, {
+  email: 'it@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (itAccess.receiveEligible.length !== 0 || itAccess.enableEligible.length !== 2) {
+  throw new Error('IT responsibility/enable eligibility mismatch');
+}
+const ownerBoth = accessWorkflow(fiveSystems, {
+  email: 'rrhh@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (ownerBoth.enableEligible.length !== 2 || ownerBoth.receiveEligible.length !== 2) {
+  throw new Error('User with both roles should see eligible actions in each stage');
+}
+const globalAdmin = accessWorkflow(fiveSystems, {
+  email: 'admin@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: true
+});
+if (globalAdmin.receiveEligible.length !== 2 || globalAdmin.enableEligible.length !== 2) {
+  throw new Error('Global admin must be able to act across assigned tasks');
+}
+const noPermission = accessWorkflow(fiveSystems, {
+  email: 'other@example.test', canReceiveRole: false, canEnableRole: false, adminGlobal: false
+});
+if (noPermission.receiveEligible.length || noPermission.enableEligible.length) {
+  throw new Error('User without roles must not get eligible batch actions');
+}
+const allReceived = fiveSystems.map(item => ({ ...item, task: { ...item.task, estado: 'COMPLETADA' }, access: { estado: 'REPORTADO' } }));
+const allDone = accessWorkflow(allReceived, { email: 'it@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false });
+if (allDone.receivedCount !== 5 || allDone.receivePending.length || allDone.enableEligible.length !== 5) {
+  throw new Error('5/5 received must advance to enabling all 5 eligible accesses');
+}
+const allEnabled = accessWorkflow(allReceived.map(item => ({ ...item, access: { estado: 'HABILITADO' } })), {
+  email: 'it@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (allEnabled.enabledCount !== 5 || allEnabled.enablePending.length) throw new Error('5/5 enabled progress failed');
+
+const batchSelectionContext = vm.createContext({
+  STATE: { detalle: { movimiento: { movimiento_id: 'M-ACCESS' } } },
+  accessSelectionModeMovementId: '',
+  selectedSystems: selector => selector === '.batch-receive' ? ['S-2'] : ['S-4']
+});
+const systemsForBatchButton = vm.runInContext(
+  '(' + extractInlineFunction('systemsForBatchButton') + ')', batchSelectionContext
+);
+const massButton = { dataset: { eligibleSystems: 'S-1,S-2,S-3' } };
+if (systemsForBatchButton(massButton, '.batch-receive').join(',') !== 'S-1,S-2,S-3') {
+  throw new Error('Mass action must send all eligible systems without manual selection');
+}
+batchSelectionContext.accessSelectionModeMovementId = 'M-ACCESS';
+if (systemsForBatchButton(massButton, '.batch-receive').join(',') !== 'S-2') {
+  throw new Error('Individual mode must send only the selected eligible systems');
+}
+
+const localDetail = { movimiento: { movimiento_id: 'M-ACCESS', estado: 'ESPERANDO_CREDENCIALES' }, persona: { persona_id: 'P-ACCESS' },
+  tareas: [{ tarea_id: 'T-1', sistema_id: 'S-1', estado: 'PENDIENTE', categoria: 'CREDENCIALES' }], accesos: [], resumen: {} };
+const localState = { detalle: localDetail };
+const applyReceipt = vm.runInNewContext('(' + extractInlineFunction('applyAccessReceiptDelta') + ')', {
+  STATE: localState,
+  ensureLocalAccess: systemId => {
+    let access = localState.detalle.accesos.find(item => item.sistema_id === systemId);
+    if (!access) { access = { sistema_id: systemId }; localState.detalle.accesos.push(access); }
+    return access;
+  }, Object
+});
+applyReceipt({ delta: {
+  accesos: [{ sistema_id: 'S-1', estado: 'REPORTADO' }],
+  tareas: [{ tarea_id: 'T-1', estado: 'COMPLETADA' }],
+  resumen: { total: 1, resueltas: 1 },
+  movimiento: { estado: 'PREPARACION' }, persona: null
+} });
+const afterReceipt = accessWorkflow([{ systemId: 'S-1', task: localState.detalle.tareas[0], access: localState.detalle.accesos[0] }], {
+  email: 'it@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (afterReceipt.receivedCount !== 1 || afterReceipt.enableEligible.length !== 1 || localState.detalle.tareas[0].estado !== 'COMPLETADA') {
+  throw new Error('Receipt delta must update local stages without another detail request');
+}
+
+const accessHtml = html.slice(html.indexOf('function renderOnboardingAccessMatrix('), html.indexOf('function selectedSystems(', html.indexOf('function renderOnboardingAccessMatrix(')));
+if (!/Confirmar recepción de los ' \+ eligible\.length/.test(accessHtml) || !/Habilitar los ' \+ eligible\.length/.test(accessHtml) || !/data-eligible-systems/.test(accessHtml) ||
+    !/Seleccionar individualmente/.test(accessHtml) || !/class="access-select"/.test(accessHtml)) {
+  throw new Error('Access UI must default to all eligible systems and keep partial selection secondary');
+}
+const receiveHandlerStart = html.indexOf('async function batchReceive(');
+const receiveHandlerEnd = html.indexOf('async function batchEnable(', receiveHandlerStart);
+const enableHandlerEnd = html.indexOf('function renderOffboardingAccesses(', receiveHandlerEnd);
+const accessBatchHandlers = html.slice(receiveHandlerStart, enableHandlerEnd);
+for (const handler of [html.slice(receiveHandlerStart, receiveHandlerEnd), html.slice(receiveHandlerEnd, enableHandlerEnd)]) {
+  if ((handler.match(/\bserver\s*\(/g) || []).length !== 1 || /apiWebDetalleMovimiento|apiDetalleOnboarding|refreshDashboard/.test(handler)) {
+    throw new Error('Each access action must issue one batch RPC and apply local delta only');
+  }
+  if (!/accessBatchBusy/.test(handler) || !/data-eligible-systems/.test(html)) throw new Error('Access batch busy guard or mass-eligible payload missing');
+}
+if (!/accessSelectionModeMovementId === movement\.movimiento_id/.test(accessHtml) ||
+    !/data-access-selection-toggle/.test(accessHtml) || !/aria-pressed/.test(accessHtml)) {
+  throw new Error('Individual selection mode must be local and accessible');
+}
+const selectionToggleStart = html.indexOf('const accessSelectionToggle = target.closest');
+const selectionToggleEnd = html.indexOf('const receive =', selectionToggleStart);
+if (selectionToggleStart < 0 || selectionToggleEnd < 0 || /\bserver\s*\(/.test(html.slice(selectionToggleStart, selectionToggleEnd))) {
+  throw new Error('Entering/exiting individual selection must not issue an RPC');
+}
+if (!/\['RRHH', 'IT', 'GERENCIA', 'ADMIN'\]/.test(accessHtml) || !/hasRole\('ADMIN', movement\.operacion_id\)/.test(accessHtml)) {
+  throw new Error('Access UI role gates drifted from the batch authorization rules');
+}
+console.log('PASS access workflow stages, 0/5–5/5 progress, role gates, mass/partial selection, and single-RPC batches');
+
 const validateEquipmentResponse = vm.runInNewContext(
   '(' + extractInlineFunction('validateEquipmentResponse') + ')'
 );
