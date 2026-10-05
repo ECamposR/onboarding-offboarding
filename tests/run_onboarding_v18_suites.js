@@ -62,6 +62,79 @@ for (const suite of suites) {
 }
 
 const html = fs.readFileSync(path.join(root, 'Index.html'), 'utf8');
+const dashboardPriority = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardTaskPriorityV18_') + ')',
+  { formatDate: value => 'DATE:' + value }
+);
+const visibleDashboardTasks = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardVisibleTasksV18_') + ')'
+);
+const dueFixtures = [
+  { tarea_id: 'future', codigo_movimiento: 'ONB-4', codigo_tarea: 'D', fecha_limite: '2026-10-12', estado: 'PENDIENTE' },
+  { tarea_id: 'tomorrow', codigo_movimiento: 'ONB-3', codigo_tarea: 'C', fecha_limite: '2026-10-06', estado: 'PENDIENTE' },
+  { tarea_id: 'today', codigo_movimiento: 'ONB-2', codigo_tarea: 'B', fecha_limite: '2026-10-05', estado: 'PENDIENTE' },
+  { tarea_id: 'overdue', codigo_movimiento: 'ONB-1', codigo_tarea: 'A', fecha_limite: '2026-10-03', estado: 'PENDIENTE' },
+  { tarea_id: 'blocked', codigo_movimiento: 'ONB-5', codigo_tarea: 'E', fecha_limite: '2026-10-05', estado: 'BLOQUEADA' },
+  { tarea_id: 'no-date', codigo_movimiento: 'ONB-6', codigo_tarea: 'F', fecha_limite: '', estado: 'PENDIENTE' }
+];
+const prioritizedDates = dashboardPriority(dueFixtures, '2026-10-05');
+if (prioritizedDates.map(entry => entry.task.tarea_id).join(',') !== 'blocked,overdue,today,tomorrow,future,no-date') {
+  throw new Error('Dashboard urgency order must be blocked, overdue, today, dated future, then undated');
+}
+const urgencyById = Object.fromEntries(prioritizedDates.map(entry => [entry.task.tarea_id, entry.urgency]));
+if (urgencyById.blocked !== 'Hoy' || urgencyById.overdue !== 'Vencida · 2 días' || urgencyById.today !== 'Hoy' ||
+    urgencyById.tomorrow !== 'Mañana' || urgencyById.future !== 'DATE:2026-10-12' || urgencyById['no-date'] !== 'Sin fecha') {
+  throw new Error('Dashboard due-date urgency labels incorrect');
+}
+if (dashboardPriority([], '2026-10-05').length !== 0 || dashboardPriority([dueFixtures[2]], '2026-10-05').length !== 1) {
+  throw new Error('Dashboard priority must support empty and single-task cases');
+}
+const stable = dashboardPriority([
+  { tarea_id: 'z', codigo_movimiento: 'ONB-1', codigo_tarea: 'A', fecha_limite: '2026-10-08', estado: 'PENDIENTE' },
+  { tarea_id: 'b', codigo_movimiento: 'ONB-1', codigo_tarea: 'A', fecha_limite: '2026-10-08', estado: 'PENDIENTE' },
+  { tarea_id: 'a', codigo_movimiento: 'ONB-1', codigo_tarea: 'A', fecha_limite: '2026-10-08', estado: 'PENDIENTE' }
+], '2026-10-05');
+if (stable.map(entry => entry.task.tarea_id).join(',') !== 'a,b,z') throw new Error('Dashboard tie sorting is not deterministic');
+const twentyFive = Array.from({ length: 25 }, (_, index) => ({ task: { tarea_id: 'T-' + index } }));
+if (visibleDashboardTasks(twentyFive, false, 5).length !== 5 || visibleDashboardTasks(twentyFive, true, 5).length !== 25 ||
+    visibleDashboardTasks(twentyFive, false, 5)[4].task.tarea_id !== 'T-4') {
+  throw new Error('Dashboard initial limit/expand behavior failed');
+}
+if (visibleDashboardTasks(dashboardPriority(dueFixtures.slice(0, 5), '2026-10-05'), false, 5).length !== 5 ||
+    visibleDashboardTasks(dashboardPriority([dueFixtures[2]], '2026-10-05'), false, 5).length !== 1) {
+  throw new Error('Dashboard 1-task and 5-task display limits failed');
+}
+const mixed25 = [
+  ...Array.from({ length: 3 }, (_, i) => ({ tarea_id: 'B-' + i, codigo_movimiento: 'ONB-B' + i, codigo_tarea: 'B', fecha_limite: '2026-10-07', estado: 'BLOQUEADA' })),
+  ...Array.from({ length: 4 }, (_, i) => ({ tarea_id: 'O-' + i, codigo_movimiento: 'ONB-O' + i, codigo_tarea: 'O', fecha_limite: '2026-10-04', estado: 'PENDIENTE' })),
+  ...Array.from({ length: 5 }, (_, i) => ({ tarea_id: 'H-' + i, codigo_movimiento: 'ONB-H' + i, codigo_tarea: 'H', fecha_limite: '2026-10-05', estado: 'PENDIENTE' })),
+  ...Array.from({ length: 13 }, (_, i) => ({ tarea_id: 'F-' + i, codigo_movimiento: 'ONB-F' + i, codigo_tarea: 'F', fecha_limite: '2026-10-08', estado: 'PENDIENTE' }))
+];
+const mixedPriority25 = dashboardPriority(mixed25, '2026-10-05');
+if (mixedPriority25.length !== 25 || visibleDashboardTasks(mixedPriority25, false, 5).map(e => e.task.tarea_id).join(',') !== 'B-0,B-1,B-2,O-0,O-1') {
+  throw new Error('25-task mixed urgency ranking must sort fully before applying the visible limit');
+}
+if (!/Ver todas las tareas \(' \+ prioritized\.length \+ '\)/.test(html) || !/Mostrar menos/.test(html) || !/aria-expanded="' \+ STATE\.dashboardTasksExpanded/.test(html)) {
+  throw new Error('Dashboard expansion counter or accessibility state is missing');
+}
+const dashboardToggleStart = html.indexOf('const expandTasks = target.closest');
+const dashboardToggleEnd = html.indexOf('const open =', dashboardToggleStart);
+if (dashboardToggleStart < 0 || dashboardToggleEnd < 0 || /\bserver\s*\(|refreshDashboard\(/.test(html.slice(dashboardToggleStart, dashboardToggleEnd))) {
+  throw new Error('Expanding dashboard tasks must be local and issue no RPC');
+}
+if (!/open\.dataset\.openTaskId \? \{ taskId: open\.dataset\.openTaskId \}/.test(html) ||
+    !/options && options\.taskId \? 'tasks' : 'summary'/.test(html) ||
+    !/detail-task-' \+ esc\(task\.tarea_id\)/.test(html)) {
+  throw new Error('Dashboard task click must open its movement on Tasks and focus the task');
+}
+const openMovementStart = html.indexOf('async function openMovement(');
+const openMovementEnd = html.indexOf('function renderDetail(', openMovementStart);
+if ((html.slice(openMovementStart, openMovementEnd).match(/\bserver\s*\(/g) || []).length !== 1 ||
+    !/STATE\.dashboard\.mis_tareas \|\| \[\], dashboardTodayISO_\(\)/.test(html)) {
+  throw new Error('Task priority must always derive from current local dashboard state; task open uses one existing detail RPC');
+}
+console.log('PASS dashboard priority, urgency labels, deterministic ordering, initial limit, local expansion, and task navigation');
+
 const start = html.indexOf('async function registerEquipment(');
 const end = html.indexOf('async function requestOffboarding(', start);
 if (start < 0 || end < 0) throw new Error('Cannot locate equipment frontend handler');

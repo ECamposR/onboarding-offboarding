@@ -455,6 +455,12 @@
 
     }
 
+    .stat-zero { opacity: .72; }
+    .stat-zero .stat-value { font-size: 23px; }
+    .dashboard-task-toggle { display: flex; justify-content: center; padding: 12px 0 2px; }
+    .dashboard-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px; }
+    .dashboard-empty strong { color: var(--text); }
+
 
     .stat-value {
 
@@ -689,6 +695,9 @@
         1px solid var(--border);
 
       cursor: pointer;
+      color: inherit;
+      text-decoration: none;
+      min-height: 68px;
 
     }
 
@@ -702,6 +711,10 @@
       background:
         var(--surface-soft);
     }
+
+    .compact-row:focus { outline: 3px solid var(--primary); outline-offset: 2px; position: relative; z-index: 1; }
+    .dashboard-urgency { display: inline-block; font-size: 12px; font-weight: 600; }
+    .dashboard-urgency.urgent { color: var(--danger); }
 
 
     .compact-main strong {
@@ -2056,12 +2069,11 @@
         <div>
 
           <h3>
-            Mis tareas
+            Requieren tu atención
           </h3>
 
           <p>
-            Acciones pendientes asignadas
-            directamente a tu usuario.
+            Tareas pendientes asignadas a tu usuario, ordenadas por urgencia.
           </p>
 
         </div>
@@ -2176,6 +2188,9 @@
     filtroTipo: '',
 
     dashboardDirty:
+      false,
+
+    dashboardTasksExpanded:
       false
 
   };
@@ -3468,6 +3483,52 @@
   }
 
 
+  function dashboardTaskPriorityV18_(tasks, todayISO) {
+    const today = String(todayISO || '');
+    const compareText = (left, right) => left < right ? -1 : (left > right ? 1 : 0);
+    return (tasks || []).map(task => {
+      const dueCandidate = String(task.fecha_limite || '').slice(0, 10);
+      const due = /^\d{4}-\d{2}-\d{2}$/.test(dueCandidate) && Number.isFinite(Date.parse(dueCandidate + 'T00:00:00Z'))
+        ? dueCandidate
+        : '';
+      let days = null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(due) && /^\d{4}-\d{2}-\d{2}$/.test(today)) {
+        days = Math.round((Date.parse(due + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+      }
+      const blocked = task.estado === 'BLOQUEADA';
+      const rank = blocked ? 0 : (days !== null && days < 0 ? 1 : (days === 0 ? 2 : (days !== null ? 3 : 4)));
+      const urgency = days === null
+        ? (due ? formatDate(due) : (blocked ? 'Bloqueada' : 'Sin fecha'))
+        : days < 0
+          ? 'Vencida · ' + Math.abs(days) + (Math.abs(days) === 1 ? ' día' : ' días')
+          : days === 0
+            ? 'Hoy'
+            : days === 1
+              ? 'Mañana'
+              : formatDate(due);
+      return { task, rank, days, due, urgency };
+    }).sort((a, b) =>
+      a.rank - b.rank ||
+      ((a.due || '9999-99-99').localeCompare(b.due || '9999-99-99')) ||
+      compareText(String(a.task.codigo_movimiento || ''), String(b.task.codigo_movimiento || '')) ||
+      compareText(String(a.task.codigo_tarea || ''), String(b.task.codigo_tarea || '')) ||
+      compareText(String(a.task.tarea_id || ''), String(b.task.tarea_id || ''))
+    );
+  }
+
+
+  function dashboardVisibleTasksV18_(prioritized, expanded, limit) {
+    const entries = prioritized || [];
+    return expanded ? entries : entries.slice(0, limit || 5);
+  }
+
+
+  function dashboardTodayISO_() {
+    const now = new Date();
+    return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+  }
+
+
   function renderStats() {
 
     const summary =
@@ -3484,7 +3545,7 @@
 
       [
         summary.mis_tareas_pendientes,
-        'Mis tareas'
+        'Tareas pendientes'
       ],
 
       [
@@ -3514,7 +3575,7 @@
           .map(
             item =>
 
-              '<div class="stat">' +
+              '<div class="stat ' + (Number(item[0]) === 0 ? 'stat-zero' : '') + '">' +
 
                 '<div class="stat-value">' +
                   esc(
@@ -3544,9 +3605,8 @@
       );
 
 
-    const tasks =
-      STATE.dashboard
-        .mis_tareas;
+    const prioritized = dashboardTaskPriorityV18_(STATE.dashboard.mis_tareas || [], dashboardTodayISO_());
+    const tasks = dashboardVisibleTasksV18_(prioritized, STATE.dashboardTasksExpanded, 5);
 
 
     if (
@@ -3555,9 +3615,7 @@
 
       root.innerHTML =
 
-        '<div class="empty">' +
-          'No tenés tareas pendientes asignadas.' +
-        '</div>';
+        '<div class="empty dashboard-empty"><strong>Todo al día</strong><span>No tenés tareas pendientes asignadas.</span></div>';
 
       return;
 
@@ -3570,15 +3628,17 @@
 
         tasks
           .map(
-            task =>
-
-              '<div ' +
+            entry => {
+              const task = entry.task;
+              const detail = [task.descripcion, task.persona, operationName(task.operacion_id), task.codigo_movimiento, task.estado, entry.urgency].filter(Boolean).join('. ');
+              return '<a href="#" ' +
                 'class="compact-row" ' +
+                'aria-label="' + esc(detail) + '" ' +
                 'data-open-movement="' +
                   esc(
                     task.movimiento_id
                   ) +
-              '">' +
+                '" data-open-task-id="' + esc(task.tarea_id) + '">' +
 
                 '<div class="compact-main">' +
 
@@ -3604,28 +3664,13 @@
 
                   '<br>' +
 
-                  esc(
-                    operationName(
-                      task.operacion_id
-                    )
-                  ) +
+                  '<small>' + esc(operationName(task.operacion_id)) + '</small>' +
 
                 '</div>' +
 
                 '<div class="compact-cell">' +
 
-                  (
-                    task.fecha_limite
-
-                      ? 'Vence ' +
-                        esc(
-                          formatDate(
-                            task.fecha_limite
-                          )
-                        )
-
-                      : 'Sin fecha'
-                  ) +
+                  '<span class="dashboard-urgency ' + (entry.rank <= 2 ? 'urgent' : '') + '">' + esc(entry.urgency) + '</span>' +
 
                 '</div>' +
 
@@ -3637,12 +3682,17 @@
 
                 '</div>' +
 
-              '</div>'
+              '</a>';
+            }
 
           )
           .join('') +
 
-      '</div>';
+      '</div>' +
+      (prioritized.length > 5
+        ? '<div class="dashboard-task-toggle"><button type="button" class="btn btn-secondary" data-toggle-all-dashboard-tasks aria-expanded="' + STATE.dashboardTasksExpanded + '">' +
+          (STATE.dashboardTasksExpanded ? 'Mostrar menos' : 'Ver todas las tareas (' + prioritized.length + ')') + '</button></div>'
+        : '');
 
   }
 
@@ -3953,7 +4003,8 @@
      ========================================================== */
 
   async function openMovement(
-    id
+    id,
+    options
   ) {
 
     initialLoading(
@@ -3971,10 +4022,21 @@
 
 
       STATE.activeDetailTab =
-        'summary';
+        options && options.taskId ? 'tasks' : 'summary';
 
 
       renderDetail();
+
+      if (options && options.taskId) {
+        requestAnimationFrame(() => {
+          const task = document.getElementById('detail-task-' + options.taskId);
+          if (task) {
+            task.setAttribute('tabindex', '-1');
+            task.focus();
+            task.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        });
+      }
 
     } catch (
       error
@@ -4780,7 +4842,7 @@
 
     return (
 
-      '<div class="task ' + (onboarding ? 'onboarding-task ' : '') +
+      '<div id="detail-task-' + esc(task.tarea_id) + '" class="task ' + (onboarding ? 'onboarding-task ' : '') +
         (
           mine
             ? 'mine'
@@ -8284,6 +8346,14 @@
       }
 
 
+      const expandTasks = target.closest('[data-toggle-all-dashboard-tasks]');
+      if (expandTasks) {
+        STATE.dashboardTasksExpanded = !STATE.dashboardTasksExpanded;
+        renderMyTasks();
+        return;
+      }
+
+
       const open =
         target.closest(
           '[data-open-movement]'
@@ -8294,9 +8364,12 @@
         open
       ) {
 
+        if (open.tagName === 'A') event.preventDefault();
+
         await openMovement(
           open.dataset
-            .openMovement
+            .openMovement,
+          open.dataset.openTaskId ? { taskId: open.dataset.openTaskId } : null
         );
 
         return;
