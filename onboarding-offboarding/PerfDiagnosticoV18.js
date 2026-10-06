@@ -1,5 +1,5 @@
 /**
- * Instrumentación temporal por ejecución. Se activa únicamente cuando
+ * Instrumentación temporal de transición de tareas. Se activa únicamente cuando
  * Script Properties contiene PERF_DIAGNOSTICO_V18=1. No escribe Sheets ni
  * modifica respuestas; emite un resumen estructural a Logger al terminar.
  */
@@ -56,6 +56,8 @@ function perfV18Ejecutar_(endpoint, ejecutar) {
     tasksUpdated: 0,
     conditionalTasksInserted: 0,
     auditEvents: 0,
+    taskTransition: null,
+    taskConflict: null,
     v18Db: null
   };
   PERF_DIAGNOSTICO_V18_ACTUAL_ = medicion;
@@ -102,7 +104,42 @@ function perfV18Resumen_(m) {
     tasksUpdated: m.tasksUpdated,
     conditionalTasksInserted: m.conditionalTasksInserted,
     auditEvents: m.auditEvents,
+    taskTransition: m.taskTransition,
+    taskConflict: m.taskConflict,
     v18Db: m.v18Db
+  };
+}
+
+function perfV18RegistrarTransicionTarea_(datos) {
+  const medicion = PERF_DIAGNOSTICO_V18_ACTUAL_;
+  if (!medicion || medicion.endpoint !== 'apiWebCambiarEstadoTarea' || !datos) return;
+  medicion.taskTransition = {
+    taskCode: datos.taskCode || '',
+    expectedState: datos.expectedState || '',
+    actualStateBefore: datos.actualStateBefore || '',
+    requestedState: datos.requestedState || '',
+    finalState: datos.finalState || '',
+    requestSeq: Number.isFinite(datos.requestSeq) ? datos.requestSeq : null,
+    normalizationDifference: datos.normalizationDifference === true,
+    relatedTaskChanges: datos.relatedTaskChanges || []
+  };
+}
+
+function perfV18RegistrarConflictoTarea_(datos) {
+  const medicion = PERF_DIAGNOSTICO_V18_ACTUAL_;
+  if (!medicion || medicion.endpoint !== 'apiWebCambiarEstadoTarea' || !datos) return;
+  const actualState = datos.actualState == null ? '' : String(datos.actualState);
+  const expectedState = datos.expectedState == null ? '' : String(datos.expectedState);
+  const requestedState = datos.requestedState == null ? '' : String(datos.requestedState);
+  medicion.taskConflict = {
+    taskCode: datos.taskCode || '',
+    expectedState,
+    actualState,
+    requestedState,
+    targetChanged: actualState !== expectedState,
+    alreadyAtRequestedState: actualState === requestedState && expectedState !== actualState,
+    normalizationDifference: datos.normalizationDifference === true,
+    requestSeq: Number.isFinite(datos.requestSeq) ? datos.requestSeq : null
   };
 }
 

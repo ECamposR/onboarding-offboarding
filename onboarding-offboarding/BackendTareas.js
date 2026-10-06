@@ -1188,6 +1188,7 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
   const nuevoEstado = tareaTexto_(entrada.estado, 30);
   const motivo = tareaTexto_(entrada.motivo, 1000);
   const observacionesNuevas = tareaTexto_(entrada.observaciones, 1000);
+  const estadoEsperadoOriginal = entrada.estado_esperado == null ? '' : String(entrada.estado_esperado);
   const estadoEsperado = entrada.estado_esperado == null
     ? ''
     : tareaTexto_(entrada.estado_esperado, 30);
@@ -1260,6 +1261,19 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
     tareaExigirAccesoMovimientoContextoV18_(movimiento, perfil, ctx);
     const estadoBaseConflicto = estadoEsperado || estadoObservadoAntesLock;
     if (tareaActual.estado !== estadoBaseConflicto) {
+      const actualRaw = String(tareaActual.estado == null ? '' : tareaActual.estado);
+      const actualNormalizado = actualRaw.trim();
+      const esperadoNormalizado = String(estadoBaseConflicto).trim();
+      perfV18RegistrarConflictoTarea_({
+        taskCode: tareaActual.codigo_catalogo,
+        expectedState: estadoBaseConflicto,
+        actualState: tareaActual.estado,
+        requestedState: nuevoEstado,
+        requestSeq: entrada.diag_task_action_seq,
+        normalizationDifference: actualRaw !== actualNormalizado ||
+          (estadoEsperado && estadoEsperadoOriginal !== estadoEsperado) ||
+          (actualNormalizado.toLocaleUpperCase() === esperadoNormalizado.toLocaleUpperCase() && actualNormalizado !== esperadoNormalizado)
+      });
       tareaValidarConflictoV18_(tareaActual, estadoBaseConflicto);
     }
     tareaValidarResponsableV18_(tareaActual, perfil);
@@ -1388,6 +1402,19 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
       },
       'writesMs'
     );
+
+    const actualRaw = String(tareaActual.estado == null ? '' : tareaActual.estado);
+    perfV18RegistrarTransicionTarea_({
+      taskCode: tareaActual.codigo_catalogo,
+      expectedState: estadoBaseConflicto,
+      actualStateBefore: tareaActual.estado,
+      requestedState: nuevoEstado,
+      finalState: tareaActualizada.estado,
+      requestSeq: entrada.diag_task_action_seq,
+      normalizationDifference: actualRaw !== actualRaw.trim() ||
+        (estadoEsperado && estadoEsperadoOriginal !== estadoEsperado),
+      relatedTaskChanges: []
+    });
 
     return {
       ok: true,

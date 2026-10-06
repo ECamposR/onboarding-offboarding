@@ -2218,6 +2218,7 @@
 
   let accessSelectionModeMovementId = '';
   let accessBatchBusy = false;
+  let taskActionSeq = 0;
 
 
   /* ==========================================================
@@ -8251,6 +8252,7 @@
 
     const detalleAnterior = STATE.detalle;
     const dashboardDirtyAnterior = STATE.dashboardDirty;
+    const requestSeq = ++taskActionSeq;
 
     try {
       const response = await server(
@@ -8260,7 +8262,8 @@
           estado: state,
           estado_esperado: task.estado,
           motivo: reason,
-          observaciones: ''
+          observaciones: '',
+          diag_task_action_seq: requestSeq
         }
       );
 

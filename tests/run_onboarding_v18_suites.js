@@ -2,10 +2,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 let fixtureUuidSequence = 0;
+const perfLogLines = [];
 
 const root = path.join(__dirname, '../onboarding-offboarding');
 const context = vm.createContext({
   console,
+  Logger: { log: line => perfLogLines.push(String(line)) },
   Session: { getScriptTimeZone: () => 'UTC' },
   Utilities: {
     getUuid: () => 'test-uuid-' + (++fixtureUuidSequence),
@@ -72,10 +74,17 @@ const taskChangeEnd = taskBackend.indexOf('\n\nfunction tareaValidarCambioEstado
 const taskChangeSource = taskBackend.slice(taskChangeStart, taskChangeEnd);
 if (!/STATE\.detalle\s*\.tareas\s*\.find\s*\(/.test(taskHandlerSource) ||
     !/estado_esperado:\s*task\.estado/.test(taskHandlerSource) ||
+    !/diag_task_action_seq:\s*requestSeq/.test(taskHandlerSource) ||
+    !/const requestSeq\s*=\s*\+\+taskActionSeq/.test(taskHandlerSource) ||
     !/tareaActual\.estado\s*!==\s*estadoBaseConflicto/.test(taskChangeSource) ||
+    !/perfV18RegistrarConflictoTarea_\(/.test(taskChangeSource) ||
+    !/perfV18RegistrarTransicionTarea_\(/.test(taskChangeSource) ||
     !/ctxInvalidarTablaV18_\(ctx,\s*'Tareas'\)/.test(taskChangeSource) ||
     /apiWebDetalleMovimiento|apiDetalleOnboarding/.test(taskHandlerSource)) {
   throw new Error('Task action must read the current target state, revalidate fresh state under lock, and apply delta without detail reload');
+}
+if (!/button\.disabled/.test(taskHandlerSource) || !/setButtonBusy\(\s*button,\s*true/.test(taskHandlerSource)) {
+  throw new Error('Task RPC should retain the existing per-button busy guard');
 }
 console.log('PASS task concurrency is per-target, uses current STATE after deltas, and refreshes the mutable snapshot under lock');
 const dashboardPriority = vm.runInNewContext(
@@ -601,3 +610,71 @@ if (context.perfV18Ejecutar_('equipment-contract-test', () => returnWithPerf) !=
 }
 context.PERF_DIAGNOSTICO_V18_HABILITADO_ = false;
 console.log('PASS PERF wrapper preserves callback return in both modes');
+
+function runTaskPerfCase(label, callback) {
+  const before = perfLogLines.length;
+  try {
+    context.perfV18Ejecutar_('apiWebCambiarEstadoTarea', callback);
+  } catch (_) {
+    // Conflict fixtures intentionally throw; perf should still emit one summary.
+  }
+  const emitted = perfLogLines.slice(before).filter(line => line.startsWith('PERF_V18 '));
+  if (emitted.length !== 1) throw new Error(label + ': expected exactly one PERF_V18 record');
+  return JSON.parse(emitted[0].slice('PERF_V18 '.length));
+}
+
+context.PERF_DIAGNOSTICO_V18_ACTUAL_ = null;
+context.PERF_DIAGNOSTICO_V18_HABILITACION_LEIDA_ = true;
+context.PERF_DIAGNOSTICO_V18_HABILITADO_ = true;
+const successTaskPerf = runTaskPerfCase('success transition', () => {
+  context.perfV18RegistrarTransicionTarea_({
+    taskCode: 'ON-020', expectedState: 'PENDIENTE', actualStateBefore: 'PENDIENTE',
+    requestedState: 'COMPLETADA', finalState: 'COMPLETADA', requestSeq: 7
+  });
+  return true;
+});
+if (!successTaskPerf.taskTransition || successTaskPerf.taskTransition.taskCode !== 'ON-020' ||
+    successTaskPerf.taskTransition.expectedState !== 'PENDIENTE' ||
+    successTaskPerf.taskTransition.actualStateBefore !== 'PENDIENTE' ||
+    successTaskPerf.taskTransition.requestedState !== 'COMPLETADA' ||
+    successTaskPerf.taskTransition.finalState !== 'COMPLETADA' || successTaskPerf.taskTransition.requestSeq !== 7) {
+  throw new Error('Successful task PERF transition is incomplete or inconsistent');
+}
+
+function conflictTaskPerf(expectedState, actualState, requestedState, normalizationDifference) {
+  return runTaskPerfCase('task conflict', () => {
+    context.perfV18RegistrarConflictoTarea_({
+      taskCode: 'ON-020', expectedState, actualState, requestedState,
+      requestSeq: 8, normalizationDifference: !!normalizationDifference
+    });
+    throw new Error('fixture conflict');
+  }).taskConflict;
+}
+const repeatedTaskPerf = conflictTaskPerf('PENDIENTE', 'COMPLETADA', 'COMPLETADA');
+if (!repeatedTaskPerf || repeatedTaskPerf.expectedState !== 'PENDIENTE' ||
+    repeatedTaskPerf.actualState !== 'COMPLETADA' || repeatedTaskPerf.requestedState !== 'COMPLETADA' ||
+    !repeatedTaskPerf.targetChanged || !repeatedTaskPerf.alreadyAtRequestedState) {
+  throw new Error('Already-applied task conflict diagnostics are incorrect');
+}
+const enProcesoConflictPerf = conflictTaskPerf('EN_PROCESO', 'PENDIENTE', 'COMPLETADA');
+if (enProcesoConflictPerf.expectedState !== 'EN_PROCESO' || enProcesoConflictPerf.actualState !== 'PENDIENTE' ||
+    enProcesoConflictPerf.requestedState !== 'COMPLETADA' || enProcesoConflictPerf.alreadyAtRequestedState) {
+  throw new Error('Stale EN_PROCESO task conflict diagnostics are incorrect');
+}
+const startedConflictPerf = conflictTaskPerf('PENDIENTE', 'EN_PROCESO', 'COMPLETADA');
+if (startedConflictPerf.expectedState !== 'PENDIENTE' || startedConflictPerf.actualState !== 'EN_PROCESO' ||
+    startedConflictPerf.requestedState !== 'COMPLETADA' || startedConflictPerf.alreadyAtRequestedState) {
+  throw new Error('Stale PENDIENTE task conflict diagnostics are incorrect');
+}
+const normalizationConflictPerf = conflictTaskPerf('PENDIENTE', 'PENDIENTE ', 'COMPLETADA', true);
+if (!normalizationConflictPerf.normalizationDifference) {
+  throw new Error('Task conflict diagnostics omitted normalization differences');
+}
+
+context.PERF_DIAGNOSTICO_V18_HABILITADO_ = false;
+const silentBefore = perfLogLines.length;
+context.perfV18RegistrarTransicionTarea_({ taskCode: 'ON-020', expectedState: 'PENDIENTE' });
+context.perfV18RegistrarConflictoTarea_({ taskCode: 'ON-020', expectedState: 'PENDIENTE' });
+context.perfV18Ejecutar_('apiWebCambiarEstadoTarea', () => true);
+if (perfLogLines.length !== silentBefore) throw new Error('Disabled task diagnostics emitted extra logs');
+console.log('PASS task PERF transition/conflict values, duplicate signal, normalization signal, and silent disabled mode');
