@@ -1,0 +1,724 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+let fixtureUuidSequence = 0;
+const perfLogLines = [];
+
+const root = path.join(__dirname, '../onboarding-offboarding');
+const context = vm.createContext({
+  console,
+  Logger: { log: line => perfLogLines.push(String(line)) },
+  Session: { getScriptTimeZone: () => 'UTC' },
+  Utilities: {
+    getUuid: () => 'test-uuid-' + (++fixtureUuidSequence),
+    formatDate: (value, zone, pattern) => {
+      const options = { timeZone: zone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' };
+      if (pattern.includes('HH')) Object.assign(options, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', options).formatToParts(new Date(value)).map(part => [part.type, part.value]));
+      const date = parts.year + '-' + parts.month + '-' + parts.day;
+      return pattern.includes('HH') ? date + ' ' + parts.hour + ':' + parts.minute + ':' + parts.second : date;
+    }
+  }
+});
+const files = [
+  'Instalador.js',
+  'BackendDB.js',
+  'BackendDBV18.js',
+  'BackendAuth.js',
+  'BackendMovimientos.js',
+  'BackendTareas.js',
+  'BackendOnboarding.js',
+  'BackendOffboarding.js',
+  'WebDataV18.js',
+  'WebDetalleV18.js',
+  'WebBatchV173.js',
+  'WebApp.js',
+  'PerfDiagnosticoV18.js',
+  'PruebasDBV18.js',
+  'PruebasWebV18.js',
+  'PruebasTareasV18.js',
+  'PruebasBatchV18.js',
+  'PruebasTicketV18.js',
+  'PruebasCreacionV18.js',
+  'PruebasEquipoV18.js'
+];
+
+for (const file of files) {
+  const source = fs.readFileSync(path.join(root, file), 'utf8');
+  new vm.Script(source, { filename: file }).runInContext(context);
+}
+
+const suites = [
+  'pruebaContextoDBV18Puro',
+  'pruebaDashboardBootstrapV18Pura',
+  'pruebaDetalleMovimientoV18Pura',
+  'pruebaCambioTareaV18Pura',
+  'pruebaBatchAccesosV18Pura',
+  'pruebaRegistroTicketV18Pura',
+  'pruebaCreacionOnboardingV18Pura',
+  'pruebaRegistroEquipoV18Pura'
+];
+for (const suite of suites) {
+  if (typeof context[suite] !== 'function') throw new Error('Missing suite: ' + suite);
+  context[suite]();
+  console.log('PASS ' + suite);
+}
+
+const html = fs.readFileSync(path.join(root, 'Index.html'), 'utf8');
+const taskHandlerStart = html.indexOf('async function changeTask(');
+const taskHandlerEnd = html.indexOf('\n\n  /* ==========================================================\n     EVENTS', taskHandlerStart);
+const taskHandlerSource = html.slice(taskHandlerStart, taskHandlerEnd);
+const taskBackend = fs.readFileSync(path.join(root, 'BackendTareas.js'), 'utf8');
+const taskChangeStart = taskBackend.indexOf('function tareaCambiarEstadoContextoV18_(');
+const taskChangeEnd = taskBackend.indexOf('\n\nfunction tareaValidarCambioEstadoV18_', taskChangeStart);
+const taskChangeSource = taskBackend.slice(taskChangeStart, taskChangeEnd);
+if (!/STATE\.detalle\s*\.tareas\s*\.find\s*\(/.test(taskHandlerSource) ||
+    !/estado_esperado:\s*task\.estado/.test(taskHandlerSource) ||
+    !/diag_task_action_seq:\s*requestSeq/.test(taskHandlerSource) ||
+    !/const requestSeq\s*=\s*\+\+taskActionSeq/.test(taskHandlerSource) ||
+    !/if\s*\(STATE\.taskMutationPending\)\s*return/.test(taskHandlerSource) ||
+    !/taskMutationTryAcquireV18_\(STATE,\s*taskId,\s*state\)/.test(taskHandlerSource) ||
+    !/tareaActual\.estado\s*!==\s*estadoBaseConflicto/.test(taskChangeSource) ||
+    !/perfV18RegistrarConflictoTarea_\(/.test(taskChangeSource) ||
+    !/perfV18RegistrarTransicionTarea_\(/.test(taskChangeSource) ||
+    !/ctxInvalidarTablaV18_\(ctx,\s*'Tareas'\)/.test(taskChangeSource) ||
+    /apiWebDetalleMovimiento|apiDetalleOnboarding/.test(taskHandlerSource)) {
+  throw new Error('Task action must read the current target state, revalidate fresh state under lock, and apply delta without detail reload');
+}
+if (!/button\.disabled/.test(taskHandlerSource) || !/control\.disabled\s*=\s*true/.test(taskHandlerSource)) {
+  throw new Error('Task RPC must preserve the clicked-button guard and disable all task controls');
+}
+if (!/function taskButton\([\s\S]*taskMutationButtonStateV18_\(STATE,\s*id,\s*state\)/.test(html) ||
+    !/aria-disabled="' \+ moreDisabled/.test(html) ||
+    !/if\s*\(STATE\.taskMutationPending\)\s*\{\s*event\.preventDefault\(\)/.test(html)) {
+  throw new Error('Rerendered task actions and More menu must obey the task mutex');
+}
+const taskDeltaApplyAt = taskHandlerSource.indexOf('STATE.detalle = {');
+const taskLockedRenderAt = taskHandlerSource.indexOf('renderDetail();', taskDeltaApplyAt);
+const taskUnlockAt = taskHandlerSource.indexOf('taskMutationReleaseV18_(STATE)');
+if ((taskHandlerSource.match(/\bserver\s*\(/g) || []).length !== 1 ||
+    taskDeltaApplyAt < 0 || taskLockedRenderAt < taskDeltaApplyAt || taskUnlockAt < taskLockedRenderAt ||
+    taskHandlerSource.indexOf('taskMutationTryAcquireV18_(STATE, taskId, state)') > taskHandlerSource.indexOf('const requestSeq = ++taskActionSeq') ||
+    /STATE\.detalle\s*=\s*detalleAnterior|dashboardDirtyAnterior/.test(taskHandlerSource)) {
+  throw new Error('Task mutex lifecycle must apply/render delta before release and preserve current STATE on error');
+}
+console.log('PASS task concurrency is per-target, uses current STATE after deltas, and refreshes the mutable snapshot under lock');
+
+const taskMutexState = vm.runInNewContext('(' + extractInlineFunction('taskMutationTryAcquireV18_') + ')');
+const taskMutexRelease = vm.runInNewContext('(' + extractInlineFunction('taskMutationReleaseV18_') + ')');
+const taskMutexUi = vm.runInNewContext('(' + extractInlineFunction('taskMutationButtonStateV18_') + ')');
+const mutexFixture = { taskMutationPending: null, detail: { tasks: ['A:PENDIENTE', 'B:PENDIENTE', 'C:PENDIENTE'] } };
+let mutexRpcCount = 0;
+let mutexRequestSeq = 0;
+if (taskMutexState(mutexFixture, 'A', 'COMPLETADA')) { mutexRpcCount++; mutexRequestSeq++; }
+if (taskMutexState(mutexFixture, 'B', 'COMPLETADA')) { mutexRpcCount++; mutexRequestSeq++; }
+if (taskMutexState(mutexFixture, 'C', 'COMPLETADA')) { mutexRpcCount++; mutexRequestSeq++; }
+if (mutexRpcCount !== 1 || mutexRequestSeq !== 1 || !taskMutexUi(mutexFixture, 'B', 'COMPLETADA').disabled ||
+    !taskMutexUi(mutexFixture, 'A', 'COMPLETADA').busy) {
+  throw new Error('Rapid task clicks must issue one RPC and rerendered buttons remain disabled');
+}
+mutexFixture.detail.tasks[0] = 'A:COMPLETADA';
+taskMutexRelease(mutexFixture);
+if (!taskMutexState(mutexFixture, 'B', 'COMPLETADA')) throw new Error('Next task should be allowed after delta render and mutex release');
+mutexRpcCount++;
+mutexRequestSeq++;
+if (mutexRpcCount !== 2 || mutexRequestSeq !== 2) throw new Error('Accepted task action should consume one request sequence');
+
+const errorMutexFixture = { taskMutationPending: null, detail: { confirmedDelta: 'prior-success' } };
+taskMutexState(errorMutexFixture, 'A', 'COMPLETADA');
+taskMutexRelease(errorMutexFixture);
+if (errorMutexFixture.taskMutationPending !== null || errorMutexFixture.detail.confirmedDelta !== 'prior-success') {
+  throw new Error('Task error release must preserve already-confirmed STATE');
+}
+console.log('PASS rapid-click mutex, disabled rerenders, serialized follow-up, error release, and request sequence');
+const dashboardPriority = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardTaskPriorityV18_') + ')',
+  { formatDate: value => 'DATE:' + value }
+);
+const visibleDashboardTasks = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardVisibleTasksV18_') + ')'
+);
+const movementNeedsAttention = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardMovementNeedsAttentionV18_') + ')'
+);
+const attentionMovementIds = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardAttentionMovementIdsV18_') + ')',
+  {
+    dashboardTaskPriorityV18_: dashboardPriority,
+    dashboardMovementNeedsAttentionV18_: vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNeedsAttentionV18_') + ')')
+  }
+);
+const filterDashboardMovements = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardFilterMovementsV18_') + ')'
+);
+const movementNextStep = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardMovementNextStepV18_') + ')'
+);
+const temporalLabel = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardTemporalLabelV18_') + ')',
+  { formatDate: value => 'DATE:' + value }
+);
+const attentionVisible = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardAttentionVisibleV18_') + ')',
+  { dashboardVisibleTasksV18_: visibleDashboardTasks }
+);
+const catalogName = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardCatalogNameV18_') + ')'
+);
+const taskGroups = vm.runInNewContext(
+  '(' + extractInlineFunction('taskPresentationGroupsV18_') + ')'
+);
+const observationHistory = vm.runInNewContext(
+  '(' + extractInlineFunction('observationHistoryV18_') + ')'
+);
+const observationDateLabel = vm.runInNewContext(
+  '(' + extractInlineFunction('observationDateLabelV18_') + ')'
+);
+const taskFixtures = [
+  { tarea_id: 'P-2', codigo_catalogo: 'ON-020', estado: 'PENDIENTE', fecha_limite: '2026-10-05' },
+  { tarea_id: 'D-1', codigo_catalogo: 'ON-001', estado: 'COMPLETADA', fecha_limite: '2026-10-04' },
+  { tarea_id: 'B-1', codigo_catalogo: 'ON-030', estado: 'BLOQUEADA', fecha_limite: '2026-10-10' },
+  { tarea_id: 'N-1', codigo_catalogo: 'ON-040', estado: 'NO_APLICA', fecha_limite: '2026-10-02' },
+  { tarea_id: 'E-1', codigo_catalogo: 'ON-010', estado: 'EN_PROCESO', fecha_limite: '2026-10-09' },
+  { tarea_id: 'P-1', codigo_catalogo: 'ON-001', estado: 'PENDIENTE', fecha_limite: '2026-10-01' }
+];
+const emptyTaskGroups = taskGroups([]);
+if (emptyTaskGroups.active.length || emptyTaskGroups.resolved.length) throw new Error('Empty task grouping failed');
+const groupedTasks = taskGroups(taskFixtures);
+if (groupedTasks.active.map(task => task.estado + ':' + task.tarea_id).join(',') !==
+    'BLOQUEADA:B-1,EN_PROCESO:E-1,PENDIENTE:P-1,PENDIENTE:P-2' ||
+    groupedTasks.resolved.map(task => task.estado + ':' + task.tarea_id).join(',') !== 'NO_APLICA:N-1,COMPLETADA:D-1') {
+  throw new Error('Active/resolved task grouping or presentation ordering failed');
+}
+if (taskGroups(taskFixtures.filter(task => !['COMPLETADA', 'NO_APLICA'].includes(task.estado))).resolved.length ||
+    taskGroups(taskFixtures.filter(task => ['COMPLETADA', 'NO_APLICA'].includes(task.estado))).active.length !== 0) {
+  throw new Error('Only-active and only-resolved task groups failed');
+}
+const observationFixture = '[2026-10-01 09:15] ana@example.test: Primera nota\ncontinúa\n[2026-10-05 14:32] juan@example.test: Nota más reciente';
+const parsedObservations = observationHistory(observationFixture);
+if (parsedObservations.length !== 2 || parsedObservations[0].author !== 'juan@example.test' ||
+    parsedObservations[0].text !== 'Nota más reciente' || parsedObservations[1].text !== 'Primera nota\ncontinúa' ||
+    observationDateLabel(parsedObservations[0]) !== '05/10/2026 · 14:32') {
+  throw new Error('Observation metadata parsing, continuation, or newest-first order failed');
+}
+const legacyObservation = observationHistory('Nota histórica\nsegunda línea');
+if (legacyObservation.length !== 1 || legacyObservation[0].author || legacyObservation[0].date ||
+    legacyObservation[0].text !== 'Nota histórica\nsegunda línea') {
+  throw new Error('Unstructured observation fallback must preserve text without inventing metadata');
+}
+if (observationHistory('[2026-10-05 14:32] ana@example.test:').length !== 0) {
+  throw new Error('Empty observation should not render as a history entry');
+}
+const taskTabSource = html.slice(html.indexOf('function renderTaskTab('), html.indexOf('function renderTask(', html.indexOf('function renderTaskTab(')));
+if (!/aria-controls="completed-task-group"/.test(taskTabSource) || !/Ver completadas \(' \+ groups\.resolved\.length/.test(taskTabSource) ||
+    !/Ocultar completadas/.test(taskTabSource) || !/groups\.resolved\.find\(task => task\.tarea_id === STATE\.dashboardTaskFocusId\)/.test(taskTabSource)) {
+  throw new Error('Completed group must be local, accessible, and auto-expanded for focused resolved task');
+}
+const completedToggleStart = html.indexOf('const toggleCompleted = target.closest');
+const completedToggleEnd = html.indexOf('const submitOn =', completedToggleStart);
+if (completedToggleStart < 0 || completedToggleEnd < 0 || /\bserver\s*\(/.test(html.slice(completedToggleStart, completedToggleEnd))) {
+  throw new Error('Expanding/collapsing completed tasks must not call backend');
+}
+const openFromDashboard = html.slice(html.indexOf('async function openMovement('), html.indexOf('function renderDetail(', html.indexOf('async function openMovement(')));
+if (!/STATE\.dashboardTaskFocusId = options && options\.taskId/.test(openFromDashboard) ||
+    !/STATE\.dashboardTaskFocusId = ''/.test(openFromDashboard)) {
+  throw new Error('Task focus request must be cleared after opening/focusing the task');
+}
+if (!/data-workflow-go/.test(html.slice(html.indexOf('function renderTask('), html.indexOf('function renderGenericTaskActions(')))) {
+  throw new Error('Structured linked tasks must retain contextual navigation');
+}
+if (!/function renderGenericTaskActions\([\s\S]*taskButton\(task\.tarea_id, 'COMPLETADA', 'Completar'/.test(html)) {
+  throw new Error('Manual task completion action was removed');
+}
+if ((html.match(/aria-label="Seleccionar (?:recepción|habilitación) de /g) || []).length < 2 || /<span>Elegir<\/span>/.test(html)) {
+  throw new Error('Access checkboxes need accessible labels without visible repeated Elegir text');
+}
+console.log('PASS task groups, resolved toggle/focus, linked/manual task actions, observation metadata/order, and access checkbox labels');
+const dueFixtures = [
+  { tarea_id: 'future', codigo_movimiento: 'ONB-4', codigo_tarea: 'D', fecha_limite: '2026-10-12', estado: 'PENDIENTE' },
+  { tarea_id: 'tomorrow', codigo_movimiento: 'ONB-3', codigo_tarea: 'C', fecha_limite: '2026-10-06', estado: 'PENDIENTE' },
+  { tarea_id: 'today', codigo_movimiento: 'ONB-2', codigo_tarea: 'B', fecha_limite: '2026-10-05', estado: 'PENDIENTE' },
+  { tarea_id: 'overdue', codigo_movimiento: 'ONB-1', codigo_tarea: 'A', fecha_limite: '2026-10-03', estado: 'PENDIENTE' },
+  { tarea_id: 'blocked', codigo_movimiento: 'ONB-5', codigo_tarea: 'E', fecha_limite: '2026-10-05', estado: 'BLOQUEADA' },
+  { tarea_id: 'no-date', codigo_movimiento: 'ONB-6', codigo_tarea: 'F', fecha_limite: '', estado: 'PENDIENTE' }
+];
+const prioritizedDates = dashboardPriority(dueFixtures, '2026-10-05');
+if (prioritizedDates.map(entry => entry.task.tarea_id).join(',') !== 'blocked,overdue,today,tomorrow,future,no-date') {
+  throw new Error('Dashboard urgency order must be blocked, overdue, today, dated future, then undated');
+}
+const urgencyById = Object.fromEntries(prioritizedDates.map(entry => [entry.task.tarea_id, entry.urgency]));
+if (urgencyById.blocked !== 'Hoy' || urgencyById.overdue !== 'Vencida · 2 días' || urgencyById.today !== 'Hoy' ||
+    urgencyById.tomorrow !== 'Mañana' || urgencyById.future !== 'DATE:2026-10-12' || urgencyById['no-date'] !== 'Sin fecha') {
+  throw new Error('Dashboard due-date urgency labels incorrect');
+}
+if (dashboardPriority([], '2026-10-05').length !== 0 || dashboardPriority([dueFixtures[2]], '2026-10-05').length !== 1) {
+  throw new Error('Dashboard priority must support empty and single-task cases');
+}
+const stable = dashboardPriority([
+  { tarea_id: 'z', codigo_movimiento: 'ONB-1', codigo_tarea: 'A', fecha_limite: '2026-10-08', estado: 'PENDIENTE' },
+  { tarea_id: 'b', codigo_movimiento: 'ONB-1', codigo_tarea: 'A', fecha_limite: '2026-10-08', estado: 'PENDIENTE' },
+  { tarea_id: 'a', codigo_movimiento: 'ONB-1', codigo_tarea: 'A', fecha_limite: '2026-10-08', estado: 'PENDIENTE' }
+], '2026-10-05');
+if (stable.map(entry => entry.task.tarea_id).join(',') !== 'a,b,z') throw new Error('Dashboard tie sorting is not deterministic');
+const twentyFive = Array.from({ length: 25 }, (_, index) => ({ task: { tarea_id: 'T-' + index } }));
+if (visibleDashboardTasks(twentyFive, false, 5).length !== 5 || visibleDashboardTasks(twentyFive, true, 5).length !== 25 ||
+    visibleDashboardTasks(twentyFive, false, 5)[4].task.tarea_id !== 'T-4') {
+  throw new Error('Dashboard initial limit/expand behavior failed');
+}
+if (visibleDashboardTasks(dashboardPriority(dueFixtures.slice(0, 5), '2026-10-05'), false, 5).length !== 5 ||
+    visibleDashboardTasks(dashboardPriority([dueFixtures[2]], '2026-10-05'), false, 5).length !== 1) {
+  throw new Error('Dashboard 1-task and 5-task display limits failed');
+}
+const mixed25 = [
+  ...Array.from({ length: 3 }, (_, i) => ({ tarea_id: 'B-' + i, codigo_movimiento: 'ONB-B' + i, codigo_tarea: 'B', fecha_limite: '2026-10-07', estado: 'BLOQUEADA' })),
+  ...Array.from({ length: 4 }, (_, i) => ({ tarea_id: 'O-' + i, codigo_movimiento: 'ONB-O' + i, codigo_tarea: 'O', fecha_limite: '2026-10-04', estado: 'PENDIENTE' })),
+  ...Array.from({ length: 5 }, (_, i) => ({ tarea_id: 'H-' + i, codigo_movimiento: 'ONB-H' + i, codigo_tarea: 'H', fecha_limite: '2026-10-05', estado: 'PENDIENTE' })),
+  ...Array.from({ length: 13 }, (_, i) => ({ tarea_id: 'F-' + i, codigo_movimiento: 'ONB-F' + i, codigo_tarea: 'F', fecha_limite: '2026-10-08', estado: 'PENDIENTE' }))
+];
+const mixedPriority25 = dashboardPriority(mixed25, '2026-10-05');
+if (mixedPriority25.length !== 25 || visibleDashboardTasks(mixedPriority25, false, 5).map(e => e.task.tarea_id).join(',') !== 'B-0,B-1,B-2,O-0,O-1') {
+  throw new Error('25-task mixed urgency ranking must sort fully before applying the visible limit');
+}
+if (!/Ver todas las tareas \(' \+ prioritized\.length \+ '\)/.test(html) || !/Mostrar menos/.test(html) || !/aria-expanded="' \+ STATE\.dashboardTasksExpanded/.test(html)) {
+  throw new Error('Dashboard expansion counter or accessibility state is missing');
+}
+const dashboardToggleStart = html.indexOf('const expandTasks = target.closest');
+const dashboardToggleEnd = html.indexOf('const open =', dashboardToggleStart);
+if (dashboardToggleStart < 0 || dashboardToggleEnd < 0 || /\bserver\s*\(|refreshDashboard\(/.test(html.slice(dashboardToggleStart, dashboardToggleEnd))) {
+  throw new Error('Expanding dashboard tasks must be local and issue no RPC');
+}
+if (!/open\.dataset\.openTaskId \? \{ taskId: open\.dataset\.openTaskId \}/.test(html) ||
+    !/options && options\.taskId \? 'tasks' : 'summary'/.test(html) ||
+    !/detail-task-' \+ esc\(task\.tarea_id\)/.test(html)) {
+  throw new Error('Dashboard task click must open its movement on Tasks and focus the task');
+}
+const openMovementStart = html.indexOf('async function openMovement(');
+const openMovementEnd = html.indexOf('function renderDetail(', openMovementStart);
+if ((html.slice(openMovementStart, openMovementEnd).match(/\bserver\s*\(/g) || []).length !== 1 ||
+    !/STATE\.dashboard\.mis_tareas \|\| \[\], dashboardTodayISO_\(\)/.test(html)) {
+  throw new Error('Task priority must always derive from current local dashboard state; task open uses one existing detail RPC');
+}
+console.log('PASS dashboard priority, urgency labels, deterministic ordering, initial limit, local expansion, and task navigation');
+
+const movementFixture = (movement_id, tipo, overrides = {}) => ({
+  movimiento_id: movement_id, tipo: tipo, persona: movement_id + ' persona', codigo: movement_id,
+  operacion_id: 'OP-1', fecha_efectiva: '2026-10-10', progreso: 40,
+  bloqueadas: 0, estado_etiqueta: 'En preparación', ...overrides
+});
+const dashboardMovementsFixture = [
+  movementFixture('M-ON-1', 'ONBOARDING'),
+  movementFixture('M-ON-2', 'ONBOARDING', { bloqueadas: 1 }),
+  movementFixture('M-OFF-1', 'OFFBOARDING'),
+  movementFixture('M-READY', 'ONBOARDING', { progreso: 100, estado: 'LISTO_PARA_INGRESO', fecha_efectiva: '2026-10-12' }),
+  movementFixture('M-LATE', 'OFFBOARDING', { fecha_efectiva: '2026-10-04' })
+];
+const dashboardTaskFixture = [
+  { tarea_id: 'T-BLOCK', movimiento_id: 'M-ON-2', codigo_movimiento: 'M-ON-2', codigo_tarea: 'ON-20', descripcion: 'Asignar correo', persona: 'M-ON-2 persona', estado: 'BLOQUEADA', fecha_limite: '2026-10-12' },
+  { tarea_id: 'T-DUE', movimiento_id: 'M-ON-1', codigo_movimiento: 'M-ON-1', codigo_tarea: 'ON-10', descripcion: 'Entrega laptop', persona: 'M-ON-1 persona', estado: 'PENDIENTE', fecha_limite: '2026-10-05' },
+  { tarea_id: 'T-TOM', movimiento_id: 'M-OFF-1', codigo_movimiento: 'M-OFF-1', codigo_tarea: 'OFF-10', descripcion: 'Validar salida', persona: 'M-OFF-1 persona', estado: 'EN_PROCESO', fecha_limite: '2026-10-06' }
+];
+const attnIds = attentionMovementIds(dashboardMovementsFixture, dashboardTaskFixture, '2026-10-05');
+if (attnIds.join(',') !== 'M-ON-1,M-ON-2,M-LATE') {
+  throw new Error('Movement attention should derive from blocked count, assigned due today/overdue tasks, and passed effective date');
+}
+if (attentionMovementIds([], [], '2026-10-05').length !== 0 ||
+    attentionMovementIds([movementFixture('ONLY-ON', 'ONBOARDING')], [], '2026-10-05').length !== 0) {
+  throw new Error('Empty and ordinary onboarding dashboard fixtures should not invent attention');
+}
+if (!movementNeedsAttention(dashboardMovementsFixture[1], [], '2026-10-05') ||
+    movementNeedsAttention(dashboardMovementsFixture[3], [], '2026-10-05') ||
+    !movementNeedsAttention(dashboardMovementsFixture[4], [], '2026-10-05')) {
+  throw new Error('Blocked, ready, and overdue movement attention signals are incorrect');
+}
+const operationLookup = { 'OP-1': 'Oficina Central' };
+if (filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, '', operationLookup).length !== 5 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ONBOARDING', attnIds, '', operationLookup).length !== 3 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'OFFBOARDING', attnIds, '', operationLookup).length !== 2 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ATTENTION', attnIds, '', operationLookup).map(m => m.movimiento_id).join(',') !== attnIds.join(',')) {
+  throw new Error('Local dashboard filters must cover all, onboarding, offboarding, and attention');
+}
+if (filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'm-on-1', operationLookup).length !== 1 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'oficina central', operationLookup).length !== 5 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'no existe', operationLookup).length !== 0) {
+  throw new Error('Dashboard local search must match persona/code/operation and support no results');
+}
+const readyStep = movementNextStep({ ...dashboardMovementsFixture[3], estado_etiqueta: 'Listo para ingreso' }, []);
+const blockedStep = movementNextStep(dashboardMovementsFixture[1], dashboardPriority(dashboardTaskFixture, '2026-10-05').filter(entry => entry.task.movimiento_id === 'M-ON-2'));
+const dueStep = movementNextStep(dashboardMovementsFixture[0], dashboardPriority(dashboardTaskFixture, '2026-10-05').filter(entry => entry.task.movimiento_id === 'M-ON-1'));
+if (readyStep.label !== 'Listo' || readyStep.text !== 'Listo para ingreso · pendiente de fecha efectiva.' ||
+    blockedStep.label !== 'Bloqueado por' || blockedStep.text !== 'Asignar correo' ||
+    dueStep.label !== 'Siguiente paso' || dueStep.text !== 'Entrega laptop') {
+  throw new Error('Movement next-step derivation should prefer the real prioritized task and identify ready/blocked cases');
+}
+if (temporalLabel(dashboardMovementsFixture[4], '2026-10-05') !== 'Fecha efectiva vencida' ||
+    temporalLabel(dashboardMovementsFixture[3], '2026-10-05') !== 'En 7 días' ||
+    temporalLabel(movementFixture('NO-DATE', 'ONBOARDING', { fecha_efectiva: '' }), '2026-10-05') !== 'Sin fecha efectiva') {
+  throw new Error('Movement temporal signals must handle late, future, and missing effective dates');
+}
+const attentionTasks = dashboardPriority(Array.from({ length: 6 }, (_, index) => ({
+  tarea_id: 'A-' + index, movimiento_id: 'M-' + index, codigo_movimiento: 'M-' + index,
+  codigo_tarea: 'T-' + index, estado: index === 0 ? 'BLOQUEADA' : 'PENDIENTE',
+  fecha_limite: index === 1 ? '2026-10-04' : '2026-10-08', descripcion: 'Tarea ' + index, persona: 'Persona ' + index
+})), '2026-10-05');
+if (attentionVisible(attentionTasks, false, 3).length !== 3 || attentionVisible(attentionTasks, true, 3).length !== 6 ||
+    attentionVisible(attentionTasks, false, 3)[0].task.tarea_id !== 'A-0' || catalogName([{ codigo: 'P1', nombre: 'Laptop' }], 'P1') !== 'Laptop') {
+  throw new Error('Attention panel must rank then limit to three, expand locally, and resolve catalog labels');
+}
+const dashboardSource = html.slice(html.indexOf('function renderDashboard('), html.indexOf('async function refreshDashboard(', html.indexOf('function renderDashboard(')));
+const filterListenerStart = html.indexOf("  document.querySelectorAll('[data-dashboard-filter]')");
+const searchListenerEnd = html.indexOf("document.getElementById('dashboardSearch').addEventListener", filterListenerStart);
+const dashboardLocalEvents = html.slice(filterListenerStart, searchListenerEnd + 300);
+if (!/data-open-task-id/.test(dashboardSource) || !/data-open-movement/.test(dashboardSource) ||
+    /server\s*\(|refreshDashboard\(/.test(dashboardLocalEvents) ||
+    !/Tu atención ahora/.test(html) || !/Movimientos en curso/.test(html) || /Últimas acciones/.test(html)) {
+  throw new Error('Movement dashboard must focus a selected task, keep local interactions RPC-free, and omit activity history');
+}
+console.log('PASS movement-first dashboard, derived attention/next step, local filters/search, top-three urgent tasks, and ready/late visuals');
+
+const start = html.indexOf('async function registerEquipment(');
+const end = html.indexOf('async function requestOffboarding(', start);
+if (start < 0 || end < 0) throw new Error('Cannot locate equipment frontend handler');
+const equipmentHandler = html.slice(start, end);
+if ((equipmentHandler.match(/\bserver\s*\(/g) || []).length !== 1) throw new Error('Equipment handler must make exactly one RPC');
+if (/detailAction\s*\(|response\.detalle|apiWebDetalleMovimiento|apiDetalleOnboarding/.test(equipmentHandler)) {
+  throw new Error('Equipment handler must apply the delta without a full detail RPC');
+}
+if (!/button\.disabled/.test(equipmentHandler) || !/STATE\.detalle\s*=\s*applyEquipmentDeltaToDetail\(/.test(equipmentHandler)) {
+  throw new Error('Equipment handler must guard duplicate clicks and replace detail from the delta');
+}
+const onboardingBackend = fs.readFileSync(path.join(root, 'BackendOnboarding.js'), 'utf8');
+const contextualStart = onboardingBackend.indexOf('function onbRegistrarEquipoContextoV18_(');
+const contextualEnd = onboardingBackend.indexOf('\nfunction apiActivarRequisitosTecnicosOnboarding(', contextualStart);
+const equipmentBackend = onboardingBackend.slice(contextualStart, contextualEnd);
+if (/apiDetalleOnboarding|apiWebDetalleMovimiento|dbLeer_|dbBuscar_|dbPorId_|apiRegistrarEquipoOnboarding/.test(equipmentBackend)) {
+  throw new Error('Contextual equipment flow must not use legacy rereads or full-detail APIs');
+}
+if (/ctxLeerTablaV18_\(ctx,\s*'Accesos'\)|ctxLeerTablaV18_\(ctx,\s*'Auditoria'\)/.test(equipmentBackend)) {
+  throw new Error('Contextual equipment flow must not load Accesses or the full Audit history');
+}
+const equipmentGenerateAt = equipmentBackend.indexOf('const nuevas = onbPrepararTareasEquipoV18_(');
+const equipmentResolveAt = equipmentBackend.indexOf('const hechoIdentificador = onbEquipoAplicarHechoIdentificadorV18_(');
+const equipmentFinalTasksAt = equipmentBackend.indexOf('const tareasFinales = tareas.map(');
+const equipmentRecalcAt = equipmentBackend.indexOf('tareaPrepararRecalculoContextoV18_(');
+const equipmentWriteAt = equipmentBackend.indexOf("ctxInsertarFilasV18_(ctx, 'Activos'");
+if (!(equipmentGenerateAt >= 0 && equipmentGenerateAt < equipmentResolveAt && equipmentResolveAt < equipmentFinalTasksAt &&
+      equipmentFinalTasksAt < equipmentRecalcAt && equipmentRecalcAt < equipmentWriteAt)) {
+  throw new Error('Equipment operation must generate conditionals, resolve ON-012, recalculate, then write');
+}
+if (!/medicion\.tasksUpdated\s*=\s*cambios\.length/.test(equipmentBackend) ||
+    !/medicion\.conditionalTasksInserted\s*=\s*nuevas\.length/.test(equipmentBackend)) {
+  throw new Error('Equipment PERF counters must retain existing-row versus inserted-row semantics');
+}
+const reconcileStart = onboardingBackend.indexOf('function reconciliarTareasEquipoV18_(');
+const reconcileEnd = onboardingBackend.indexOf('\n\n/**', reconcileStart);
+const reconcileBackend = onboardingBackend.slice(reconcileStart, reconcileEnd);
+const dryReturnAt = reconcileBackend.indexOf('if (dryRun) {');
+const reconcileWriteAt = reconcileBackend.indexOf('const appendAuditoria = onbEquipoAuditoriaV18_(ctx, eventos)');
+if (reconcileStart < 0 || dryReturnAt < 0 || reconcileWriteAt < 0 || dryReturnAt > reconcileWriteAt ||
+    !/authPerfilContextoV18_\(ctx\)/.test(reconcileBackend) || !/onbEsAdmin_\(perfil\)/.test(reconcileBackend) ||
+    !/getScriptLock\(\)/.test(reconcileBackend)) {
+  throw new Error('Equipment reconciliation must authenticate an administrator, lock, and exit dry-run before writes');
+}
+if (/reconciliarTareasEquipoV18_\s*\(/.test(fs.readFileSync(path.join(root, 'WebDataV18.js'), 'utf8')) ||
+    /reconciliarTareasEquipoV18_\s*\(/.test(fs.readFileSync(path.join(root, 'WebApp.js'), 'utf8'))) {
+  throw new Error('Equipment reconciliation must remain explicit/internal and not be invoked by Web APIs');
+}
+new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1], { filename: 'Index.html inline script' });
+console.log('PASS equipment frontend one-RPC delta and backend no-detail contract');
+console.log('PASS Index.html inline script syntax');
+
+function extractInlineFunction(name) {
+  const functionStart = html.indexOf('function ' + name + '(');
+  if (functionStart < 0) throw new Error('Missing inline function: ' + name);
+  const bodyStart = html.indexOf('{', functionStart);
+  let depth = 0;
+  for (let i = bodyStart; i < html.length; i++) {
+    if (html[i] === '{') depth++;
+    if (html[i] === '}' && --depth === 0) return html.slice(functionStart, i + 1);
+  }
+  throw new Error('Unclosed inline function: ' + name);
+}
+
+const accessWorkflow = vm.runInNewContext(
+  '(' + extractInlineFunction('accessWorkflowV18_') + ')'
+);
+const fiveSystems = Array.from({ length: 5 }, (_, index) => ({
+  systemId: 'S-' + (index + 1),
+  task: { estado: index < 3 ? 'COMPLETADA' : 'PENDIENTE', responsable_email: index < 3 ? 'rrhh@example.test' : 'rrhh@example.test' },
+  access: index < 3 ? { estado: index === 0 ? 'HABILITADO' : 'REPORTADO' } : null
+}));
+const noAccesses = accessWorkflow(fiveSystems.map(item => ({ ...item, task: { ...item.task, estado: 'PENDIENTE' }, access: null })), {
+  email: 'rrhh@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (noAccesses.receivedCount !== 0 || noAccesses.enabledCount !== 0 || noAccesses.receiveEligible.length !== 5) {
+  throw new Error('0/5 access progress or mass receipt eligibility failed');
+}
+const rrhhAccess = accessWorkflow(fiveSystems, {
+  email: 'rrhh@example.test', canReceiveRole: true, canEnableRole: false, adminGlobal: false
+});
+if (rrhhAccess.receivedCount !== 3 || rrhhAccess.receiveEligible.length !== 2 || rrhhAccess.enabledCount !== 1) {
+  throw new Error('Access stage counts/eligibility failed for 3 of 5 received');
+}
+if (rrhhAccess.enableEligible.length !== 0) throw new Error('RRHH must not receive an enable CTA');
+const itAccess = accessWorkflow(fiveSystems, {
+  email: 'it@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (itAccess.receiveEligible.length !== 0 || itAccess.enableEligible.length !== 2) {
+  throw new Error('IT responsibility/enable eligibility mismatch');
+}
+const ownerBoth = accessWorkflow(fiveSystems, {
+  email: 'rrhh@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (ownerBoth.enableEligible.length !== 2 || ownerBoth.receiveEligible.length !== 2) {
+  throw new Error('User with both roles should see eligible actions in each stage');
+}
+const globalAdmin = accessWorkflow(fiveSystems, {
+  email: 'admin@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: true
+});
+if (globalAdmin.receiveEligible.length !== 2 || globalAdmin.enableEligible.length !== 2) {
+  throw new Error('Global admin must be able to act across assigned tasks');
+}
+const noPermission = accessWorkflow(fiveSystems, {
+  email: 'other@example.test', canReceiveRole: false, canEnableRole: false, adminGlobal: false
+});
+if (noPermission.receiveEligible.length || noPermission.enableEligible.length) {
+  throw new Error('User without roles must not get eligible batch actions');
+}
+const allReceived = fiveSystems.map(item => ({ ...item, task: { ...item.task, estado: 'COMPLETADA' }, access: { estado: 'REPORTADO' } }));
+const allDone = accessWorkflow(allReceived, { email: 'it@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false });
+if (allDone.receivedCount !== 5 || allDone.receivePending.length || allDone.enableEligible.length !== 5) {
+  throw new Error('5/5 received must advance to enabling all 5 eligible accesses');
+}
+const allEnabled = accessWorkflow(allReceived.map(item => ({ ...item, access: { estado: 'HABILITADO' } })), {
+  email: 'it@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (allEnabled.enabledCount !== 5 || allEnabled.enablePending.length) throw new Error('5/5 enabled progress failed');
+
+const batchSelectionContext = vm.createContext({
+  STATE: { detalle: { movimiento: { movimiento_id: 'M-ACCESS' } } },
+  accessSelectionModeMovementId: '',
+  selectedSystems: selector => selector === '.batch-receive' ? ['S-2'] : ['S-4']
+});
+const systemsForBatchButton = vm.runInContext(
+  '(' + extractInlineFunction('systemsForBatchButton') + ')', batchSelectionContext
+);
+const massButton = { dataset: { eligibleSystems: 'S-1,S-2,S-3' } };
+if (systemsForBatchButton(massButton, '.batch-receive').join(',') !== 'S-1,S-2,S-3') {
+  throw new Error('Mass action must send all eligible systems without manual selection');
+}
+batchSelectionContext.accessSelectionModeMovementId = 'M-ACCESS';
+if (systemsForBatchButton(massButton, '.batch-receive').join(',') !== 'S-2') {
+  throw new Error('Individual mode must send only the selected eligible systems');
+}
+
+const localDetail = { movimiento: { movimiento_id: 'M-ACCESS', estado: 'ESPERANDO_CREDENCIALES' }, persona: { persona_id: 'P-ACCESS' },
+  tareas: [{ tarea_id: 'T-1', sistema_id: 'S-1', estado: 'PENDIENTE', categoria: 'CREDENCIALES' }], accesos: [], resumen: {} };
+const localState = { detalle: localDetail };
+const applyReceipt = vm.runInNewContext('(' + extractInlineFunction('applyAccessReceiptDelta') + ')', {
+  STATE: localState,
+  ensureLocalAccess: systemId => {
+    let access = localState.detalle.accesos.find(item => item.sistema_id === systemId);
+    if (!access) { access = { sistema_id: systemId }; localState.detalle.accesos.push(access); }
+    return access;
+  }, Object
+});
+applyReceipt({ delta: {
+  accesos: [{ sistema_id: 'S-1', estado: 'REPORTADO' }],
+  tareas: [{ tarea_id: 'T-1', estado: 'COMPLETADA' }],
+  resumen: { total: 1, resueltas: 1 },
+  movimiento: { estado: 'PREPARACION' }, persona: null
+} });
+const afterReceipt = accessWorkflow([{ systemId: 'S-1', task: localState.detalle.tareas[0], access: localState.detalle.accesos[0] }], {
+  email: 'it@example.test', canReceiveRole: true, canEnableRole: true, adminGlobal: false
+});
+if (afterReceipt.receivedCount !== 1 || afterReceipt.enableEligible.length !== 1 || localState.detalle.tareas[0].estado !== 'COMPLETADA') {
+  throw new Error('Receipt delta must update local stages without another detail request');
+}
+
+const accessHtml = html.slice(html.indexOf('function renderOnboardingAccessMatrix('), html.indexOf('function selectedSystems(', html.indexOf('function renderOnboardingAccessMatrix(')));
+if (!/Confirmar recepción de los ' \+ eligible\.length/.test(accessHtml) || !/Habilitar los ' \+ eligible\.length/.test(accessHtml) || !/data-eligible-systems/.test(accessHtml) ||
+    !/Seleccionar individualmente/.test(accessHtml) || !/class="access-select"/.test(accessHtml)) {
+  throw new Error('Access UI must default to all eligible systems and keep partial selection secondary');
+}
+const receiveHandlerStart = html.indexOf('async function batchReceive(');
+const receiveHandlerEnd = html.indexOf('async function batchEnable(', receiveHandlerStart);
+const enableHandlerEnd = html.indexOf('function renderOffboardingAccesses(', receiveHandlerEnd);
+const accessBatchHandlers = html.slice(receiveHandlerStart, enableHandlerEnd);
+for (const handler of [html.slice(receiveHandlerStart, receiveHandlerEnd), html.slice(receiveHandlerEnd, enableHandlerEnd)]) {
+  if ((handler.match(/\bserver\s*\(/g) || []).length !== 1 || /apiWebDetalleMovimiento|apiDetalleOnboarding|refreshDashboard/.test(handler)) {
+    throw new Error('Each access action must issue one batch RPC and apply local delta only');
+  }
+  if (!/accessBatchBusy/.test(handler) || !/data-eligible-systems/.test(html)) throw new Error('Access batch busy guard or mass-eligible payload missing');
+}
+if (!/accessSelectionModeMovementId === movement\.movimiento_id/.test(accessHtml) ||
+    !/data-access-selection-toggle/.test(accessHtml) || !/aria-pressed/.test(accessHtml)) {
+  throw new Error('Individual selection mode must be local and accessible');
+}
+const selectionToggleStart = html.indexOf('const accessSelectionToggle = target.closest');
+const selectionToggleEnd = html.indexOf('const receive =', selectionToggleStart);
+if (selectionToggleStart < 0 || selectionToggleEnd < 0 || /\bserver\s*\(/.test(html.slice(selectionToggleStart, selectionToggleEnd))) {
+  throw new Error('Entering/exiting individual selection must not issue an RPC');
+}
+if (!/\['RRHH', 'IT', 'GERENCIA', 'ADMIN'\]/.test(accessHtml) || !/hasRole\('ADMIN', movement\.operacion_id\)/.test(accessHtml)) {
+  throw new Error('Access UI role gates drifted from the batch authorization rules');
+}
+console.log('PASS access workflow stages, 0/5–5/5 progress, role gates, mass/partial selection, and single-RPC batches');
+
+const validateEquipmentResponse = vm.runInNewContext(
+  '(' + extractInlineFunction('validateEquipmentResponse') + ')'
+);
+const applyEquipmentDeltaToDetail = vm.runInNewContext(
+  '(' + extractInlineFunction('applyEquipmentDeltaToDetail') + ')'
+);
+const taskChanged = { tarea_id: 'T-011', estado: 'COMPLETADA', observaciones: 'Equipo asignado' };
+const newConditionalTasks = ['ON-013', 'ON-014', 'FIXTURE-COND-03', 'FIXTURE-COND-04'].map((code, index) => ({
+  tarea_id: 'T-NEW-' + index, codigo_catalogo: code, estado: 'PENDIENTE'
+}));
+const initialDetail = {
+  movimiento: { movimiento_id: 'M-EQ', estado: 'PREPARACION', estado_etiqueta: 'Preparación' },
+  persona: { persona_id: 'P-EQ', nombre_completo: 'Fixture', estado_laboral: 'PREINGRESO' },
+  resumen: { total: 5, pendientes_obligatorias: 4 },
+  tareas: [{ tarea_id: 'T-011', estado: 'PENDIENTE' }, { tarea_id: 'T-BASE', estado: 'PENDIENTE' }],
+  activos: []
+};
+const expectedDetail = {
+  ...initialDetail,
+  movimiento: { ...initialDetail.movimiento, estado: 'PREPARACION', estado_etiqueta: 'Preparación' },
+  resumen: { total: 9, pendientes_obligatorias: 7 },
+  tareas: [taskChanged, initialDetail.tareas[1], ...newConditionalTasks],
+  activos: [{ asignacion_id: 'AS-EQ', tipo_activo: 'LAPTOP', estado: 'ASIGNADO' }]
+};
+const delta = {
+  activo: expectedDetail.activos[0], tareas: [taskChanged, ...newConditionalTasks],
+  resumen: expectedDetail.resumen,
+  movimiento: expectedDetail.movimiento,
+  persona: null, recuperado: false
+};
+const endpointResponse = { ok: true, delta };
+const acceptedDelta = validateEquipmentResponse(endpointResponse);
+const resultingDetail = applyEquipmentDeltaToDetail(initialDetail, acceptedDelta);
+if (JSON.stringify(resultingDetail) !== JSON.stringify(expectedDetail)) {
+  throw new Error('Equipment delta application differs from full detail fixture');
+}
+if (newConditionalTasks.length <= 1 || resultingDetail.tareas.length !== 6) {
+  throw new Error('Equipment fixture must append multiple conditional tasks');
+}
+if (validateEquipmentResponse({ ...endpointResponse, delta: { ...delta, recuperado: true } }).recuperado !== true) {
+  throw new Error('Equipment response validator rejected recoverable asset delta');
+}
+const updatedExistingAsset = applyEquipmentDeltaToDetail(
+  { ...initialDetail, activos: [expectedDetail.activos[0]] },
+  { ...delta, recuperado: true }
+);
+if (updatedExistingAsset.activos.length !== 1) throw new Error('Recovered asset must not be duplicated in local state');
+const personDelta = { ...delta, persona: { ...initialDetail.persona, estado_laboral: 'ACTIVO' } };
+if (applyEquipmentDeltaToDetail(initialDetail, personDelta).persona.estado_laboral !== 'ACTIVO') {
+  throw new Error('Optional person delta was not applied');
+}
+for (const invalid of [null, {}, { ok: true, resultado: {} }, { ok: true, delta: { ...delta, tareas: null } }]) {
+  let rejected = false;
+  try { validateEquipmentResponse(invalid); } catch (_) { rejected = true; }
+  if (!rejected) throw new Error('Frontend accepted an invalid equipment response');
+}
+function assertSerializable(value, pathName) {
+  if (typeof value === 'undefined') throw new Error('Undefined equipment response value at ' + pathName);
+  if (value instanceof Date || typeof value === 'function' || value instanceof Map || value instanceof Set) {
+    throw new Error('Non-serializable equipment response at ' + pathName);
+  }
+  if (!value || typeof value !== 'object') return;
+  if (Object.getPrototypeOf(value) !== Object.prototype && !Array.isArray(value)) {
+    throw new Error('Unexpected equipment response object at ' + pathName);
+  }
+  Object.keys(value).forEach(key => assertSerializable(value[key], pathName + '.' + key));
+}
+assertSerializable(endpointResponse, 'response');
+if (/resultado:\s*\{\s*ok:\s*true,\s*activo:\s*activo/.test(onboardingBackend)) {
+  throw new Error('Equipment response must not expose raw Date-bearing result objects');
+}
+if (!/const respuesta = onbEquipoRespuestaV18_\(delta\)/.test(onboardingBackend) ||
+    !/medicion\.assetInserted = recuperado \? 0 : 1/.test(onboardingBackend) ||
+    !/medicion\.assetReused = recuperado \? 1 : 0/.test(onboardingBackend)) {
+  throw new Error('Equipment endpoint contract or normal/recovered PERF counters are missing');
+}
+console.log('PASS equipment response contract, serializability, recovery, and delta/detail equivalence');
+
+const returnWithoutPerf = { marker: 'callback-return' };
+if (context.perfV18Ejecutar_('equipment-contract-test', () => returnWithoutPerf) !== returnWithoutPerf) {
+  throw new Error('PERF wrapper changed callback return with diagnostics disabled');
+}
+context.PERF_DIAGNOSTICO_V18_HABILITACION_LEIDA_ = true;
+context.PERF_DIAGNOSTICO_V18_HABILITADO_ = true;
+const returnWithPerf = { marker: 'callback-return-perf' };
+if (context.perfV18Ejecutar_('equipment-contract-test', () => returnWithPerf) !== returnWithPerf) {
+  throw new Error('PERF wrapper changed callback return with diagnostics enabled');
+}
+context.PERF_DIAGNOSTICO_V18_HABILITADO_ = false;
+console.log('PASS PERF wrapper preserves callback return in both modes');
+
+function runTaskPerfCase(label, callback) {
+  const before = perfLogLines.length;
+  try {
+    context.perfV18Ejecutar_('apiWebCambiarEstadoTarea', callback);
+  } catch (_) {
+    // Conflict fixtures intentionally throw; perf should still emit one summary.
+  }
+  const emitted = perfLogLines.slice(before).filter(line => line.startsWith('PERF_V18 '));
+  if (emitted.length !== 1) throw new Error(label + ': expected exactly one PERF_V18 record');
+  return JSON.parse(emitted[0].slice('PERF_V18 '.length));
+}
+
+context.PERF_DIAGNOSTICO_V18_ACTUAL_ = null;
+context.PERF_DIAGNOSTICO_V18_HABILITACION_LEIDA_ = true;
+context.PERF_DIAGNOSTICO_V18_HABILITADO_ = true;
+const successTaskPerf = runTaskPerfCase('success transition', () => {
+  context.perfV18RegistrarTransicionTarea_({
+    taskCode: 'ON-020', expectedState: 'PENDIENTE', actualStateBefore: 'PENDIENTE',
+    requestedState: 'COMPLETADA', finalState: 'COMPLETADA', requestSeq: 7
+  });
+  return true;
+});
+if (!successTaskPerf.taskTransition || successTaskPerf.taskTransition.taskCode !== 'ON-020' ||
+    successTaskPerf.taskTransition.expectedState !== 'PENDIENTE' ||
+    successTaskPerf.taskTransition.actualStateBefore !== 'PENDIENTE' ||
+    successTaskPerf.taskTransition.requestedState !== 'COMPLETADA' ||
+    successTaskPerf.taskTransition.finalState !== 'COMPLETADA' || successTaskPerf.taskTransition.requestSeq !== 7) {
+  throw new Error('Successful task PERF transition is incomplete or inconsistent');
+}
+
+function conflictTaskPerf(expectedState, actualState, requestedState, normalizationDifference) {
+  return runTaskPerfCase('task conflict', () => {
+    context.perfV18RegistrarConflictoTarea_({
+      taskCode: 'ON-020', expectedState, actualState, requestedState,
+      requestSeq: 8, normalizationDifference: !!normalizationDifference
+    });
+    throw new Error('fixture conflict');
+  }).taskConflict;
+}
+const repeatedTaskPerf = conflictTaskPerf('PENDIENTE', 'COMPLETADA', 'COMPLETADA');
+if (!repeatedTaskPerf || repeatedTaskPerf.expectedState !== 'PENDIENTE' ||
+    repeatedTaskPerf.actualState !== 'COMPLETADA' || repeatedTaskPerf.requestedState !== 'COMPLETADA' ||
+    !repeatedTaskPerf.targetChanged || !repeatedTaskPerf.alreadyAtRequestedState) {
+  throw new Error('Already-applied task conflict diagnostics are incorrect');
+}
+const enProcesoConflictPerf = conflictTaskPerf('EN_PROCESO', 'PENDIENTE', 'COMPLETADA');
+if (enProcesoConflictPerf.expectedState !== 'EN_PROCESO' || enProcesoConflictPerf.actualState !== 'PENDIENTE' ||
+    enProcesoConflictPerf.requestedState !== 'COMPLETADA' || enProcesoConflictPerf.alreadyAtRequestedState) {
+  throw new Error('Stale EN_PROCESO task conflict diagnostics are incorrect');
+}
+const startedConflictPerf = conflictTaskPerf('PENDIENTE', 'EN_PROCESO', 'COMPLETADA');
+if (startedConflictPerf.expectedState !== 'PENDIENTE' || startedConflictPerf.actualState !== 'EN_PROCESO' ||
+    startedConflictPerf.requestedState !== 'COMPLETADA' || startedConflictPerf.alreadyAtRequestedState) {
+  throw new Error('Stale PENDIENTE task conflict diagnostics are incorrect');
+}
+const normalizationConflictPerf = conflictTaskPerf('PENDIENTE', 'PENDIENTE ', 'COMPLETADA', true);
+if (!normalizationConflictPerf.normalizationDifference) {
+  throw new Error('Task conflict diagnostics omitted normalization differences');
+}
+
+context.PERF_DIAGNOSTICO_V18_HABILITADO_ = false;
+const silentBefore = perfLogLines.length;
+context.perfV18RegistrarTransicionTarea_({ taskCode: 'ON-020', expectedState: 'PENDIENTE' });
+context.perfV18RegistrarConflictoTarea_({ taskCode: 'ON-020', expectedState: 'PENDIENTE' });
+context.perfV18Ejecutar_('apiWebCambiarEstadoTarea', () => true);
+if (perfLogLines.length !== silentBefore) throw new Error('Disabled task diagnostics emitted extra logs');
+console.log('PASS task PERF transition/conflict values, duplicate signal, normalization signal, and silent disabled mode');

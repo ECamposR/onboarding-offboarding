@@ -652,214 +652,26 @@ function webPersonasActivas_(
 
 function apiWebBootstrap() {
 
-  const perfil =
-    authPerfil_();
-
-  const operaciones =
-    authOperacionesVisibles_(
-      perfil
-    );
-
-  const catalogos =
-    dbBuscar_(
-      'Catalogos',
-      {
-        activo: true
-      }
-    );
-
-  const departamentos =
-    catalogos
-      .filter(
-        c =>
-          c.tipo ===
-          'DEPARTAMENTO'
-      )
-      .map(
-        c => ({
-
-          codigo:
-            c.codigo,
-
-          nombre:
-            c.nombre
-
-        })
-      );
-
-  const puestos =
-    catalogos
-      .filter(
-        c =>
-          c.tipo ===
-          'PUESTO'
-      )
-      .map(
-        c => ({
-
-          codigo:
-            c.codigo,
-
-          nombre:
-            c.nombre,
-
-          departamento_id:
-            c.codigo_padre
-
-        })
-      );
-
-  const sistemas =
-    dbBuscar_(
-      'Sistemas',
-      {
-        activo: true
-      }
-    ).map(
-      s => ({
-
-        sistema_id:
-          s.sistema_id,
-
-        nombre:
-          s.nombre,
-
-        administracion:
-          s.administracion
-
-      })
-    );
-
-  const responsables = {};
-
-  operaciones.forEach(
-    op => {
-
-      responsables[
-        op.operacion_id
-      ] = {
-
-        RRHH:
-          webResponsables_(
-            op.operacion_id,
-            'RRHH'
-          ),
-
-        IT:
-          webResponsables_(
-            op.operacion_id,
-            'IT'
-          ),
-
-        GERENCIA:
-          webResponsables_(
-            op.operacion_id,
-            'GERENCIA'
-          )
-
-      };
-
-    }
+  return perfV18Ejecutar_(
+    'apiWebBootstrap',
+    () => apiWebBootstrapInternoV18_()
   );
 
-  const reglasVariables =
-    dbBuscar_(
-      'ReglasResponsables',
-      {
-        accion:
-          'SOLICITAR_BAJA_EXTERNA'
-      }
-    )
-      .filter(
-        r =>
-          r.seleccion_manual === true ||
-          r.rol_responsable ===
-            'VARIABLE'
-      )
-      .map(
-        r =>
-          r.operacion_id
-      );
+}
 
-  const puedeCrear =
-    operaciones.some(
-      op =>
-        webTieneRol_(
-          perfil,
-          'RRHH',
-          op.operacion_id
-        ) ||
-        webTieneRol_(
-          perfil,
-          'ADMIN',
-          op.operacion_id
-        )
-    );
 
-  return {
+function apiWebBootstrapInternoV18_() {
 
-    ok: true,
+  const ctx = ctxCrearV18_({
+    metricas: !!PERF_DIAGNOSTICO_V18_ACTUAL_
+  });
 
-    version:
-      WEB_VERSION,
-
-    usuario: {
-
-      email:
-        perfil.email,
-
-      nombre:
-        perfil.nombre,
-
-      roles:
-        perfil.roles,
-
-      permisos:
-        perfil.permisos,
-
-      admin_global:
-        webEsAdminGlobal_(
-          perfil
-        )
-
-    },
-
-    capacidades: {
-
-      crear_movimientos:
-        puedeCrear
-
-    },
-
-    operaciones:
-      operaciones,
-
-    departamentos:
-      departamentos,
-
-    puestos:
-      puestos,
-
-    sistemas:
-      sistemas,
-
-    responsables:
-      responsables,
-
-    operaciones_baja_variable:
-      reglasVariables,
-
-    personas_activas:
-      webPersonasActivas_(
-        perfil
-      ),
-
-    dashboard:
-      webDashboard_(
-        perfil
-      )
-
-  };
+  try {
+    const perfil = authPerfilContextoV18_(ctx);
+    return webBootstrapRespuestaV18_(ctx, perfil);
+  } finally {
+    perfV18AdjuntarMetricasDB_(ctx);
+  }
 
 }
 
@@ -872,24 +684,26 @@ function apiWebBootstrap() {
 
 function apiWebDashboard() {
 
-  const perfil =
-    authPerfil_();
+  return perfV18Ejecutar_(
+    'apiWebDashboard',
+    () => apiWebDashboardInternoV18_()
+  );
 
-  return {
+}
 
-    ok: true,
 
-    dashboard:
-      webDashboard_(
-        perfil
-      ),
+function apiWebDashboardInternoV18_() {
 
-    personas_activas:
-      webPersonasActivas_(
-        perfil
-      )
+  const ctx = ctxCrearV18_({
+    metricas: !!PERF_DIAGNOSTICO_V18_ACTUAL_
+  });
 
-  };
+  try {
+    const perfil = authPerfilContextoV18_(ctx);
+    return webDashboardRespuestaV18_(ctx, perfil);
+  } finally {
+    perfV18AdjuntarMetricasDB_(ctx);
+  }
 
 }
 
@@ -904,40 +718,39 @@ function apiWebDetalleMovimiento(
   movimientoId
 ) {
 
-  const movimiento =
-    tareaMovimiento_(
-      movimientoId
-    );
-
-  tareaExigirAccesoMovimiento_(
-    movimiento
+  return perfV18Ejecutar_(
+    'apiWebDetalleMovimiento',
+    () => apiWebDetalleMovimientoInternoV18_(movimientoId)
   );
 
-  if (
-    movimiento.tipo ===
-    'ONBOARDING'
-  ) {
+}
 
-    return apiDetalleOnboarding(
+
+function apiWebDetalleMovimientoInternoV18_(
+  movimientoId
+) {
+
+  const ctx = ctxCrearV18_({
+    metricas: !!PERF_DIAGNOSTICO_V18_ACTUAL_
+  });
+
+  try {
+    const movimiento = webExigirMovimientoContextoV18_(
+      ctx,
       movimientoId
     );
 
-  }
+    const perfil = authPerfilContextoV18_(ctx);
 
-  if (
-    movimiento.tipo ===
-    'OFFBOARDING'
-  ) {
-
-    return apiDetalleOffboarding(
-      movimientoId
+    return webDetalleMovimientoContextoV18_(
+      ctx,
+      movimiento,
+      movimientoId,
+      perfil
     );
-
+  } finally {
+    perfV18AdjuntarMetricasDB_(ctx);
   }
-
-  throw new Error(
-    'Tipo de movimiento desconocido.'
-  );
 
 }
 
@@ -951,25 +764,26 @@ function apiWebDetalleMovimiento(
 function apiWebCrearOnboarding(
   entrada
 ) {
-
-  const creado =
-    apiCrearOnboarding(
-      entrada
-    );
-
-  return {
-
-    ok: true,
-
-    creado:
-      creado,
-
-    detalle:
-      apiDetalleOnboarding(
-        creado.movimiento_id
-      )
-
-  };
+  return perfV18Ejecutar_('apiWebCrearOnboarding', medicion => {
+    const ctx = ctxCrearV18_({ metricas: !!medicion });
+    try {
+      if (!entrada || typeof entrada !== 'object' || Array.isArray(entrada)) {
+        throw new Error('Datos de onboarding inválidos.');
+      }
+      // El flujo legacy valida primero que la operación exista y esté activa,
+      // antes de construir el perfil y validar el permiso de creación.
+      const operacionId = movTexto_(entrada.operacion_id, 30);
+      const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', operacionId);
+      if (!operacion || operacion.activa !== true) {
+        throw new Error('Operación inexistente o inactiva.');
+      }
+      const perfil = authPerfilContextoV18_(ctx);
+      if (medicion) medicion.detailMs = 0;
+      return apiCrearOnboardingContextoV18_(ctx, entrada, perfil);
+    } finally {
+      if (medicion) perfV18AdjuntarMetricasDB_(ctx);
+    }
+  });
 
 }
 
@@ -1010,6 +824,24 @@ function apiWebCambiarEstadoTarea(
   entrada
 ) {
 
+  return perfV18Ejecutar_(
+    'apiWebCambiarEstadoTarea',
+    medicion => apiWebCambiarEstadoTareaInternoV18_(
+      entrada,
+      ctxCrearV18_({
+        metricas: !!medicion
+      })
+    )
+  );
+
+}
+
+
+function apiWebCambiarEstadoTareaInternoV18_(
+  entrada,
+  ctx
+) {
+
   if (
     !entrada ||
     !entrada.tarea_id
@@ -1021,60 +853,11 @@ function apiWebCambiarEstadoTarea(
 
   }
 
-  const tarea =
-    dbPorId_(
-      'Tareas',
-      'tarea_id',
-      entrada.tarea_id
-    );
-
-  if (!tarea) {
-
-    throw new Error(
-      'Tarea inexistente.'
-    );
-
+  try {
+    return tareaCambiarEstadoContextoV18_(ctx, entrada);
+  } finally {
+    perfV18AdjuntarMetricasDB_(ctx);
   }
-
-  const movimiento =
-    tareaMovimiento_(
-      tarea.movimiento_id
-    );
-
-  let resultado;
-
-  if (
-    movimiento.tipo ===
-    'OFFBOARDING'
-  ) {
-
-    resultado =
-      apiCambiarEstadoTareaOffboarding(
-        entrada
-      );
-
-  } else {
-
-    resultado =
-      apiCambiarEstadoTarea(
-        entrada
-      );
-
-  }
-
-  return {
-
-    ok: true,
-
-    resultado:
-      resultado,
-
-    detalle:
-      apiWebDetalleMovimiento(
-        movimiento.movimiento_id
-      )
-
-  };
 
 }
 
@@ -1290,26 +1073,93 @@ function apiWebAgregarObservacionMovimiento(
 function apiWebRegistrarTicket(
   entrada
 ) {
+  return perfV18Ejecutar_('apiWebRegistrarTicket', medicion => {
+    const valores = onbNormalizarEntradaTicketV18_(entrada);
+    const ctx = ctxCrearV18_({ metricas: !!medicion });
+    let lock = null;
+    let lockHeld = false;
+    try {
+      const perfil = authPerfilContextoV18_(ctx);
+      if (medicion) medicion.detailMs = 0;
+      lock = LockService.getScriptLock();
+      const marcaLock = perfV18FaseInicio_('lockWait');
+      let obtenido = false;
+      try {
+        obtenido = lock.tryLock(30000);
+      } finally {
+        perfV18FaseFin_(marcaLock, 'lockWaitMs');
+      }
+      if (!obtenido) throw new Error('El sistema está procesando otra operación.');
+      lockHeld = true;
 
-  const resultado =
-    apiRegistrarReferenciaTicket(
-      entrada
-    );
+      // Ambos snapshots mutables se cargan frescos dentro del único lock.
+      ctxLeerTablaV18_(ctx, 'Movimientos');
+      ctxLeerTablaV18_(ctx, 'Tareas');
+      const plan = onbPrepararReferenciaTicketContextoV18_(ctx, valores, perfil);
 
-  return {
+      const columnasAuditoria = plan.eventos.length
+        ? ctxCabecerasV18_(ctx, 'Auditoria')
+        : [];
+      let primeraFilaAuditoria = null;
+      let filasAuditoria = [];
+      if (plan.eventos.length) {
+        const hojaAuditoria = ctxHojaV18_(ctx, 'Auditoria');
+        const ultimaFila = hojaAuditoria.getLastRow();
+        primeraFilaAuditoria = Math.max(2, ultimaFila + 1);
+        ctxAsegurarFilasV18_(ctx, 'Auditoria', primeraFilaAuditoria + plan.eventos.length - 1);
+        filasAuditoria = plan.eventos.map(evento => columnasAuditoria.map(c => evento[c] == null ? '' : evento[c]));
+      }
 
-    ok: true,
+      if (medicion) {
+        medicion.ticketTasksUpdated = plan.tareasActualizadas.length;
+        medicion.ticketAuditEvents = plan.eventos.length;
+      }
+      perfV18Fase_('escritura', () => {
+        if (plan.movimientoActualizado) {
+          tareaEscribirFilaContextoV18_(ctx, 'Movimientos', plan.movimientoRowNumber, plan.movimientoActualizado);
+        }
+        onbEscribirFilasContinuasContextoV18_(ctx, 'Tareas', plan.tareasActualizadas);
+        if (plan.recalculo.personaActualizada) {
+          tareaEscribirFilaContextoV18_(ctx, 'Personas', plan.recalculo.personaFila.rowNumber, plan.recalculo.personaActualizada);
+        }
+        if (filasAuditoria.length) {
+          ctxEscribirRangoV18_(ctx, 'Auditoria', primeraFilaAuditoria, 1, filasAuditoria);
+        }
+      }, 'writesMs');
 
-    resultado:
-      resultado,
+      return {
+        ok: true,
+        resultado: {
+          ok: true,
+          referencia: plan.referencia,
+          movimiento: plan.movimiento
+        },
+        delta: plan.delta
+      };
+    } finally {
+      if (medicion) perfV18AdjuntarMetricasDB_(ctx);
+      if (lockHeld) lock.releaseLock();
+    }
+  });
 
-    detalle:
-      apiDetalleOnboarding(
-        entrada.movimiento_id
-      )
+}
 
+
+function onbNormalizarEntradaTicketV18_(entrada) {
+  if (!entrada || typeof entrada !== 'object' || Array.isArray(entrada)) {
+    throw new Error('Datos inválidos.');
+  }
+  const valores = {
+    movimiento_id: onbTexto_(entrada.movimiento_id, 100),
+    referencia: onbTexto_(entrada.referencia, 100),
+    ticket_referencia_esperada: entrada.ticket_referencia_esperada,
+    estado_esperado: entrada.estado_esperado,
+    tareas_esperadas: entrada.tareas_esperadas
   };
-
+  if (valores.referencia.length < 2) {
+    throw new Error('La referencia del ticket es obligatoria.');
+  }
+  return valores;
 }
 
 
@@ -1369,24 +1219,9 @@ function apiWebRegistrarEquipo(
   entrada
 ) {
 
-  const resultado =
-    apiRegistrarEquipoOnboarding(
-      entrada
-    );
-
-  return {
-
-    ok: true,
-
-    resultado:
-      resultado,
-
-    detalle:
-      apiDetalleOnboarding(
-        entrada.movimiento_id
-      )
-
-  };
+  return perfV18Ejecutar_('apiWebRegistrarEquipo', medicion =>
+    onbRegistrarEquipoContextoV18_(entrada, medicion)
+  );
 
 }
 

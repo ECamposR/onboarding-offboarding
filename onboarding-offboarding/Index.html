@@ -262,6 +262,11 @@
 
     }
 
+    .dashboard-welcome { align-items: center; margin-bottom: 18px; }
+    .dashboard-welcome h2 { margin: 0 0 3px; font-size: 23px; }
+    .dashboard-welcome p { font-size: 13px; }
+    .dashboard-overview { margin: 0; }
+
 
     .hero h2 {
 
@@ -431,11 +436,11 @@
       display: grid;
 
       grid-template-columns:
-        repeat(5, minmax(0, 1fr));
+        repeat(4, minmax(0, 1fr));
 
-      gap: 14px;
+      gap: 10px;
 
-      margin-bottom: 28px;
+      margin-bottom: 20px;
 
     }
 
@@ -451,9 +456,15 @@
       border-radius:
         var(--radius);
 
-      padding: 17px;
+      padding: 13px 15px;
 
     }
+
+    .stat-zero { opacity: .72; }
+    .stat-zero .stat-value { font-size: 23px; }
+    .dashboard-task-toggle { display: flex; justify-content: center; padding: 12px 0 2px; }
+    .dashboard-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px; }
+    .dashboard-empty strong { color: var(--text); }
 
 
     .stat-value {
@@ -689,6 +700,9 @@
         1px solid var(--border);
 
       cursor: pointer;
+      color: inherit;
+      text-decoration: none;
+      min-height: 68px;
 
     }
 
@@ -702,6 +716,10 @@
       background:
         var(--surface-soft);
     }
+
+    .compact-row:focus { outline: 3px solid var(--primary); outline-offset: 2px; position: relative; z-index: 1; }
+    .dashboard-urgency { display: inline-block; font-size: 12px; font-weight: 600; }
+    .dashboard-urgency.urgent { color: var(--danger); }
 
 
     .compact-main strong {
@@ -722,6 +740,38 @@
       font-size: 12px;
 
     }
+
+    .dashboard-layout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(270px, .8fr); gap: 18px; align-items: start; }
+    .dashboard-movements { min-width: 0; }
+    .dashboard-side { min-width: 0; }
+    .dashboard-side-panel { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 15px; }
+    .dashboard-side-panel h3 { margin: 0 0 4px; font-size: 17px; }
+    .dashboard-side-panel > p { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+    .dashboard-task-list { display: flex; flex-direction: column; }
+    .dashboard-task-row { display: block; padding: 11px 2px; border-top: 1px solid var(--border); color: inherit; text-decoration: none; min-width: 0; }
+    .dashboard-task-row:first-child { border-top: 0; }
+    .dashboard-task-row:hover strong { color: var(--primary); }
+    .dashboard-task-row:focus-visible, .movement-card:focus-visible, .dashboard-filter:focus-visible, .dashboard-search:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+    .dashboard-task-row strong { display: block; font-size: 13px; line-height: 1.4; }
+    .dashboard-task-row small { display: block; color: var(--muted); margin-top: 3px; }
+    .dashboard-task-toggle { padding-top: 10px; }
+    .dashboard-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+    .dashboard-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+    .dashboard-filter { min-height: 36px; border: 1px solid var(--border); border-radius: 999px; padding: 6px 10px; background: #fff; color: var(--text); font-size: 12px; }
+    .dashboard-filter[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .dashboard-search { min-height: 38px; width: min(100%, 245px); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+    .dashboard-section-head { align-items: flex-end; }
+    .movement-card { display: block; width: 100%; min-width: 0; text-align: left; color: inherit; font: inherit; background: #fff; cursor: pointer; }
+    .movement-card:hover { box-shadow: 0 5px 18px rgba(0,0,0,.07); }
+    .movement-card .card-title { font-size: 15px; }
+    .movement-card .card-subtitle { overflow-wrap: anywhere; }
+    .movement-card .movement-next { margin-top: 12px; font-size: 12px; line-height: 1.45; }
+    .movement-next strong { display: block; margin-bottom: 2px; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+    .movement-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 11px; }
+    .movement-temporal { color: var(--muted); font-size: 11px; margin-top: 8px; }
+    .movement-card.attention-card { border-left: 3px solid #d99a1a; }
+    .movement-card.blocked-card { border-left-color: var(--danger); }
+    .movement-card.ready-card { border-left-color: var(--success); }
 
 
     /* ======================================================
@@ -1313,6 +1363,20 @@
 
     }
 
+    .task-list-resolved[hidden] { display: none; }
+    .task-group-completed { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .task-count-summary { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+    .task-group-empty { padding: 12px; }
+    .task-resolved { background: #fbfcfd; border-color: #e4e7ec; }
+    .task-resolved .task-name { color: #475467; }
+    .task:focus { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+    .observation-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .observation-item { min-width: 0; border: 1px solid var(--border); border-radius: 9px; padding: 12px; background: #fff; }
+    .observation-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 7px; color: var(--muted); font-size: 12px; }
+    .observation-meta strong { color: var(--text); overflow-wrap: anywhere; }
+    .observation-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
+
 
     .task.mine {
 
@@ -1390,6 +1454,32 @@
 
     }
 
+    .workflow-guide {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--primary);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+      background: var(--surface-soft);
+    }
+
+    .workflow-guide h4 { margin: 0 0 5px; }
+    .workflow-guide p { margin: 4px 0 10px; color: var(--muted); }
+    .workflow-progress { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+    .workflow-progress span { border-radius: 999px; padding: 4px 9px; background: var(--surface); font-size: 11px; }
+    .workflow-progress .done { color: var(--success); }
+    .onboarding-task .task-code { opacity: .72; }
+    .task-more { position: relative; }
+    .task-more summary { cursor: pointer; list-style: none; }
+    .task-more summary::-webkit-details-marker { display: none; }
+    .task-more[open] { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .task-more-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    :where(button, input, select, summary):focus-visible {
+      outline: 3px solid var(--primary);
+      outline-offset: 2px;
+    }
+
 
     /* ======================================================
        ACCESS MATRIX
@@ -1433,6 +1523,32 @@
       flex-wrap: wrap;
 
     }
+
+    .access-stages {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .access-stage {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-soft);
+      padding: 12px;
+      min-width: 0;
+    }
+
+    .access-stage + .access-stage { position: relative; }
+    .access-stage h5 { margin: 0 0 4px; font-size: 14px; }
+    .access-stage p { margin: 0; color: var(--muted); font-size: 12px; }
+    .access-stage-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .access-stage-heading .btn { min-height: 40px; }
+    .access-stage-hint { margin-top: 8px !important; }
+    .access-waiting { color: var(--muted); font-weight: 600; }
+    .access-select { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; cursor: pointer; font-size: 10px; }
+    .access-select input { width: 18px; height: 18px; }
+    .access-action-available { color: var(--primary); font-size: 20px; font-weight: 700; }
 
 
     .access-list {
@@ -1763,6 +1879,10 @@
 
       }
 
+      .dashboard-layout { grid-template-columns: minmax(0, 1.5fr) minmax(245px, .9fr); gap: 12px; }
+      .dashboard-controls { justify-content: flex-start; }
+      .dashboard-section-head { align-items: flex-start; flex-direction: column; }
+
 
       .detail-summary {
 
@@ -1818,6 +1938,17 @@
           20px 14px 50px;
       }
 
+      .dashboard-welcome { align-items: flex-start; gap: 12px; }
+      .dashboard-welcome h2 { font-size: 21px; }
+      .dashboard-layout { grid-template-columns: 1fr; }
+      .dashboard-side { grid-row: auto; }
+      .dashboard-section-head { align-items: flex-start; flex-direction: column; }
+      .dashboard-controls { width: 100%; flex-direction: column; align-items: stretch; }
+      .dashboard-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dashboard-filter { min-height: 42px; }
+      .dashboard-search { width: 100%; min-height: 44px; }
+      .movement-card { padding: 14px; }
+
 
       .form-grid {
         grid-template-columns:
@@ -1861,7 +1992,7 @@
       .access-row {
 
         grid-template-columns:
-          54px 1fr 95px 65px;
+          36px minmax(100px, 1fr) 76px 36px;
 
         gap: 6px;
 
@@ -1869,6 +2000,13 @@
           9px 8px;
 
       }
+
+      .access-stages { grid-template-columns: 1fr; }
+      .access-toolbar { align-items: stretch; }
+      .access-toolbar > .btn { width: 100%; min-height: 44px; }
+      .access-stage-heading { align-items: stretch; }
+      .access-stage-heading > .btn { width: 100%; min-height: 46px; }
+      .access-select { justify-content: center; width: 36px; }
 
     }
 
@@ -1942,18 +2080,13 @@
 
   <main>
 
-    <section class="hero">
+    <section class="hero dashboard-welcome">
 
       <div>
 
-        <h2>
-          Movimientos de personal
-        </h2>
+        <h2 id="dashboardGreeting">Hola</h2>
 
-        <p>
-          Altas, bajas y tareas pendientes
-          de las operaciones autorizadas.
-        </p>
+        <p id="dashboardOverview" class="dashboard-overview"></p>
 
       </div>
 
@@ -1991,88 +2124,42 @@
 
     <section class="section">
 
-      <div class="section-header">
+      <div class="section-header dashboard-section-head">
 
         <div>
 
           <h3>
-            Mis tareas
+            Movimientos en curso
           </h3>
 
           <p>
-            Acciones pendientes asignadas
-            directamente a tu usuario.
-          </p>
-
-        </div>
-
-      </div>
-
-      <div id="myTasks">
-      </div>
-
-    </section>
-
-
-    <section class="section">
-
-      <div class="section-header">
-
-        <div>
-
-          <h3>
-            Movimientos abiertos
-          </h3>
-
-          <p>
-            Onboardings y offboardings
-            actualmente en proceso.
+            Personas y procesos en las operaciones autorizadas.
           </p>
 
         </div>
 
 
-        <div class="filters">
-
-          <select
-            id="filterOperation"
-            class="filter"
-          >
-
-            <option value="">
-              Todas las operaciones
-            </option>
-
-          </select>
-
-
-          <select
-            id="filterType"
-            class="filter"
-          >
-
-            <option value="">
-              Todos
-            </option>
-
-            <option value="ONBOARDING">
-              Onboarding
-            </option>
-
-            <option value="OFFBOARDING">
-              Offboarding
-            </option>
-
-          </select>
-
+        <div class="dashboard-controls">
+          <div id="dashboardFilters" class="dashboard-filters" role="group" aria-label="Filtrar movimientos">
+            <button type="button" class="dashboard-filter" data-dashboard-filter="ALL" aria-pressed="true">Todos</button>
+            <button type="button" class="dashboard-filter" data-dashboard-filter="ONBOARDING" aria-pressed="false">Ingresos</button>
+            <button type="button" class="dashboard-filter" data-dashboard-filter="OFFBOARDING" aria-pressed="false">Bajas</button>
+            <button type="button" class="dashboard-filter" data-dashboard-filter="ATTENTION" aria-pressed="false">Con atención</button>
+          </div>
+          <input id="dashboardSearch" class="dashboard-search" type="search" autocomplete="off" aria-label="Buscar por persona, código u operación" placeholder="Buscar persona, código u operación">
         </div>
 
       </div>
 
-      <div
-        id="movements"
-        class="grid"
-      >
+      <div class="dashboard-layout">
+        <div id="movements" class="grid dashboard-movements"></div>
+        <aside class="dashboard-side" aria-labelledby="attentionPanelTitle">
+          <section class="dashboard-side-panel">
+            <h3 id="attentionPanelTitle">Tu atención ahora</h3>
+            <p>Tareas asignadas ordenadas por urgencia.</p>
+            <div id="myTasks"></div>
+          </section>
+        </aside>
       </div>
 
     </section>
@@ -2111,14 +2198,30 @@
     activeDetailTab:
       'summary',
 
-    filtroOperacion: '',
+    dashboardFilter: 'ALL',
 
-    filtroTipo: '',
+    dashboardSearch: '',
 
     dashboardDirty:
-      false
+      false,
+
+    dashboardTasksExpanded:
+      false,
+
+    completedTasksExpandedMovementId:
+      '',
+
+    dashboardTaskFocusId:
+      '',
+
+    taskMutationPending:
+      null
 
   };
+
+  let accessSelectionModeMovementId = '';
+  let accessBatchBusy = false;
+  let taskActionSeq = 0;
 
 
   /* ==========================================================
@@ -2420,6 +2523,82 @@
 
     );
 
+  }
+
+
+  function taskPresentationGroupsV18_(tasks) {
+    const compare = (left, right) => left < right ? -1 : (left > right ? 1 : 0);
+    const dateKey = task => String(task.fecha_limite || '9999-99-99');
+    const tieBreak = (left, right) =>
+      compare(String(left.codigo_catalogo || ''), String(right.codigo_catalogo || '')) ||
+      compare(String(left.tarea_id || ''), String(right.tarea_id || ''));
+    const activeRank = { BLOQUEADA: 0, EN_PROCESO: 1, PENDIENTE: 2 };
+    const source = (tasks || []).slice();
+    const active = source.filter(task => !['COMPLETADA', 'NO_APLICA'].includes(task.estado));
+    const resolved = source.filter(task => ['COMPLETADA', 'NO_APLICA'].includes(task.estado));
+    active.sort((a, b) => (activeRank[a.estado] == null ? 3 : activeRank[a.estado]) -
+      (activeRank[b.estado] == null ? 3 : activeRank[b.estado]) ||
+      compare(dateKey(a), dateKey(b)) || tieBreak(a, b));
+    resolved.sort((a, b) => compare(dateKey(a), dateKey(b)) || tieBreak(a, b));
+    return { active, resolved };
+  }
+
+
+  function observationHistoryV18_(value) {
+    const lines = String(value || '').split(/\r?\n/);
+    const entries = [];
+    let current = null;
+    lines.forEach(line => {
+      const match = line.match(/^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})\]\s+([^:]+):\s?(.*)$/);
+      if (match) {
+        current = { date: match[1], time: match[2], author: match[3].trim(), text: match[4] };
+        entries.push(current);
+      } else if (current) {
+        current.text += (current.text ? '\n' : '') + line;
+      } else if (line.trim()) {
+        current = { date: '', time: '', author: '', text: line };
+        entries.push(current);
+      }
+    });
+    return entries.filter(entry => entry.text.trim()).reverse();
+  }
+
+
+  function observationDateLabelV18_(entry) {
+    if (!entry || !entry.date) return '';
+    const parts = entry.date.split('-');
+    return parts.length === 3 ? parts[2] + '/' + parts[1] + '/' + parts[0] + (entry.time ? ' · ' + entry.time : '') : entry.date;
+  }
+
+
+  function accessWorkflowV18_(items, permissions) {
+    const email = String(permissions.email || '').trim().toLowerCase();
+    const receivePending = [];
+    const receiveEligible = [];
+    const enablePending = [];
+    const enableEligible = [];
+    let receivedCount = 0;
+    let enabledCount = 0;
+    (items || []).forEach(item => {
+      const systemId = item.systemId;
+      const task = item.task;
+      const access = item.access;
+      if (access && ['REPORTADO', 'HABILITADO'].includes(access.estado)) receivedCount++;
+      if (access && access.estado === 'HABILITADO') enabledCount++;
+      const taskPending = task && !['COMPLETADA', 'NO_APLICA'].includes(task.estado);
+      if (taskPending) {
+        receivePending.push(systemId);
+        if (permissions.canReceiveRole &&
+            (permissions.adminGlobal || String(task.responsable_email || '').trim().toLowerCase() === email)) {
+          receiveEligible.push(systemId);
+        }
+      }
+      if (access && access.estado !== 'HABILITADO') {
+        enablePending.push(systemId);
+        if (permissions.canEnableRole) enableEligible.push(systemId);
+      }
+    });
+    return { receivedCount, enabledCount, receivePending, receiveEligible, enablePending, enableEligible };
   }
 
 
@@ -2933,60 +3112,17 @@
   function applyAccessReceiptDelta(
     response
   ) {
-
-    response.cambios
-      .forEach(
-        change => {
-
-          const access =
-            ensureLocalAccess(
-              change.sistema_id
-            );
-
-
-          /**
-           * Nunca degradar HABILITADO
-           * a REPORTADO en memoria.
-           */
-          if (
-            access.estado !==
-            'HABILITADO'
-          ) {
-
-            access.estado =
-              'REPORTADO';
-
-          }
-
-
-          access.confirmado_por =
-            currentUserEmail();
-
-
-          const task =
-            credentialTaskForSystem(
-              change.sistema_id
-            );
-
-
-          if (task) {
-
-            task.estado =
-              'COMPLETADA';
-
-            task.motivo_bloqueo =
-              '';
-
-            task.completado_por =
-              currentUserEmail();
-
-          }
-
-        }
-      );
-
-
-    recalculateLocalSummary();
+    const delta = response.delta || {};
+    (delta.accesos || []).forEach(accessDelta => {
+      Object.assign(ensureLocalAccess(accessDelta.sistema_id), accessDelta);
+    });
+    (delta.tareas || []).forEach(taskDelta => {
+      const local = (STATE.detalle.tareas || []).find(t => t.tarea_id === taskDelta.tarea_id);
+      if (local) Object.assign(local, taskDelta);
+    });
+    if (delta.resumen) STATE.detalle.resumen = delta.resumen;
+    if (delta.movimiento) Object.assign(STATE.detalle.movimiento, delta.movimiento);
+    if (delta.persona && STATE.detalle.persona) Object.assign(STATE.detalle.persona, delta.persona);
 
   }
 
@@ -2994,26 +3130,10 @@
   function applyAccessEnableDelta(
     response
   ) {
-
-    response.cambios
-      .forEach(
-        change => {
-
-          const access =
-            ensureLocalAccess(
-              change.sistema_id
-            );
-
-
-          access.estado =
-            'HABILITADO';
-
-
-          access.confirmado_por =
-            currentUserEmail();
-
-        }
-      );
+    const delta = response.delta || {};
+    (delta.accesos || []).forEach(accessDelta => {
+      Object.assign(ensureLocalAccess(accessDelta.sistema_id), accessDelta);
+    });
 
   }
 
@@ -3110,10 +3230,10 @@
         'Se resuelve al registrar la solicitud.',
 
       ACCESS_RECEIPT:
-        'Se resuelve desde Accesos.',
+        'Se completa al confirmar la recepción en Accesos.',
 
       EQUIPMENT:
-        'Se resuelve al registrar el equipo.',
+        'Se completa al registrar el equipo en Activos.',
 
       OFF_EXTERNAL_REQUEST:
         'Se resuelve al registrar la solicitud de baja.',
@@ -3133,6 +3253,127 @@
     return map[type] ||
       '';
 
+  }
+
+
+  function onboardingGuideV18_(detail, user) {
+    const movement = detail.movimiento || {};
+    const tasks = detail.tareas || [];
+    const accesses = detail.accesos || [];
+    const email = String(user.email || '').toLowerCase();
+    const admin = user.admin === true;
+    const roles = user.roles || [];
+    const canRole = role => admin || roles.includes(role);
+    const canTask = task => admin || String(task.responsable_email || '').toLowerCase() === email;
+    const taskByCode = code => tasks.find(task => task.codigo_catalogo === code);
+    const resolved = task => task && ['COMPLETADA', 'NO_APLICA'].includes(task.estado);
+    const ticketTasks = tasks.filter(task => task.codigo_catalogo === 'ON-003' || task.codigo_catalogo === 'ON-004');
+    const ticketTask = ticketTasks.find(canTask) || ticketTasks[0];
+    const ticketDone = !!movement.ticket_referencia;
+    const credentialTasks = tasks.filter(task => task.categoria === 'CREDENCIALES' && task.sistema_id &&
+      (/^ON-005-/.test(task.codigo_catalogo || '') || /^ON-030-/.test(task.codigo_catalogo || '')));
+    const pendingReceipt = credentialTasks.filter(task => !resolved(task));
+    const enabledCount = accesses.filter(access => access.estado === 'HABILITADO').length;
+    const accessSystems = new Set(credentialTasks.map(task => task.sistema_id));
+    const pendingEnable = [...accessSystems].filter(systemId => {
+      const access = accesses.find(item => item.sistema_id === systemId);
+      return access && access.estado !== 'HABILITADO';
+    });
+    const equipmentTask = taskByCode('ON-011');
+    const equipmentAssigned = (detail.activos || []).some(asset =>
+      asset.estado === 'ASIGNADO' && ['LAPTOP', 'ESCRITORIO'].includes(asset.tipo_activo));
+    const manualPending = tasks.find(task => !resolved(task) && !structuredTaskType(task));
+    const firstPendingOperational = tasks.find(task => !resolved(task) &&
+      task.codigo_catalogo !== 'ON-003' && task.codigo_catalogo !== 'ON-004' &&
+      !/^ON-005-|^ON-030-/.test(task.codigo_catalogo || ''));
+    const manualMine = manualPending && canTask(manualPending);
+    const waitingRole = task => {
+      const role = task && task.responsable_rol;
+      return ({ RRHH: 'RR. HH.', IT: 'IT', GERENCIA: 'Gerencia', ASIGNAR_EQUIPO: 'asignación de equipo' })[role] ||
+        (task && task.responsable_email) || 'la persona responsable';
+    };
+    const progress = [
+      { label: 'Solicitud', done: ticketDone, detail: ticketDone ? 'Registrada' : 'Pendiente' },
+      { label: 'Recepción de accesos', done: pendingReceipt.length === 0, detail: `${credentialTasks.length - pendingReceipt.length} de ${credentialTasks.length}` },
+      { label: 'Habilitación', done: pendingEnable.length === 0, detail: `${enabledCount} de ${accessSystems.size}` },
+      { label: 'Equipo', done: !!resolved(equipmentTask) || equipmentAssigned, detail: equipmentAssigned ? 'Asignado' : (resolved(equipmentTask) ? 'Resuelto' : 'Pendiente') },
+      { label: 'Preparación', done: tasks.filter(task => !structuredTaskType(task) && task.codigo_catalogo !== 'ON-011' && task.codigo_catalogo !== 'ON-012').every(resolved), detail: `${tasks.filter(task => !structuredTaskType(task) && !resolved(task) && task.codigo_catalogo !== 'ON-011' && task.codigo_catalogo !== 'ON-012').length} pendientes` }
+    ];
+
+    if (movement.estado === 'COMPLETADO') {
+      return { title: 'Onboarding completado', message: 'Todas las tareas obligatorias están resueltas.', destination: '', focus: '', progress };
+    }
+    if (!ticketDone) {
+      return ticketTasks.some(canTask)
+        ? { title: 'Registrar la solicitud de usuarios y credenciales', message: 'Guardá la referencia del ticket para continuar.', action: 'Registrar ticket', destination: 'summary', focus: 'ticketReference', progress }
+        : { title: 'En espera de ' + waitingRole(ticketTask), message: 'La persona responsable debe registrar la solicitud.', destination: '', focus: '', progress };
+    }
+    if (pendingReceipt.length) {
+      return (admin || pendingReceipt.some(canTask)) && canRole('RRHH')
+        ? { title: 'Confirmar la recepción de accesos', message: `${credentialTasks.length - pendingReceipt.length} de ${credentialTasks.length} recibidos.`, action: 'Gestionar accesos', destination: 'resources', focus: 'access-section', progress }
+        : { title: 'En espera de RR. HH.', message: `${credentialTasks.length - pendingReceipt.length} de ${credentialTasks.length} accesos recibidos.`, destination: '', focus: '', progress };
+    }
+    if (pendingEnable.length) {
+      return canRole('IT')
+        ? { title: 'Habilitar los accesos recibidos', message: `${enabledCount} de ${accessSystems.size} habilitados.`, action: 'Gestionar accesos', destination: 'resources', focus: 'access-section', progress }
+        : { title: 'En espera de IT', message: `${enabledCount} de ${accessSystems.size} accesos habilitados.`, destination: '', focus: '', progress };
+    }
+    if (equipmentTask && firstPendingOperational && firstPendingOperational.codigo_catalogo === 'ON-011' &&
+        !resolved(equipmentTask) && !equipmentAssigned) {
+      return canRole('IT') && canTask(equipmentTask)
+        ? { title: 'Registrar el equipo asignado', message: 'La tarea de equipo se resuelve desde la sección de activos.', action: 'Gestionar equipo', destination: 'resources', focus: 'equipment-section', progress }
+        : { title: 'En espera de asignación de equipo', message: 'IT debe registrar el equipo asignado.', destination: '', focus: '', progress };
+    }
+    if (manualPending) {
+      return manualMine
+        ? { title: 'Completar tareas pendientes', message: `${tasks.filter(task => !resolved(task) && !structuredTaskType(task)).length} tareas manuales requieren atención.`, action: 'Ver tareas', destination: 'tasks', focus: '', progress }
+        : { title: 'En espera de ' + waitingRole(manualPending), message: manualPending.descripcion || 'La persona responsable debe continuar.', destination: '', focus: '', progress };
+    }
+    const linked = tasks.find(task => !resolved(task) && structuredTaskType(task));
+    if (linked) {
+      const type = structuredTaskType(linked);
+      const destination = type === 'EQUIPMENT' ? 'resources' : (type === 'ACCESS_RECEIPT' ? 'resources' : 'summary');
+      return { title: 'Continuar: ' + (linked.descripcion || 'acción pendiente'), message: structuredTaskMessage(type), action: type === 'EQUIPMENT' ? 'Gestionar equipo' : (type === 'ACCESS_RECEIPT' ? 'Gestionar accesos' : 'Ir a la solicitud'), destination, focus: type === 'EQUIPMENT' ? 'equipment-section' : (type === 'ACCESS_RECEIPT' ? 'access-section' : 'ticketReference'), progress };
+    }
+    return { title: 'Revisar el avance del onboarding', message: 'El movimiento sigue abierto y no hay una acción local pendiente.', action: 'Ver tareas', destination: 'tasks', focus: '', progress };
+  }
+
+
+  function onboardingTaskActionsV18_(task) {
+    const actions = [];
+    if (task.estado === 'PENDIENTE') actions.push({ state: 'EN_PROCESO', label: 'Iniciar' });
+    if (!isResolved(task.estado)) {
+      if (task.estado !== 'BLOQUEADA') actions.push({ state: 'BLOQUEADA', label: 'Bloquear' });
+      actions.push({ state: 'NO_APLICA', label: 'No aplica' });
+    } else {
+      actions.push({ state: 'PENDIENTE', label: 'Reabrir' });
+    }
+    return actions;
+  }
+
+
+  function renderWorkflowGuideV18_(detail) {
+    const movement = detail.movimiento;
+    const guide = onboardingGuideV18_(detail, {
+      email: currentUserEmail(),
+      admin: isAdmin(),
+      roles: ['RRHH', 'IT', 'GERENCIA'].filter(role => hasRole(role, movement.operacion_id))
+    });
+    const progress = guide.progress.map(step =>
+      '<span class="' + (step.done ? 'done' : '') + '">' +
+        (step.done ? '✓ ' : '') + esc(step.label) + ': ' + esc(step.detail) +
+      '</span>'
+    ).join('');
+    const action = guide.action
+      ? '<button type="button" class="btn btn-primary" data-workflow-go="' +
+        esc(guide.destination) + '" data-workflow-focus="' + esc(guide.focus || '') + '">' +
+        esc(guide.action) + '</button>'
+      : '';
+    return '<section class="workflow-guide" aria-live="polite" aria-label="Siguiente paso">' +
+      '<h4>' + (movement.estado === 'COMPLETADO' ? '✓ ' : '') + esc(guide.title) + '</h4>' +
+      '<p>' + esc(guide.message) + '</p>' + action +
+      '<div class="workflow-progress" aria-label="Progreso del onboarding">' + progress + '</div>' +
+      '</section>';
   }
 
 
@@ -3207,7 +3448,7 @@
         'appVersion'
       )
       .textContent =
-        'Web App v1.7.3';
+        'Web App v1.8.0';
 
 
     document
@@ -3261,39 +3502,6 @@
     }
 
 
-    const opSelect =
-      document.getElementById(
-        'filterOperation'
-      );
-
-
-    STATE.bootstrap
-      .operaciones
-      .forEach(
-        operation => {
-
-          opSelect
-            .insertAdjacentHTML(
-
-              'beforeend',
-
-              '<option value="' +
-                esc(
-                  operation.operacion_id
-                ) +
-              '">' +
-
-                esc(
-                  operation.nombre
-                ) +
-
-              '</option>'
-
-            );
-
-        }
-      );
-
   }
 
 
@@ -3309,43 +3517,134 @@
 
     renderMovements();
 
+    const name = String(STATE.bootstrap.usuario.nombre || STATE.bootstrap.usuario.email || '').trim();
+    document.getElementById('dashboardGreeting').textContent = 'Hola' + (name ? ', ' + name.split(/\s+/)[0] : '');
+
+  }
+
+
+  function dashboardTaskPriorityV18_(tasks, todayISO) {
+    const today = String(todayISO || '');
+    const compareText = (left, right) => left < right ? -1 : (left > right ? 1 : 0);
+    return (tasks || []).map(task => {
+      const dueCandidate = String(task.fecha_limite || '').slice(0, 10);
+      const due = /^\d{4}-\d{2}-\d{2}$/.test(dueCandidate) && Number.isFinite(Date.parse(dueCandidate + 'T00:00:00Z'))
+        ? dueCandidate
+        : '';
+      let days = null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(due) && /^\d{4}-\d{2}-\d{2}$/.test(today)) {
+        days = Math.round((Date.parse(due + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+      }
+      const blocked = task.estado === 'BLOQUEADA';
+      const rank = blocked ? 0 : (days !== null && days < 0 ? 1 : (days === 0 ? 2 : (days !== null ? 3 : 4)));
+      const urgency = days === null
+        ? (due ? formatDate(due) : (blocked ? 'Bloqueada' : 'Sin fecha'))
+        : days < 0
+          ? 'Vencida · ' + Math.abs(days) + (Math.abs(days) === 1 ? ' día' : ' días')
+          : days === 0
+            ? 'Hoy'
+            : days === 1
+              ? 'Mañana'
+              : formatDate(due);
+      return { task, rank, days, due, urgency };
+    }).sort((a, b) =>
+      a.rank - b.rank ||
+      ((a.due || '9999-99-99').localeCompare(b.due || '9999-99-99')) ||
+      compareText(String(a.task.codigo_movimiento || ''), String(b.task.codigo_movimiento || '')) ||
+      compareText(String(a.task.codigo_tarea || ''), String(b.task.codigo_tarea || '')) ||
+      compareText(String(a.task.tarea_id || ''), String(b.task.tarea_id || ''))
+    );
+  }
+
+
+  function dashboardVisibleTasksV18_(prioritized, expanded, limit) {
+    const entries = prioritized || [];
+    return expanded ? entries : entries.slice(0, limit || 5);
+  }
+
+
+  function dashboardTodayISO_() {
+    const now = new Date();
+    return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+  }
+
+
+  function dashboardMovementNeedsAttentionV18_(movement, assignedTasks, todayISO) {
+    if (Number(movement.bloqueadas || 0) > 0) return true;
+    if ((assignedTasks || []).some(entry => entry.rank <= 2)) return true;
+    const effective = String(movement.fecha_efectiva || '').slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(effective) && effective < String(todayISO || '');
+  }
+
+
+  function dashboardAttentionMovementIdsV18_(movements, tasks, todayISO) {
+    const prioritized = dashboardTaskPriorityV18_(tasks || [], todayISO);
+    return (movements || []).filter(movement =>
+      dashboardMovementNeedsAttentionV18_(
+        movement,
+        prioritized.filter(entry => entry.task.movimiento_id === movement.movimiento_id),
+        todayISO
+      )
+    ).map(movement => movement.movimiento_id);
+  }
+
+
+  function dashboardFilterMovementsV18_(movements, filter, attentionIds, query, operationNames) {
+    const attention = new Set(attentionIds || []);
+    const term = String(query || '').trim().toLocaleLowerCase();
+    return (movements || []).filter(movement => {
+      if (filter === 'ONBOARDING' && movement.tipo !== 'ONBOARDING') return false;
+      if (filter === 'OFFBOARDING' && movement.tipo !== 'OFFBOARDING') return false;
+      if (filter === 'ATTENTION' && !attention.has(movement.movimiento_id)) return false;
+      if (!term) return true;
+      const operation = operationNames && operationNames[movement.operacion_id] || movement.operacion_id || '';
+      return [movement.persona, movement.codigo, operation].some(value => String(value || '').toLocaleLowerCase().includes(term));
+    });
+  }
+
+
+  function dashboardMovementNextStepV18_(movement, taskEntries) {
+    const first = taskEntries && taskEntries[0];
+    if (first && first.task.estado === 'BLOQUEADA') return { label: 'Bloqueado por', text: first.task.descripcion };
+    if (first) return { label: 'Siguiente paso', text: first.task.descripcion };
+    if (Number(movement.bloqueadas || 0) > 0) return { label: 'Bloqueado', text: 'Una tarea requiere resolución.' };
+    if (movement.estado === 'LISTO_PARA_INGRESO') return { label: 'Listo', text: 'Listo para ingreso · pendiente de fecha efectiva.' };
+    if (Number(movement.progreso || 0) >= 100) return { label: 'Listo', text: 'Pendiente de la fecha efectiva.' };
+    return { label: 'Siguiente paso', text: movement.estado_etiqueta || 'Continuar el proceso.' };
+  }
+
+
+  function dashboardTemporalLabelV18_(movement, todayISO) {
+    const effective = String(movement.fecha_efectiva || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(effective)) return 'Sin fecha efectiva';
+    const days = Math.round((Date.parse(effective + 'T00:00:00Z') - Date.parse(String(todayISO) + 'T00:00:00Z')) / 86400000);
+    if (days < 0) return 'Fecha efectiva vencida';
+    if (days === 0) return 'Hoy';
+    if (days === 1) return 'Mañana';
+    return 'En ' + days + ' días';
+  }
+
+
+  function dashboardAttentionVisibleV18_(prioritized, expanded, limit) {
+    return dashboardVisibleTasksV18_(prioritized, expanded, limit || 3);
+  }
+
+
+  function dashboardCatalogNameV18_(items, code) {
+    const item = (items || []).find(entry => entry.codigo === code);
+    return item ? item.nombre : '';
   }
 
 
   function renderStats() {
 
-    const summary =
-      STATE.dashboard
-        .resumen;
-
-
+    const movements = STATE.dashboard.movimientos || [];
+    const attentionIds = dashboardAttentionMovementIdsV18_(movements, STATE.dashboard.mis_tareas || [], dashboardTodayISO_());
     const values = [
-
-      [
-        summary.movimientos_abiertos,
-        'Movimientos abiertos'
-      ],
-
-      [
-        summary.mis_tareas_pendientes,
-        'Mis tareas'
-      ],
-
-      [
-        summary.bloqueadas,
-        'Tareas bloqueadas'
-      ],
-
-      [
-        summary.onboardings,
-        'Onboardings'
-      ],
-
-      [
-        summary.offboardings,
-        'Offboardings'
-      ]
-
+      [movements.length, 'En proceso'],
+      [movements.filter(m => m.tipo === 'ONBOARDING').length, 'Ingresos'],
+      [movements.filter(m => m.tipo === 'OFFBOARDING').length, 'Bajas'],
+      [attentionIds.length, 'Requieren atención']
     ];
 
 
@@ -3358,7 +3657,7 @@
           .map(
             item =>
 
-              '<div class="stat">' +
+              '<div class="stat ' + (Number(item[0]) === 0 ? 'stat-zero' : '') + '">' +
 
                 '<div class="stat-value">' +
                   esc(
@@ -3377,6 +3676,9 @@
           )
           .join('');
 
+    document.getElementById('dashboardOverview').textContent =
+      movements.length + ' movimientos activos · ' + attentionIds.length + ' requieren atención';
+
   }
 
 
@@ -3388,9 +3690,8 @@
       );
 
 
-    const tasks =
-      STATE.dashboard
-        .mis_tareas;
+    const prioritized = dashboardTaskPriorityV18_(STATE.dashboard.mis_tareas || [], dashboardTodayISO_());
+    const tasks = dashboardAttentionVisibleV18_(prioritized, STATE.dashboardTasksExpanded, 3);
 
 
     if (
@@ -3399,9 +3700,7 @@
 
       root.innerHTML =
 
-        '<div class="empty">' +
-          'No tenés tareas pendientes asignadas.' +
-        '</div>';
+        '<div class="empty dashboard-empty"><strong>Sin tareas asignadas</strong><span>No tenés tareas pendientes a tu cargo.</span></div>';
 
       return;
 
@@ -3410,83 +3709,46 @@
 
     root.innerHTML =
 
-      '<div class="compact-list">' +
+      '<div class="dashboard-task-list">' +
 
         tasks
           .map(
-            task =>
-
-              '<div ' +
-                'class="compact-row" ' +
+            entry => {
+              const task = entry.task;
+              const detail = [task.descripcion, task.persona, operationName(task.operacion_id), task.codigo_movimiento, task.estado, entry.urgency].filter(Boolean).join('. ');
+              return '<a href="#" ' +
+                'class="dashboard-task-row" ' +
+                'aria-label="' + esc(detail) + '" ' +
                 'data-open-movement="' +
                   esc(
                     task.movimiento_id
                   ) +
-              '">' +
+                '" data-open-task-id="' + esc(task.tarea_id) + '">' +
 
-                '<div class="compact-main">' +
-
-                  '<strong>' +
+                '<strong>' +
                     esc(
                       task.descripcion
                     ) +
                   '</strong>' +
 
-                  '<small>' +
+                '<small>' +
                     esc(
-                      task.codigo_movimiento
+                      task.persona + ' · ' + task.codigo_movimiento
                     ) +
                   '</small>' +
+                '<small class="dashboard-urgency ' + (entry.rank <= 2 ? 'urgent' : '') + '">' + esc(entry.urgency) + '</small>' +
 
-                '</div>' +
-
-                '<div class="compact-cell">' +
-
-                  esc(
-                    task.persona
-                  ) +
-
-                  '<br>' +
-
-                  esc(
-                    operationName(
-                      task.operacion_id
-                    )
-                  ) +
-
-                '</div>' +
-
-                '<div class="compact-cell">' +
-
-                  (
-                    task.fecha_limite
-
-                      ? 'Vence ' +
-                        esc(
-                          formatDate(
-                            task.fecha_limite
-                          )
-                        )
-
-                      : 'Sin fecha'
-                  ) +
-
-                '</div>' +
-
-                '<div>' +
-
-                  statusBadge(
-                    task.estado
-                  ) +
-
-                '</div>' +
-
-              '</div>'
+              '</a>';
+            }
 
           )
           .join('') +
 
-      '</div>';
+      '</div>' +
+      (prioritized.length > 3
+        ? '<div class="dashboard-task-toggle"><button type="button" class="btn btn-secondary" data-toggle-all-dashboard-tasks aria-expanded="' + STATE.dashboardTasksExpanded + '">' +
+          (STATE.dashboardTasksExpanded ? 'Mostrar menos' : 'Ver todas las tareas (' + prioritized.length + ')') + '</button></div>'
+        : '');
 
   }
 
@@ -3499,38 +3761,22 @@
       );
 
 
-    let movements =
-      STATE.dashboard
-        .movimientos
-        .slice();
-
-
-    if (
-      STATE.filtroOperacion
-    ) {
-
-      movements =
-        movements.filter(
-          movement =>
-            movement.operacion_id ===
-            STATE.filtroOperacion
-        );
-
-    }
-
-
-    if (
-      STATE.filtroTipo
-    ) {
-
-      movements =
-        movements.filter(
-          movement =>
-            movement.tipo ===
-            STATE.filtroTipo
-        );
-
-    }
+    const allMovements = STATE.dashboard.movimientos || [];
+    const today = dashboardTodayISO_();
+    const tasks = dashboardTaskPriorityV18_(STATE.dashboard.mis_tareas || [], today);
+    const attentionIds = dashboardAttentionMovementIdsV18_(allMovements, STATE.dashboard.mis_tareas || [], today);
+    const operationNames = Object.fromEntries((STATE.bootstrap.operaciones || []).map(operation => [operation.operacion_id, operation.nombre]));
+    const movements = dashboardFilterMovementsV18_(allMovements, STATE.dashboardFilter, attentionIds, STATE.dashboardSearch, operationNames);
+    const filterButtons = document.querySelectorAll('[data-dashboard-filter]');
+    filterButtons.forEach(button => {
+      const filter = button.dataset.dashboardFilter;
+      const count = filter === 'ALL' ? allMovements.length :
+        filter === 'ONBOARDING' ? allMovements.filter(m => m.tipo === 'ONBOARDING').length :
+        filter === 'OFFBOARDING' ? allMovements.filter(m => m.tipo === 'OFFBOARDING').length : attentionIds.length;
+      const label = filter === 'ALL' ? 'Todos' : filter === 'ONBOARDING' ? 'Ingresos' : filter === 'OFFBOARDING' ? 'Bajas' : 'Con atención';
+      button.textContent = label + ' (' + count + ')';
+      button.setAttribute('aria-pressed', String(filter === STATE.dashboardFilter));
+    });
 
 
     if (
@@ -3539,8 +3785,8 @@
 
       root.innerHTML =
 
-        '<div class="empty">' +
-          'No hay movimientos abiertos con estos filtros.' +
+        '<div class="empty dashboard-empty">' +
+          (allMovements.length ? 'No hay movimientos que coincidan con estos filtros.' : 'No hay movimientos en curso.') +
         '</div>';
 
       return;
@@ -3550,11 +3796,21 @@
 
     root.innerHTML =
       movements
-        .map(
-          movement =>
-
-            '<div ' +
-              'class="card clickable" ' +
+        .map(movement => {
+          const movementTasks = tasks.filter(entry => entry.task.movimiento_id === movement.movimiento_id);
+          const next = dashboardMovementNextStepV18_(movement, movementTasks);
+          const hasBlocked = Number(movement.bloqueadas || 0) > 0;
+          const needsAttention = attentionIds.includes(movement.movimiento_id);
+          const ready = Number(movement.progreso || 0) >= 100 || movement.estado === 'LISTO_PARA_INGRESO';
+          const effectiveDate = movement.fecha_efectiva ? ' · ' + formatDate(movement.fecha_efectiva) : '';
+          const position = [
+            dashboardCatalogNameV18_(STATE.bootstrap.puestos, movement.puesto_id),
+            dashboardCatalogNameV18_(STATE.bootstrap.departamentos, movement.departamento_id)
+          ].filter(Boolean).join(' · ');
+          const classes = 'card movement-card' + (needsAttention ? ' attention-card' : '') + (hasBlocked ? ' blocked-card' : '') + (ready ? ' ready-card' : '');
+          return '<button type="button" ' +
+              'class="' + classes + '" ' +
+              'aria-label="Abrir detalle de ' + esc(movement.persona) + ', ' + esc(movement.codigo) + '" ' +
               'data-open-movement="' +
                 esc(
                   movement.movimiento_id
@@ -3572,77 +3828,25 @@
                   '</div>' +
 
                   '<div class="card-subtitle">' +
-
                     esc(
-                      movement.codigo
-                    ) +
-
-                    ' · ' +
-
-                    esc(
-                      operationName(
-                        movement.operacion_id
-                      )
+                      [movement.codigo, position, operationName(movement.operacion_id)].filter(Boolean).join(' · ')
                     ) +
 
                   '</div>' +
 
                 '</div>' +
 
-                '<span class="badge ' +
-
-                  (
-                    movement.tipo ===
-                      'ONBOARDING'
-
-                      ? 'badge-primary'
-
-                      : 'badge-danger'
-                  ) +
-
-                '">' +
-
-                  (
-                    movement.tipo ===
-                      'ONBOARDING'
-
-                      ? 'Alta'
-
-                      : 'Baja'
-                  ) +
-
-                '</span>' +
-
               '</div>' +
 
-              '<div class="card-meta">' +
-
-                '<span class="badge">' +
-                  esc(
-                    movement.estado_etiqueta
-                  ) +
-                '</span>' +
-
-                '<span class="badge">' +
-                  esc(
-                    formatDate(
-                      movement.fecha_efectiva
-                    )
-                  ) +
-                '</span>' +
-
-                (
-                  movement.mis_tareas
-
-                    ? '<span class="badge badge-warning">' +
-                        movement.mis_tareas +
-                        ' mía(s)' +
-                      '</span>'
-
-                    : ''
-                ) +
-
+              '<div class="movement-tags">' +
+                '<span class="badge ' + (movement.tipo === 'ONBOARDING' ? 'badge-primary' : 'badge-danger') + '">' + (movement.tipo === 'ONBOARDING' ? 'Ingreso' : 'Baja') + '</span>' +
+                (hasBlocked ? '<span class="badge badge-danger">Bloqueado</span>' : needsAttention ? '<span class="badge badge-warning">Atención</span>' : '') +
+                (ready ? '<span class="badge badge-success">' + (movement.estado === 'LISTO_PARA_INGRESO' ? 'Listo para ingreso' : 'Listo') + '</span>' : '') +
               '</div>' +
+
+              '<div class="movement-next"><strong>' + esc(next.label) + '</strong>' + esc(next.text) + '</div>' +
+
+              '<div class="movement-temporal">' + esc(dashboardTemporalLabelV18_(movement, today)) + esc(effectiveDate) + '</div>' +
 
               '<div class="progress">' +
 
@@ -3657,17 +3861,12 @@
 
               '<div class="card-subtitle" style="margin-top:7px">' +
 
-                movement.progreso +
-
-                '% · ' +
-
-                movement.pendientes_obligatorias +
-
-                ' obligatoria(s) pendiente(s)' +
+                Math.min(100, Number(movement.progreso || 0)) + '% de progreso' +
 
               '</div>' +
 
-            '</div>'
+            '</button>';
+        }
 
         )
         .join('');
@@ -3797,7 +3996,8 @@
      ========================================================== */
 
   async function openMovement(
-    id
+    id,
+    options
   ) {
 
     initialLoading(
@@ -3813,12 +4013,25 @@
           id
         );
 
+      STATE.dashboardTaskFocusId = options && options.taskId ? options.taskId : '';
 
       STATE.activeDetailTab =
-        'summary';
+        options && options.taskId ? 'tasks' : 'summary';
 
 
       renderDetail();
+
+      if (options && options.taskId) {
+        requestAnimationFrame(() => {
+          const task = document.getElementById('detail-task-' + options.taskId);
+          if (task) {
+            task.setAttribute('tabindex', '-1');
+            task.focus();
+            task.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+          STATE.dashboardTaskFocusId = '';
+        });
+      }
 
     } catch (
       error
@@ -3961,7 +4174,7 @@
         '</div>' +
 
 
-        '<div class="tab-panel ' +
+        '<div id="detail-panel-summary" role="tabpanel" class="tab-panel ' +
           (
             STATE.activeDetailTab ===
               'summary'
@@ -3977,7 +4190,7 @@
         '</div>' +
 
 
-        '<div class="tab-panel ' +
+        '<div id="detail-panel-tasks" role="tabpanel" class="tab-panel ' +
           (
             STATE.activeDetailTab ===
               'tasks'
@@ -3993,7 +4206,7 @@
         '</div>' +
 
 
-        '<div class="tab-panel ' +
+        '<div id="detail-panel-resources" role="tabpanel" class="tab-panel ' +
           (
             STATE.activeDetailTab ===
               'resources'
@@ -4009,7 +4222,7 @@
         '</div>' +
 
 
-        '<div class="tab-panel ' +
+        '<div id="detail-panel-notes" role="tabpanel" class="tab-panel ' +
           (
             STATE.activeDetailTab ===
               'notes'
@@ -4047,6 +4260,8 @@
               : ''
           ) +
         '" ' +
+        'role="tab" aria-controls="detail-panel-' + esc(id) + '" ' +
+        'aria-selected="' + (STATE.activeDetailTab === id ? 'true' : 'false') + '" ' +
         'data-detail-tab="' +
           esc(
             id
@@ -4117,9 +4332,7 @@
 
       (
         onboarding
-          ? renderOnboardingSummary(
-              detail
-            )
+          ? renderWorkflowGuideV18_(detail) + renderOnboardingSummary(detail)
           : renderOffboardingSummary(
               detail
             )
@@ -4186,6 +4399,15 @@
     let ticket =
       '';
 
+    const ticketTasks = detail.tareas.filter(task =>
+      task.codigo_catalogo === 'ON-003' || task.codigo_catalogo === 'ON-004'
+    );
+    const canRegisterTicket = isAdmin() || ticketTasks.some(task =>
+      task.responsable_email === currentUserEmail()
+    );
+    const ticketOwner = ticketTasks.find(task =>
+      task.responsable_email && task.responsable_email !== currentUserEmail()
+    );
 
     if (
       movement.ticket_referencia
@@ -4193,7 +4415,7 @@
 
       ticket =
 
-        '<div class="info-panel">' +
+        '<div class="info-panel" id="ticket-section">' +
 
           '<div class="info-panel-header">' +
 
@@ -4221,11 +4443,21 @@
 
         '</div>';
 
+    } else if (!canRegisterTicket) {
+      ticket =
+        '<div class="info-panel" id="ticket-section">' +
+          '<strong>Solicitud de usuarios y credenciales pendiente</strong>' +
+          '<small>En espera de ' +
+            esc(ticketOwner ? (ticketOwner.responsable_rol || ticketOwner.responsable_email) : 'la persona responsable') +
+            (ticketOwner && ticketOwner.responsable_email ? ' · ' + esc(ticketOwner.responsable_email) : '') +
+            ' para registrar la referencia.' +
+          '</small>' +
+        '</div>';
     } else {
 
       ticket =
 
-        '<div class="info-panel">' +
+        '<div class="info-panel" id="ticket-section">' +
 
           '<strong>Solicitud de usuarios y credenciales</strong>' +
 
@@ -4514,9 +4746,13 @@
     detail
   ) {
 
-    if (
-      !detail.tareas.length
-    ) {
+    const groups = taskPresentationGroupsV18_(detail.tareas || []);
+    const movementId = detail.movimiento.movimiento_id;
+    const focusTask = groups.resolved.find(task => task.tarea_id === STATE.dashboardTaskFocusId);
+    if (focusTask) STATE.completedTasksExpandedMovementId = movementId;
+    const completedExpanded = STATE.completedTasksExpandedMovementId === movementId;
+
+    if (!(detail.tareas || []).length) {
 
       return (
 
@@ -4529,22 +4765,21 @@
     }
 
 
-    return (
+    const activeMarkup = groups.active.length
+      ? '<div class="task-list">' + groups.active.map(task => renderTask(task)).join('') + '</div>'
+      : '<div class="empty task-group-empty">No hay tareas pendientes o activas.</div>';
+    const resolvedMarkup = groups.resolved.length
+      ? '<div id="completed-task-group" class="task-list task-list-resolved"' + (completedExpanded ? '' : ' hidden') + '>' + groups.resolved.map(task => renderTask(task)).join('') + '</div>'
+      : '';
 
-      '<div class="task-list">' +
-
-        detail.tareas
-          .map(
-            task =>
-              renderTask(
-                task
-              )
-          )
-          .join('') +
-
-      '</div>'
-
-    );
+    return '<div class="task-groups">' +
+      '<div class="task-count-summary">' + groups.active.length + ' activas · ' + groups.resolved.length + ' resueltas</div>' +
+      '<section class="task-group" aria-label="Tareas pendientes y activas">' + activeMarkup + '</section>' +
+      (groups.resolved.length
+        ? '<section class="task-group task-group-completed" aria-label="Tareas completadas"><button type="button" class="btn btn-small btn-secondary" data-toggle-completed-tasks aria-expanded="' + completedExpanded + '" aria-controls="completed-task-group">' +
+          (completedExpanded ? 'Ocultar completadas' : 'Ver completadas (' + groups.resolved.length + ')') + '</button>' + resolvedMarkup + '</section>'
+        : '') +
+      '</div>';
 
   }
 
@@ -4569,6 +4804,7 @@
       structuredTaskType(
         task
       );
+    const onboarding = STATE.detalle.movimiento.codigo.startsWith('ONB-');
 
 
     let actions =
@@ -4578,22 +4814,16 @@
     if (
       structured
     ) {
-
-      actions =
-
-        '<div class="task-actions">' +
-
-          '<span class="structured-note">' +
-
-            esc(
-              structuredTaskMessage(
-                structured
-              )
-            ) +
-
-          '</span>' +
-
-        '</div>';
+      const guide = isResolved(task.estado)
+        ? { action: '', destination: '', focus: '' }
+        : onboardingTaskGuideV18_(task, structured);
+      actions = '<div class="task-actions"><span class="structured-note">' +
+        esc(structuredTaskMessage(structured)) + '</span>' +
+        (guide.action
+          ? '<button type="button" class="btn btn-small btn-secondary" data-workflow-go="' +
+            esc(guide.destination) + '" data-workflow-focus="' + esc(guide.focus) + '">' +
+            esc(guide.action) + '</button>'
+          : '') + '</div>';
 
     } else if (
       editable
@@ -4601,7 +4831,8 @@
 
       actions =
         renderGenericTaskActions(
-          task
+          task,
+          onboarding
         );
 
     }
@@ -4609,7 +4840,7 @@
 
     return (
 
-      '<div class="task ' +
+      '<div id="detail-task-' + esc(task.tarea_id) + '" class="task ' + (isResolved(task.estado) ? 'task-resolved ' : '') + (onboarding ? 'onboarding-task ' : '') +
         (
           mine
             ? 'mine'
@@ -4627,7 +4858,7 @@
               ) +
             '</div>' +
 
-            '<div class="task-code">' +
+            '<div class="task-code" title="Código interno y responsable">' +
 
               esc(
                 task.codigo_catalogo
@@ -4685,79 +4916,82 @@
 
 
   function renderGenericTaskActions(
-    task
+    task,
+    compact
   ) {
-
-    let html =
-      '';
-
-
-    if (
-      task.estado ===
-      'PENDIENTE'
-    ) {
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'EN_PROCESO',
-          'Iniciar'
-        );
-
+    if (!compact) {
+      let legacy = '';
+      if (task.estado === 'PENDIENTE') legacy += taskButton(task.tarea_id, 'EN_PROCESO', 'Iniciar');
+      if (!isResolved(task.estado)) {
+        legacy += taskButton(task.tarea_id, 'COMPLETADA', 'Completar', 'success');
+        legacy += taskButton(task.tarea_id, 'BLOQUEADA', 'Bloquear', 'warning');
+        legacy += taskButton(task.tarea_id, 'NO_APLICA', 'No aplica');
+      } else {
+        legacy += taskButton(task.tarea_id, 'PENDIENTE', 'Reabrir');
+      }
+      return '<div class="task-actions">' + legacy + '</div>';
     }
-
-
-    if (
-      !isResolved(
-        task.estado
-      )
-    ) {
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'COMPLETADA',
-          'Completar',
-          'success'
-        );
-
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'BLOQUEADA',
-          'Bloquear',
-          'warning'
-        );
-
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'NO_APLICA',
-          'No aplica'
-        );
-
-    } else {
-
-      html +=
-        taskButton(
-          task.tarea_id,
-          'PENDIENTE',
-          'Reabrir'
-        );
-
+    if (isResolved(task.estado)) {
+      return '<div class="task-actions">' +
+        taskButton(task.tarea_id, 'PENDIENTE', 'Reabrir') +
+        '</div>';
     }
+    const more = onboardingTaskActionsV18_(task).map(action =>
+      taskButton(task.tarea_id, action.state, action.label, action.state === 'BLOQUEADA' ? 'warning' : '')
+    ).join('');
+    const moreDisabled = !!STATE.taskMutationPending;
+    return '<div class="task-actions">' +
+      taskButton(task.tarea_id, 'COMPLETADA', 'Completar', 'success') +
+      '<details class="task-more"><summary class="btn btn-small btn-secondary" aria-expanded="false" aria-disabled="' + moreDisabled + '"' + (moreDisabled ? ' tabindex="-1"' : '') + ' aria-controls="task-more-' +
+      esc(task.tarea_id) + '">Más ▾</summary><div class="task-more-actions" id="task-more-' +
+      esc(task.tarea_id) + '">' + more + '</div></details></div>';
+  }
 
 
-    return (
+  function taskMutationTryAcquireV18_(state, taskId, requestedState) {
+    if (!state || state.taskMutationPending) return false;
+    state.taskMutationPending = {
+      taskId: taskId,
+      requestedState: requestedState,
+      requestSeq: null
+    };
+    return true;
+  }
 
-      '<div class="task-actions">' +
-        html +
-      '</div>'
 
-    );
+  function taskMutationReleaseV18_(state) {
+    if (state) state.taskMutationPending = null;
+  }
 
+
+  function taskMutationButtonStateV18_(state, taskId, actionState) {
+    const pending = state && state.taskMutationPending;
+    return {
+      disabled: !!pending,
+      busy: !!pending && pending.taskId === taskId && pending.requestedState === actionState
+    };
+  }
+
+
+  function onboardingTaskGuideV18_(task, type) {
+    const movement = STATE.detalle.movimiento;
+    if (type === 'ACCESS_RECEIPT') {
+      return (isAdmin() || task.responsable_email === currentUserEmail()) && hasRole('RRHH', movement.operacion_id)
+        ? { action: 'Ir a Accesos', destination: 'resources', focus: 'access-section' }
+        : { action: '', destination: '', focus: '' };
+    }
+    if (type === 'EQUIPMENT') {
+      return (isAdmin() || task.responsable_email === currentUserEmail()) && hasRole('IT', movement.operacion_id)
+        ? { action: 'Gestionar equipo', destination: 'resources', focus: 'equipment-section' }
+        : { action: '', destination: '', focus: '' };
+    }
+    if (type === 'TICKET') {
+      const canAct = isAdmin() || task.responsable_email === currentUserEmail();
+      return canAct
+        ? { action: 'Ir a la solicitud', destination: 'summary', focus: 'ticket-section' }
+        : { action: '', destination: '', focus: '' };
+    }
+    return { action: '', destination: '', focus: '' };
   }
 
 
@@ -4767,6 +5001,8 @@
     label,
     type = ''
   ) {
+
+    const mutationUi = taskMutationButtonStateV18_(STATE, id, state);
 
     let css =
       'btn-secondary';
@@ -4793,7 +5029,7 @@
       '<button ' +
         'class="btn btn-small ' +
           css +
-        '" ' +
+        '"' + (mutationUi.disabled ? ' disabled aria-disabled="true"' : '') + ' ' +
         'data-task-id="' +
           esc(
             id
@@ -4805,8 +5041,8 @@
           ) +
       '">' +
 
-        esc(
-          label
+      esc(
+          mutationUi.busy ? 'Guardando…' : label
         ) +
 
       '</button>'
@@ -4823,6 +5059,7 @@
   function renderResourcesTab(
     detail
   ) {
+    const onboarding = detail.movimiento.codigo.startsWith('ONB-');
 
     return (
 
@@ -4830,7 +5067,7 @@
 
         '<div class="subsection">' +
 
-          '<h4>Accesos</h4>' +
+          '<h4 id="access-section">Accesos</h4>' +
 
           renderAccessSection(
             detail
@@ -4840,7 +5077,7 @@
 
         '<div class="subsection">' +
 
-          '<h4>Activos</h4>' +
+          '<h4 id="equipment-section">' + (onboarding ? 'Equipo y activos' : 'Activos') + '</h4>' +
 
           renderAssetSection(
             detail
@@ -4947,11 +5184,8 @@
     }
 
 
-    const canRRHH =
-      hasRole(
-        'RRHH',
-        movement.operacion_id
-      );
+    const canReceiveRole = ['RRHH', 'IT', 'GERENCIA', 'ADMIN']
+      .some(role => hasRole(role, movement.operacion_id));
 
 
     const canIT =
@@ -4961,12 +5195,17 @@
       );
 
 
-    let pendingReceive =
-      0;
-
-
-    let pendingEnable =
-      0;
+    const individualMode = accessSelectionModeMovementId === movement.movimiento_id;
+    const stages = accessWorkflowV18_(systems.map(systemId => ({
+      systemId,
+      task: credentialTasks.find(item => item.sistema_id === systemId),
+      access: accessMap.get(systemId) || null
+    })), {
+      canReceiveRole,
+      canEnableRole: canIT || hasRole('ADMIN', movement.operacion_id),
+      adminGlobal: isAdmin(),
+      email: currentUserEmail()
+    });
 
 
     const rows =
@@ -4995,8 +5234,7 @@
               );
 
 
-            const received =
-              !!access;
+            const received = !!access && ['REPORTADO', 'HABILITADO'].includes(access.estado);
 
 
             const enabled =
@@ -5006,38 +5244,14 @@
                 'HABILITADO';
 
 
-            const canReceiveThis =
-
-              canRRHH &&
-              task &&
-              !isResolved(
-                task.estado
-              );
-
-
-            const canEnableThis =
-
-              canIT &&
-              access &&
-              !enabled;
-
-
-            if (
-              canReceiveThis
-            ) {
-
-              pendingReceive++;
-
-            }
-
-
-            if (
-              canEnableThis
-            ) {
-
-              pendingEnable++;
-
-            }
+            const canReceiveThis = stages.receiveEligible.includes(systemId);
+            const canEnableThis = stages.enableEligible.includes(systemId);
+            const receiveInput = individualMode && canReceiveThis
+              ? '<label class="access-select"><input type="checkbox" class="batch-receive" data-system="' + esc(systemId) + '" aria-label="Seleccionar recepción de ' + esc(system ? system.nombre : systemId) + '" title="Seleccionar recepción de ' + esc(system ? system.nombre : systemId) + '"></label>'
+              : (canReceiveThis ? '<span class="access-action-available" aria-label="Pendiente de recepción">○</span>' : '<span class="access-na" aria-hidden="true">—</span>');
+            const enableInput = individualMode && canEnableThis
+              ? '<label class="access-select"><input type="checkbox" class="batch-enable" data-system="' + esc(systemId) + '" aria-label="Seleccionar habilitación de ' + esc(system ? system.nombre : systemId) + '" title="Seleccionar habilitación de ' + esc(system ? system.nombre : systemId) + '"></label>'
+              : (canEnableThis ? '<span class="access-action-available" aria-label="Pendiente de habilitación">○</span>' : '<span class="access-na" aria-hidden="true">—</span>');
 
 
             return (
@@ -5046,26 +5260,7 @@
 
                 '<div class="access-check">' +
 
-                  (
-                    canReceiveThis
-
-                      ? '<input ' +
-                          'type="checkbox" ' +
-                          'class="batch-receive" ' +
-                          'data-system="' +
-                            esc(
-                              systemId
-                            ) +
-                        '" checked>'
-
-                      : (
-                          received
-
-                            ? '<span class="access-done">✓</span>'
-
-                            : '<span class="access-na">—</span>'
-                        )
-                  ) +
+                  (individualMode && canReceiveThis ? receiveInput : (received ? '<span class="access-done" aria-label="Recibido">✓</span>' : receiveInput)) +
 
                 '</div>' +
 
@@ -5082,21 +5277,7 @@
 
                   '</strong>' +
 
-                  '<small>' +
-
-                    (
-                      enabled
-
-                        ? 'Acceso habilitado'
-
-                        : received
-
-                          ? 'Credenciales recibidas'
-
-                          : 'Pendiente de recepción'
-                    ) +
-
-                  '</small>' +
+                  '<small>' + esc(access && access.estado === 'REVOCADO' ? 'Acceso revocado' : (received ? 'Credenciales recibidas' : 'Pendiente de recepción')) + '</small>' +
 
                 '</div>' +
 
@@ -5118,26 +5299,7 @@
 
                 '<div class="access-check">' +
 
-                  (
-                    canEnableThis
-
-                      ? '<input ' +
-                          'type="checkbox" ' +
-                          'class="batch-enable" ' +
-                          'data-system="' +
-                            esc(
-                              systemId
-                            ) +
-                        '" checked>'
-
-                      : (
-                          enabled
-
-                            ? '<span class="access-done">✓</span>'
-
-                            : '<span class="access-na">—</span>'
-                        )
-                  ) +
+                  (individualMode && canEnableThis ? enableInput : (enabled ? '<span class="access-done" aria-label="Habilitado">✓</span>' : enableInput)) +
 
                 '</div>' +
 
@@ -5150,81 +5312,46 @@
         .join('');
 
 
-    let toolbar =
-      '';
+    const stageAction = (kind, title, progress, pending, eligible, authorized, css) => {
+      const massLabel = kind === 'receive'
+        ? 'Confirmar recepción de los ' + eligible.length + ' pendientes'
+        : 'Habilitar los ' + eligible.length + ' pendientes';
+      const buttonAttr = kind === 'receive' ? 'data-batch-receive' : 'data-batch-enable';
+      const button = authorized && eligible.length
+        ? '<button type="button" class="btn ' + css + '" ' + buttonAttr + ' data-eligible-systems="' + esc(eligible.join(',')) + '">' +
+          (individualMode
+            ? (kind === 'receive' ? 'Confirmar recepción seleccionada' : 'Habilitar selección')
+            : massLabel) + '</button>'
+        : '';
+      const waiting = pending.length && !eligible.length
+        ? '<p class="access-waiting">' + (kind === 'receive'
+          ? (authorized ? 'En espera de la persona responsable' : 'Pendiente de RR. HH.')
+          : 'Pendiente de IT') + '</p>'
+        : '';
+      return '<section class="access-stage access-stage-' + kind + '" aria-label="' + title + '">' +
+        '<div class="access-stage-heading"><div><h5>' + title + '</h5><p>' + progress + '</p></div>' + button + waiting + '</div>' +
+        (individualMode && eligible.length && authorized ? '<p class="access-stage-hint">Elegí solo los sistemas que vas a confirmar.</p>' : '') +
+        '</section>';
+    };
 
-
-    if (
-      pendingReceive ||
-      pendingEnable
-    ) {
-
-      toolbar =
-
-        '<div class="access-toolbar">' +
-
-          '<div>' +
-
-            '<strong>Gestión por lote</strong>' +
-
-            '<div class="card-subtitle">' +
-              'Seleccioná los sistemas correspondientes y confirmá la acción una sola vez.' +
-            '</div>' +
-
-          '</div>' +
-
-          '<div class="access-toolbar-actions">' +
-
-            (
-              pendingReceive
-
-                ? '<button ' +
-                    'class="btn btn-small btn-secondary" ' +
-                    'data-batch-receive>' +
-
-                    'Confirmar recepción seleccionada' +
-
-                  '</button>'
-
-                : ''
-            ) +
-
-            (
-              pendingEnable
-
-                ? '<button ' +
-                    'class="btn btn-small btn-success" ' +
-                    'data-batch-enable>' +
-
-                    'Confirmar habilitados seleccionados' +
-
-                  '</button>'
-
-                : ''
-            ) +
-
-          '</div>' +
-
-        '</div>';
-
-    }
+    const hasPending = stages.receivePending.length || stages.enablePending.length;
+    const hasEligible = stages.receiveEligible.length || stages.enableEligible.length;
+    const toolbar = hasPending
+      ? '<div class="access-toolbar"><div><strong>Avance de accesos</strong><div class="card-subtitle">Cada etapa se confirma por separado. Podés habilitar un acceso en cuanto esté recibido.</div></div>' +
+        (hasEligible ? '<button type="button" class="btn btn-small btn-secondary" data-access-selection-toggle aria-pressed="' + individualMode + '">' +
+        (individualMode ? 'Salir de selección individual' : 'Seleccionar individualmente') + '</button>' : '') + '</div>' +
+        '<div class="access-stages">' +
+        stageAction('receive', 'Recepción', stages.receivedCount + ' de ' + systems.length + ' recibidos', stages.receivePending, stages.receiveEligible, canReceiveRole, 'btn-secondary') +
+        stageAction('enable', 'Habilitación', stages.enabledCount + ' de ' + systems.length + ' habilitados', stages.enablePending, stages.enableEligible, canIT || hasRole('ADMIN', movement.operacion_id), 'btn-success') +
+        '</div>'
+      : '<div class="access-stages">' +
+        '<section class="access-stage"><div class="access-stage-heading"><div><h5>Recepción</h5><p>' + stages.receivedCount + ' de ' + systems.length + ' recibidos</p></div></div></section>' +
+        '<section class="access-stage"><div class="access-stage-heading"><div><h5>Habilitación</h5><p>' + stages.enabledCount + ' de ' + systems.length + ' habilitados</p></div></div></section></div>';
 
 
     return (
 
       toolbar +
-
-      '<div class="access-row access-heading">' +
-
-        '<div>Recibido</div>' +
-
-        '<div>Sistema</div>' +
-
-        '<div>Estado</div>' +
-
-        '<div>Habilitado</div>' +
-
-      '</div>' +
 
       '<div class="access-list">' +
 
@@ -5255,14 +5382,28 @@
   }
 
 
+  function systemsForBatchButton(button, selector) {
+    if (accessSelectionModeMovementId === STATE.detalle.movimiento.movimiento_id) {
+      return selectedSystems(selector);
+    }
+    return String(button.dataset.eligibleSystems || '').split(',').filter(Boolean);
+  }
+
+
+  function setAccessBatchBusy(busy) {
+    accessBatchBusy = busy;
+    document.querySelectorAll('[data-batch-receive], [data-batch-enable], [data-access-selection-toggle]')
+      .forEach(control => { control.disabled = busy; });
+  }
+
+
   async function batchReceive(
     button
   ) {
 
-    const systems =
-      selectedSystems(
-        '.batch-receive'
-      );
+    if (!button || button.disabled || accessBatchBusy) return;
+
+    const systems = systemsForBatchButton(button, '.batch-receive');
 
 
     if (
@@ -5284,6 +5425,7 @@
       true,
       'Confirmando…'
     );
+    setAccessBatchBusy(true);
 
 
     const inicioCliente =
@@ -5316,6 +5458,8 @@
         response
       );
 
+      setAccessBatchBusy(false);
+
 
       STATE.dashboardDirty =
         true;
@@ -5336,7 +5480,7 @@
 
 
       console.info(
-        'V1.7.3 recepción:',
+        'V1.8 recepción:',
         {
           servidor_ms:
             response.elapsed_ms,
@@ -5364,6 +5508,8 @@
       error
     ) {
 
+      setAccessBatchBusy(false);
+
       setButtonBusy(
         button,
         false
@@ -5384,10 +5530,9 @@
     button
   ) {
 
-    const systems =
-      selectedSystems(
-        '.batch-enable'
-      );
+    if (!button || button.disabled || accessBatchBusy) return;
+
+    const systems = systemsForBatchButton(button, '.batch-enable');
 
 
     if (
@@ -5409,6 +5554,7 @@
       true,
       'Confirmando…'
     );
+    setAccessBatchBusy(true);
 
 
     const inicioCliente =
@@ -5441,6 +5587,8 @@
         response
       );
 
+      setAccessBatchBusy(false);
+
 
       STATE.dashboardDirty =
         true;
@@ -5461,7 +5609,7 @@
 
 
       console.info(
-        'V1.7.3 habilitación:',
+        'V1.8 habilitación:',
         {
           servidor_ms:
             response.elapsed_ms,
@@ -5488,6 +5636,8 @@
     } catch (
       error
     ) {
+
+      setAccessBatchBusy(false);
 
       setButtonBusy(
         button,
@@ -5914,25 +6064,28 @@
     detail
   ) {
 
+    const notes = observationHistoryV18_(detail.movimiento.observaciones || '');
+    const history = notes.length
+      ? '<div class="observation-list">' + notes.map(entry =>
+          '<article class="observation-item">' +
+            (entry.author || entry.date
+        ? '<div class="observation-meta">' +
+                (entry.author ? '<strong>' + esc(entry.author) + '</strong>' : '') +
+                (entry.date ? '<time datetime="' + esc(entry.date + (entry.time ? 'T' + entry.time : '')) + '">' + esc(observationDateLabelV18_(entry)) + '</time>' : '') +
+                '</div>'
+              : '') +
+            '<div class="observation-text">' + esc(entry.text) + '</div>' +
+          '</article>'
+        ).join('') + '</div>'
+      : '<div class="empty">Sin observaciones.</div>';
+
     return (
 
       '<div class="info-panel">' +
 
         '<strong>Historial de observaciones</strong>' +
 
-        '<div style="' +
-          'white-space:pre-wrap;' +
-          'margin-top:10px;' +
-          'font-size:13px;' +
-          'line-height:1.5">' +
-
-          esc(
-            detail.movimiento
-              .observaciones ||
-            'Sin observaciones.'
-          ) +
-
-        '</div>' +
+        history +
 
       '</div>' +
 
@@ -7039,6 +7192,8 @@
     button
   ) {
 
+    if (!button || button.disabled) return;
+
     setButtonBusy(
       button,
       true,
@@ -7154,33 +7309,48 @@
           data
         );
 
+      if (!response || !response.creado || !response.creado.codigo || !response.detalle || !response.dashboard_patch ||
+          !response.dashboard_patch.movimiento) {
+        throw new Error('No se recibió el onboarding creado.');
+      }
 
-      STATE.dashboardDirty =
-        true;
-
-
-      document
-        .getElementById(
-          'modalRoot'
-        )
-        .innerHTML =
-          '';
-
-
-      await refreshDashboard();
-
-
-      toast(
-        'Onboarding ' +
-        response.creado.codigo +
-        ' creado.'
+      const dashboardWasDirty = STATE.dashboardDirty;
+      const dashboardActual = STATE.dashboard;
+      const dashboard = {
+        ...dashboardActual,
+        movimientos: (dashboardActual.movimientos || []).slice(),
+        mis_tareas: (dashboardActual.mis_tareas || []).slice(),
+        resumen: { ...(dashboardActual.resumen || {}) }
+      };
+      const patch = response.dashboard_patch;
+      dashboard.movimientos = dashboard.movimientos
+        .filter(m => m.movimiento_id !== patch.movimiento.movimiento_id);
+      dashboard.movimientos.push(patch.movimiento);
+      dashboard.movimientos.sort((a, b) =>
+        a.fecha_efectiva !== b.fecha_efectiva
+          ? a.fecha_efectiva.localeCompare(b.fecha_efectiva)
+          : a.codigo.localeCompare(b.codigo)
       );
 
+      const nuevasTareas = patch.mis_tareas || [];
+      const idsNuevasTareas = new Set(nuevasTareas.map(t => t.tarea_id));
+      dashboard.mis_tareas = dashboard.mis_tareas
+        .filter(t => !idsNuevasTareas.has(t.tarea_id))
+        .concat(nuevasTareas)
+        .sort((a, b) => (a.fecha_limite || '9999').localeCompare(b.fecha_limite || '9999'));
 
-      await openMovement(
-        response.creado
-          .movimiento_id
-      );
+      Object.keys(patch.resumen_delta || {}).forEach(clave => {
+        dashboard.resumen[clave] = (dashboard.resumen[clave] || 0) + patch.resumen_delta[clave];
+      });
+      STATE.dashboard = dashboard;
+      STATE.dashboardDirty = dashboardWasDirty;
+      STATE.detalle = response.detalle;
+      STATE.activeDetailTab = 'summary';
+
+      document.getElementById('modalRoot').innerHTML = '';
+      renderDashboard();
+      renderDetail();
+      toast('Onboarding ' + response.creado.codigo + ' creado.');
 
     } catch (
       error
@@ -7565,33 +7735,39 @@
   async function saveTicket(
     button
   ) {
+    if (!button || button.disabled) return;
+    const movimiento = STATE.detalle.movimiento;
+    const tareas = STATE.detalle.tareas || [];
+    setButtonBusy(button, true, 'Registrando…');
+    try {
+      const response = await server('apiWebRegistrarTicket', {
+        movimiento_id: movimiento.movimiento_id,
+        referencia: document.getElementById('ticketReference').value,
+        estado_esperado: movimiento.estado,
+        ticket_referencia_esperada: movimiento.ticket_referencia || '',
+        tareas_esperadas: tareas
+          .filter(t => t.codigo_catalogo === 'ON-003' || t.codigo_catalogo === 'ON-004')
+          .map(t => ({ codigo_catalogo: t.codigo_catalogo, estado: t.estado }))
+      });
 
-    await detailAction(
-
-      button,
-
-      'apiWebRegistrarTicket',
-
-      {
-
-        movimiento_id:
-          STATE.detalle
-            .movimiento
-            .movimiento_id,
-
-        referencia:
-          document
-            .getElementById(
-              'ticketReference'
-            ).value
-
-      },
-
-      'Registrando…',
-
-      'Solicitud registrada.'
-
-    );
+      const delta = response.delta;
+      if (!delta || !delta.movimiento || !delta.resumen) {
+        throw new Error('No se recibió la actualización del movimiento.');
+      }
+      Object.assign(STATE.detalle.movimiento, delta.movimiento);
+      (delta.tareas || []).forEach(tareaDelta => {
+        const tarea = tareas.find(t => t.tarea_id === tareaDelta.tarea_id);
+        if (tarea) Object.assign(tarea, tareaDelta);
+      });
+      STATE.detalle.resumen = delta.resumen;
+      if (delta.persona && STATE.detalle.persona) Object.assign(STATE.detalle.persona, delta.persona);
+      STATE.dashboardDirty = true;
+      renderDetail();
+      toast('Solicitud registrada.');
+    } catch (error) {
+      setButtonBusy(button, false);
+      toast(error.message, true);
+    }
 
   }
 
@@ -7653,54 +7829,68 @@
   }
 
 
+  function validateEquipmentResponse(response) {
+    const delta = response && response.delta;
+    if (!response || response.ok !== true || !delta || !delta.activo ||
+        !delta.activo.asignacion_id || !Array.isArray(delta.tareas) ||
+        delta.tareas.some(t => !t || !t.tarea_id) ||
+        !delta.resumen || typeof delta.resumen !== 'object' ||
+        !delta.movimiento || !delta.movimiento.movimiento_id ||
+        typeof delta.movimiento.estado !== 'string' ||
+        typeof delta.recuperado !== 'boolean') {
+      throw new Error('La respuesta del registro de equipo no tiene el formato esperado.');
+    }
+    return delta;
+  }
+
+
+  function applyEquipmentDeltaToDetail(detalleAnterior, delta) {
+    const tareas = (detalleAnterior.tareas || []).map(t => ({ ...t }));
+    delta.tareas.forEach(tareaDelta => {
+      const existente = tareas.find(t => t.tarea_id === tareaDelta.tarea_id);
+      if (existente) Object.assign(existente, tareaDelta);
+      else tareas.push(tareaDelta);
+    });
+    const activos = (detalleAnterior.activos || []).map(a => ({ ...a }));
+    const indiceActivo = activos.findIndex(a => a.asignacion_id === delta.activo.asignacion_id);
+    if (indiceActivo >= 0) activos[indiceActivo] = { ...activos[indiceActivo], ...delta.activo };
+    else activos.push(delta.activo);
+    return {
+      ...detalleAnterior,
+      tareas,
+      activos,
+      resumen: delta.resumen,
+      movimiento: { ...detalleAnterior.movimiento, ...delta.movimiento },
+      persona: delta.persona && detalleAnterior.persona
+        ? { ...detalleAnterior.persona, ...delta.persona }
+        : detalleAnterior.persona
+    };
+  }
+
+
   async function registerEquipment(
     button
   ) {
-
-    await detailAction(
-
-      button,
-
-      'apiWebRegistrarEquipo',
-
-      {
-
-        movimiento_id:
-          STATE.detalle
-            .movimiento
-            .movimiento_id,
-
-        tipo_activo:
-          document
-            .getElementById(
-              'assetType'
-            ).value,
-
-        identificador:
-          document
-            .getElementById(
-              'assetId'
-            ).value,
-
-        descripcion:
-          document
-            .getElementById(
-              'assetDescription'
-            ).value,
-
-        fecha_asignacion:
-          document
-            .getElementById(
-              'assetDate'
-            ).value
-
-      },
-
-      'Registrando…',
-
-      'Equipo registrado.'
-
-    );
+    if (!button || button.disabled || !STATE.detalle) return;
+    const detalleAnterior = STATE.detalle;
+    setButtonBusy(button, true, 'Registrando…');
+    try {
+      const response = await server('apiWebRegistrarEquipo', {
+        movimiento_id: detalleAnterior.movimiento.movimiento_id,
+        tipo_activo: document.getElementById('assetType').value,
+        identificador: document.getElementById('assetId').value,
+        descripcion: document.getElementById('assetDescription').value,
+        fecha_asignacion: document.getElementById('assetDate').value
+      });
+      const delta = validateEquipmentResponse(response);
+      STATE.detalle = applyEquipmentDeltaToDetail(detalleAnterior, delta);
+      STATE.dashboardDirty = true;
+      renderDetail();
+      toast(delta.recuperado ? 'Equipo y pasos pendientes recuperados.' : 'Equipo registrado.');
+    } catch (error) {
+      setButtonBusy(button, false);
+      toast(error.message, true);
+    }
 
   }
 
@@ -7983,6 +8173,15 @@
     state
   ) {
 
+    if (STATE.taskMutationPending) return;
+
+    if (
+      button &&
+      button.disabled
+    ) {
+      return;
+    }
+
     const task =
       STATE.detalle
         .tareas
@@ -8078,33 +8277,88 @@
     }
 
 
-    await detailAction(
+    if (!taskMutationTryAcquireV18_(STATE, taskId, state)) return;
+    const requestSeq = ++taskActionSeq;
+    STATE.taskMutationPending.requestSeq = requestSeq;
+    const movementId = STATE.detalle.movimiento.movimiento_id;
+    document.querySelectorAll('#modalRoot [data-task-id]').forEach(control => {
+      control.disabled = true;
+      control.setAttribute('aria-disabled', 'true');
+      if (control === button || (control.dataset.taskId === taskId && control.dataset.taskState === state)) {
+        control.textContent = 'Guardando…';
+      }
+    });
+    document.querySelectorAll('.task-more[open]').forEach(details => {
+      details.open = false;
+      const summary = details.querySelector('summary');
+      if (summary) summary.setAttribute('aria-expanded', 'false');
+    });
 
-      button,
+    let errorFinal = null;
+    try {
+      const response = await server(
+        'apiWebCambiarEstadoTarea',
+        {
+          tarea_id: taskId,
+          estado: state,
+          estado_esperado: task.estado,
+          motivo: reason,
+          observaciones: '',
+          diag_task_action_seq: requestSeq
+        }
+      );
 
-      'apiWebCambiarEstadoTarea',
+      const delta = response.delta;
+      if (!delta || !delta.tarea || !delta.resumen || !delta.movimiento) {
+        throw new Error('La respuesta del cambio de tarea está incompleta.');
+      }
+      if (delta.tarea.tarea_id !== taskId) {
+        throw new Error('La respuesta no corresponde a la tarea solicitada.');
+      }
 
-      {
+      const detalleActual = STATE.detalle;
+      if (!detalleActual || !detalleActual.movimiento || detalleActual.movimiento.movimiento_id !== movementId) {
+        STATE.dashboardDirty = true;
+        return;
+      }
 
-        tarea_id:
-          taskId,
+      const tareas = detalleActual.tareas || [];
+      let encontrada = false;
+      const tareasActualizadas = tareas.map(tarea => {
+        if (tarea.tarea_id !== delta.tarea.tarea_id) return tarea;
+        encontrada = true;
+        return delta.tarea;
+      });
+      if (!encontrada) tareasActualizadas.push(delta.tarea);
 
-        estado:
-          state,
+      STATE.detalle = {
+        ...detalleActual,
+        tareas: tareasActualizadas,
+        resumen: delta.resumen,
+        movimiento: {
+          ...detalleActual.movimiento,
+          ...delta.movimiento
+        },
+        persona: delta.persona
+          ? {
+              ...detalleActual.persona,
+              ...delta.persona
+            }
+          : detalleActual.persona
+      };
+      STATE.dashboardDirty = true;
+      // Render con el mutex todavía activo para que cualquier DOM nuevo siga
+      // deshabilitando todas las acciones de tarea.
+      renderDetail();
+    } catch (error) {
+      errorFinal = error;
+    } finally {
+      taskMutationReleaseV18_(STATE);
+      if (STATE.detalle) renderDetail();
+    }
 
-        motivo:
-          reason,
-
-        observaciones:
-          ''
-
-      },
-
-      'Guardando…',
-
-      'Tarea actualizada.'
-
-    );
+    if (errorFinal) toast(errorFinal.message, true);
+    else toast('Tarea actualizada.');
 
   }
 
@@ -8120,6 +8374,40 @@
       const target =
         event.target;
 
+      const workflowGo = target.closest('[data-workflow-go]');
+      if (workflowGo) {
+        const destination = workflowGo.dataset.workflowGo;
+        const focusId = workflowGo.dataset.workflowFocus;
+        if (destination) STATE.activeDetailTab = destination;
+        renderDetail();
+        if (focusId) {
+          requestAnimationFrame(() => {
+            const focusTarget = document.getElementById(focusId);
+            if (focusTarget) {
+              if (focusTarget.matches('input')) focusTarget.focus();
+              else {
+                focusTarget.setAttribute('tabindex', '-1');
+                focusTarget.focus();
+              }
+              focusTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          });
+        }
+        return;
+      }
+
+
+      const expandTasks = target.closest('[data-toggle-all-dashboard-tasks]');
+      if (expandTasks) {
+        STATE.dashboardTasksExpanded = !STATE.dashboardTasksExpanded;
+        renderMyTasks();
+        requestAnimationFrame(() => {
+          const toggle = document.querySelector('[data-toggle-all-dashboard-tasks]');
+          if (toggle) toggle.focus();
+        });
+        return;
+      }
+
 
       const open =
         target.closest(
@@ -8131,9 +8419,12 @@
         open
       ) {
 
+        if (open.tagName === 'A') event.preventDefault();
+
         await openMovement(
           open.dataset
-            .openMovement
+            .openMovement,
+          open.dataset.openTaskId ? { taskId: open.dataset.openTaskId } : null
         );
 
         return;
@@ -8199,6 +8490,16 @@
 
       }
 
+      const moreSummary = target.closest('.task-more > summary');
+      if (moreSummary) {
+        if (STATE.taskMutationPending) {
+          event.preventDefault();
+          return;
+        }
+        const details = moreSummary.parentElement;
+        window.setTimeout(() => moreSummary.setAttribute('aria-expanded', details.open ? 'true' : 'false'), 0);
+      }
+
 
       const taskButton =
         target.closest(
@@ -8224,6 +8525,21 @@
 
         return;
 
+      }
+
+
+      const toggleCompleted = target.closest('[data-toggle-completed-tasks]');
+      if (toggleCompleted) {
+        const movementId = STATE.detalle.movimiento.movimiento_id;
+        STATE.completedTasksExpandedMovementId = toggleCompleted.getAttribute('aria-expanded') === 'true'
+          ? ''
+          : movementId;
+        renderDetail();
+        requestAnimationFrame(() => {
+          const toggle = document.querySelector('[data-toggle-completed-tasks]');
+          if (toggle) toggle.focus();
+        });
+        return;
       }
 
 
@@ -8281,6 +8597,16 @@
 
         return;
 
+      }
+
+
+      const accessSelectionToggle = target.closest('[data-access-selection-toggle]');
+      if (accessSelectionToggle) {
+        if (accessBatchBusy) return;
+        const movementId = STATE.detalle && STATE.detalle.movimiento.movimiento_id;
+        accessSelectionModeMovementId = accessSelectionModeMovementId === movementId ? '' : movementId;
+        renderDetail();
+        return;
       }
 
 
@@ -8780,40 +9106,18 @@
     );
 
 
-  document
-    .getElementById(
-      'filterOperation'
-    )
-    .addEventListener(
-      'change',
-      event => {
-
-        STATE.filtroOperacion =
-          event.target.value;
+  document.querySelectorAll('[data-dashboard-filter]').forEach(button => {
+    button.addEventListener('click', event => {
+      STATE.dashboardFilter = event.currentTarget.dataset.dashboardFilter;
+      renderMovements();
+    });
+  });
 
 
-        renderMovements();
-
-      }
-    );
-
-
-  document
-    .getElementById(
-      'filterType'
-    )
-    .addEventListener(
-      'change',
-      event => {
-
-        STATE.filtroTipo =
-          event.target.value;
-
-
-        renderMovements();
-
-      }
-    );
+  document.getElementById('dashboardSearch').addEventListener('input', event => {
+    STATE.dashboardSearch = event.target.value;
+    renderMovements();
+  });
 
 
   /* ==========================================================

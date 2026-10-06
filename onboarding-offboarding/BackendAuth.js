@@ -96,6 +96,18 @@ function authOperacionExiste_(operacionId) {
  */
 function authPerfil_() {
 
+  const marca = perfV18FaseInicio_('auth');
+  try {
+    return authPerfilInternoV18_();
+  } finally {
+    perfV18FaseFin_(marca);
+  }
+
+}
+
+
+function authPerfilInternoV18_() {
+
   const email = authEmailActual_();
 
   const usuario = dbPorId_(
@@ -169,6 +181,204 @@ function authPerfil_() {
     }))
 
   };
+
+}
+
+
+/**
+ * Variante interna V1.8: reconstruye el mismo perfil desde una
+ * identidad obtenida por el servidor y snapshots de una ejecución.
+ * No acepta identidad desde argumentos públicos del navegador.
+ */
+function authPerfilContextoV18_(ctx) {
+
+  const marca = perfV18FaseInicio_('auth');
+  try {
+    return authPerfilContextoInternoV18_(ctx);
+  } finally {
+    perfV18FaseFin_(marca);
+  }
+
+}
+
+
+function authPerfilContextoInternoV18_(ctx) {
+
+  return authConstruirPerfilContextoV18_(
+    ctx,
+    authEmailActual_()
+  );
+
+}
+
+
+function authConstruirPerfilContextoV18_(ctx, email) {
+
+  const usuario = ctxPorIndiceV18_(
+    ctx,
+    'Usuarios',
+    'email',
+    email
+  );
+
+  if (!usuario || usuario.activo !== true) {
+
+    throw new Error(
+      'Tu cuenta no está habilitada para utilizar ' +
+      'esta aplicación.'
+    );
+
+  }
+
+  const permisos = ctxFilasPorIndiceV18_(
+    ctx,
+    'Permisos',
+    'email',
+    email
+  )
+    .map(registro => registro.data)
+    .filter(permiso => AUTH_ROLES.includes(permiso.rol));
+
+  if (!permisos.length) {
+
+    throw new Error(
+      'Tu cuenta no tiene permisos asignados.'
+    );
+
+  }
+
+  const permisosValidos = permisos.filter(permiso => {
+
+    if (permiso.operacion_id === '*') {
+      return true;
+    }
+
+    return authOperacionExisteContextoV18_(
+      ctx,
+      permiso.operacion_id
+    );
+
+  });
+
+  if (!permisosValidos.length) {
+
+    throw new Error(
+      'No tenés operaciones activas autorizadas.'
+    );
+
+  }
+
+  return {
+
+    email: email,
+
+    nombre: String(usuario.nombre || ''),
+
+    roles: [
+      ...new Set(
+        permisosValidos.map(p => p.rol)
+      )
+    ],
+
+    permisos: permisosValidos.map(p => ({
+      rol: p.rol,
+      operacion_id: p.operacion_id
+    }))
+
+  };
+
+}
+
+
+function authOperacionExisteContextoV18_(ctx, operacionId) {
+
+  const operacion = ctxPorIndiceV18_(
+    ctx,
+    'Operaciones',
+    'operacion_id',
+    operacionId
+  );
+
+  return !!(
+    operacion &&
+    operacion.activa === true
+  );
+
+}
+
+
+function authTienePermisoContextoV18_(
+  perfil,
+  rol,
+  operacionId,
+  ctx
+) {
+
+  if (!AUTH_ROLES.includes(rol)) {
+    return false;
+  }
+
+  if (!operacionId) {
+    return false;
+  }
+
+  if (!authOperacionExisteContextoV18_(ctx, operacionId)) {
+    return false;
+  }
+
+  const adminGlobal = perfil.permisos.some(p =>
+    p.rol === 'ADMIN' &&
+    p.operacion_id === '*'
+  );
+
+  if (adminGlobal) {
+    return true;
+  }
+
+  return perfil.permisos.some(p =>
+
+    p.rol === rol &&
+
+    (
+      p.operacion_id === '*' ||
+      p.operacion_id === operacionId
+    )
+
+  );
+
+}
+
+
+function authOperacionesVisiblesContextoV18_(perfil, ctx) {
+
+  const operaciones = ctxLeerTablaV18_(ctx, 'Operaciones')
+    .filter(op => op.activa === true);
+
+  const accesoGlobal = perfil.permisos.some(p =>
+    p.operacion_id === '*'
+  );
+
+  if (accesoGlobal) {
+
+    return operaciones.map(op => ({
+      operacion_id: op.operacion_id,
+      nombre: op.nombre,
+      pais: op.pais
+    }));
+
+  }
+
+  const autorizadas = new Set(
+    perfil.permisos.map(p => p.operacion_id)
+  );
+
+  return operaciones
+    .filter(op => autorizadas.has(op.operacion_id))
+    .map(op => ({
+      operacion_id: op.operacion_id,
+      nombre: op.nombre,
+      pais: op.pais
+    }));
 
 }
 

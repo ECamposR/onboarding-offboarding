@@ -1,0 +1,1296 @@
+/**
+ * Pruebas puras de dashboard/bootstrap V1.8 con hojas en memoria.
+ * No se conecta a SpreadsheetApp ni escribe datos reales.
+ */
+
+function pruebaDashboardBootstrapV18Pura() {
+
+  const contexto = webTestContextoV18_(webTestDatosV18_(4), true);
+
+  const perfil = authConstruirPerfilContextoV18_(
+    contexto,
+    'local@ejemplo.test'
+  );
+
+  const respuestaDashboard = webDashboardRespuestaV18_(
+    contexto,
+    perfil
+  );
+
+  const esperado = webTestDashboardLegacyV173_(
+    perfil,
+    contexto.tables.Movimientos,
+    contexto.tables.Personas,
+    contexto.tables.Tareas,
+    contexto.tables.Operaciones,
+    [
+      { operacion_id: 'SV1' },
+      { operacion_id: 'SV2' }
+    ]
+  );
+
+  webTestAssertV18_(
+    JSON.stringify(respuestaDashboard.dashboard) === JSON.stringify(esperado),
+    'El dashboard V1.8 debe conservar el resultado funcional V1.7.3. ' +
+    'Actual: ' + JSON.stringify(respuestaDashboard.dashboard) +
+    ' Esperado: ' + JSON.stringify(esperado)
+  );
+
+  webTestAssertV18_(
+    Object.keys(respuestaDashboard).join(',') ===
+      'ok,dashboard,personas_activas',
+    'La respuesta pública de dashboard debe conservar sus campos y orden.'
+  );
+
+  const metricasDashboard = ctxMetricasV18_(contexto);
+
+  ['Movimientos', 'Personas', 'Tareas', 'Operaciones'].forEach(tabla => {
+
+    webTestAssertV18_(
+      metricasDashboard.tables[tabla].loads === 1,
+      'Dashboard carga ' + tabla + ' una vez.'
+    );
+
+  });
+
+  const grande = webTestContextoV18_(webTestDatosV18_(30), true);
+
+  const perfilGrande = authConstruirPerfilContextoV18_(
+    grande,
+    'local@ejemplo.test'
+  );
+
+  webDashboardRespuestaV18_(grande, perfilGrande);
+
+  const cargasGrandes = ctxMetricasV18_(grande).tables;
+
+  ['Movimientos', 'Personas', 'Tareas', 'Operaciones'].forEach(tabla => {
+
+    webTestAssertV18_(
+      cargasGrandes[tabla].loads === 1,
+      'Aumentar movimientos no debe aumentar cargas de ' + tabla + '.'
+    );
+
+  });
+
+  const perfilLocal = authConstruirPerfilContextoV18_(
+    contexto,
+    'local@ejemplo.test'
+  );
+
+  const visiblesLocal = authOperacionesVisiblesContextoV18_(
+    perfilLocal,
+    contexto
+  );
+
+  webTestAssertV18_(
+    visiblesLocal.map(op => op.operacion_id).join(',') === 'SV1,SV2',
+    'Operaciones visibles deben seguir el conjunto de todos los roles asignados.'
+  );
+
+  webTestAssertV18_(
+    authTienePermisoContextoV18_(perfilLocal, 'RRHH', 'SV1', contexto),
+    'Debe conservar el rol local en la operación asignada.'
+  );
+
+  webTestAssertV18_(
+    !authTienePermisoContextoV18_(perfilLocal, 'RRHH', 'SV2', contexto),
+    'No debe ampliar el permiso local a otra operación.'
+  );
+
+  const perfilGlobal = authConstruirPerfilContextoV18_(
+    contexto,
+    'global@ejemplo.test'
+  );
+
+  const visiblesGlobal = authOperacionesVisiblesContextoV18_(
+    perfilGlobal,
+    contexto
+  );
+
+  webTestAssertV18_(
+    visiblesGlobal.map(op => op.operacion_id).join(',') === 'SV1,SV2',
+    'El permiso global debe incluir todas las operaciones activas.'
+  );
+
+  webTestAssertV18_(
+    authTienePermisoContextoV18_(perfilGlobal, 'RRHH', 'SV2', contexto),
+    'ADMIN global conserva la autorización global existente.'
+  );
+
+  webTestAssertV18_(
+    !authTienePermisoContextoV18_(perfilGlobal, 'RRHH', 'OFF', contexto),
+    'El permiso global no debe incluir operaciones desactivadas.'
+  );
+
+  webTestAssertV18_(
+    !visiblesGlobal.some(op => op.operacion_id === 'OFF'),
+    'La operación inactiva debe quedar excluida.'
+  );
+
+  const tareasIndex = ctxIndiceV18_(contexto, 'Tareas', 'movimiento_id');
+
+  webTestAssertV18_(
+    (tareasIndex.get('MOV-SIN-TAREAS') || []).length === 0,
+    'El movimiento sin tareas debe tener agrupación vacía.'
+  );
+
+  const movimientoSinPersona = contexto.tables.Movimientos.find(
+    m => m.movimiento_id === 'MOV-SIN-PERSONA'
+  );
+
+  const resumenSinPersona = webMovimientoResumenV18_(
+    movimientoSinPersona,
+    perfilLocal,
+    webIndiceOperativoV18_(contexto)
+  );
+
+  webTestAssertV18_(
+    resumenSinPersona.persona === 'Persona no encontrada',
+    'Debe conservar el texto para persona inexistente.'
+  );
+
+  webTestAssertV18_(
+    resumenSinPersona.tareas_total === 0 &&
+      resumenSinPersona.progreso === 0 &&
+      resumenSinPersona.mis_tareas === 0,
+    'Movimiento sin tareas debe conservar resumen vacío.'
+  );
+
+  const indices = webIndiceOperativoV18_(contexto);
+
+  webTestAssertV18_(
+    webFechaZonaContextoV18_(
+      new Date('2026-10-01T03:30:00Z'),
+      'SV1',
+      indices.operacionesPorId,
+      false
+    ) === '2026-09-30',
+    'La fecha debe usar la zona horaria de la operación.'
+  );
+
+  webTestAssertV18_(
+    JSON.stringify(webResponsablesContextoV18_(
+      'SV1',
+      'RRHH',
+      contexto.tables.Usuarios,
+      contexto.tables.Permisos
+    )) === JSON.stringify([
+      { email: 'global@ejemplo.test', nombre: 'Global' },
+      { email: 'local@ejemplo.test', nombre: 'Local' }
+    ]),
+    'Los responsables locales/globales deben coincidir con las reglas V1.7.3.'
+  );
+
+  const contextoBootstrap = webTestContextoV18_(
+    webTestDatosV18_(4),
+    true
+  );
+
+  const perfilBootstrap = authConstruirPerfilContextoV18_(
+    contextoBootstrap,
+    'local@ejemplo.test'
+  );
+
+  const bootstrap = webBootstrapRespuestaV18_(
+    contextoBootstrap,
+    perfilBootstrap
+  );
+
+  const dashboardBootstrapEsperado = webTestDashboardLegacyV173_(
+    perfilBootstrap,
+    contextoBootstrap.tables.Movimientos,
+    contextoBootstrap.tables.Personas,
+    contextoBootstrap.tables.Tareas,
+    contextoBootstrap.tables.Operaciones,
+    [
+      { operacion_id: 'SV1' },
+      { operacion_id: 'SV2' }
+    ]
+  );
+
+  const responsablesGlobales = [
+    { email: 'global@ejemplo.test', nombre: 'Global' }
+  ];
+
+  const bootstrapEsperado = {
+
+    ok: true,
+
+    version: WEB_VERSION,
+
+    usuario: {
+
+      email: 'local@ejemplo.test',
+
+      nombre: 'Local',
+
+      roles: ['RRHH', 'IT'],
+
+      permisos: [
+        { rol: 'RRHH', operacion_id: 'SV1' },
+        { rol: 'IT', operacion_id: 'SV2' }
+      ],
+
+      admin_global: false
+
+    },
+
+    capacidades: {
+
+      crear_movimientos: true
+
+    },
+
+    operaciones: [
+      { operacion_id: 'SV1', nombre: 'Local', pais: 'SV' },
+      { operacion_id: 'SV2', nombre: 'Global', pais: 'US' }
+    ],
+
+    departamentos: [
+      { codigo: 'VENTAS', nombre: 'Ventas' }
+    ],
+
+    puestos: [
+      { codigo: 'VENDEDOR', nombre: 'Vendedor', departamento_id: 'VENTAS' }
+    ],
+
+    sistemas: [
+      { sistema_id: 'CORREO', nombre: 'Correo', administracion: 'EXTERNO' }
+    ],
+
+    responsables: {
+
+      SV1: {
+
+        RRHH: [
+          { email: 'global@ejemplo.test', nombre: 'Global' },
+          { email: 'local@ejemplo.test', nombre: 'Local' }
+        ],
+
+        IT: responsablesGlobales,
+
+        GERENCIA: responsablesGlobales
+
+      },
+
+      SV2: {
+
+        RRHH: responsablesGlobales,
+
+        IT: [
+          { email: 'global@ejemplo.test', nombre: 'Global' },
+          { email: 'local@ejemplo.test', nombre: 'Local' }
+        ],
+
+        GERENCIA: responsablesGlobales
+
+      }
+
+    },
+
+    operaciones_baja_variable: ['SV1'],
+
+    personas_activas: [],
+
+    dashboard: dashboardBootstrapEsperado
+
+  };
+
+  webTestAssertV18_(
+    JSON.stringify(bootstrap) === JSON.stringify(bootstrapEsperado),
+    'El bootstrap V1.8 debe conservar campos y valores funcionales V1.7.3.'
+  );
+
+  const metricasBootstrap = ctxMetricasV18_(contextoBootstrap);
+
+  [
+    'Operaciones',
+    'Catalogos',
+    'Sistemas',
+    'ReglasResponsables',
+    'Usuarios',
+    'Permisos',
+    'Personas',
+    'Movimientos',
+    'Tareas'
+  ].forEach(tabla => {
+
+    webTestAssertV18_(
+      metricasBootstrap.tables[tabla].loads === 1,
+      'Bootstrap carga ' + tabla + ' una vez.'
+    );
+
+  });
+
+  webTestAssertV18_(
+    bootstrap.operaciones.map(op => op.operacion_id).join(',') === 'SV1,SV2',
+    'Bootstrap debe conservar el alcance local de operaciones.'
+  );
+
+  webTestAssertV18_(
+    bootstrap.responsables.SV1.RRHH.length === 2 &&
+      bootstrap.responsables.SV1.IT.length === 1 &&
+      bootstrap.responsables.SV1.GERENCIA.length === 1,
+    'Bootstrap debe preservar los grupos de responsables.'
+  );
+
+  const contextoDiagnostico = webTestContextoV18_(
+    webTestDatosV18_(2),
+    true
+  );
+
+  const perfilDiagnostico = authConstruirPerfilContextoV18_(
+    contextoDiagnostico,
+    'local@ejemplo.test'
+  );
+
+  webDiagnosticarRespuestaContextoV18_(
+    'DASHBOARD',
+    contextoDiagnostico,
+    perfilDiagnostico
+  );
+
+  const cargasDiagnostico = ctxMetricasV18_(contextoDiagnostico).tables;
+
+  webTestAssertV18_(
+    cargasDiagnostico.Movimientos.loads === 1 &&
+      cargasDiagnostico.Personas.loads === 1 &&
+      cargasDiagnostico.Tareas.loads === 1 &&
+      cargasDiagnostico.Operaciones.loads === 1,
+    'El diagnóstico debe medir el mismo builder productivo.'
+  );
+
+  return {
+
+    ok: true,
+
+    pruebas: [
+      'dashboard contra referencia V1.7.3',
+      'cargas constantes al crecer movimientos',
+      'permisos locales y globales con operación activa',
+      'operación desactivada',
+      'movimiento sin persona ni tareas',
+      'lookup de zona horaria desde operaciones',
+      'responsables desde snapshots precargados',
+      'bootstrap con una carga por tabla',
+      'diagnóstico estructural sobre builder compartido'
+    ]
+
+  };
+
+}
+
+
+function webDiagnosticarRespuestaContextoV18_(flujo, ctx, perfil) {
+
+  if (flujo === 'DASHBOARD') {
+    return webDashboardRespuestaV18_(ctx, perfil);
+  }
+
+  return webBootstrapRespuestaV18_(ctx, perfil);
+
+}
+
+
+function webTestPerfilV18_() {
+
+  return {
+
+    email: 'local@ejemplo.test',
+
+    nombre: 'Local',
+
+    roles: ['RRHH'],
+
+    permisos: [
+      { rol: 'RRHH', operacion_id: 'SV1' }
+    ]
+
+  };
+
+}
+
+
+function webTestDatosV18_(cantidadMovimientos) {
+
+  const datos = {};
+
+  Object.keys(DB).forEach(tabla => {
+
+    datos[tabla] = [DB[tabla]];
+
+  });
+
+  datos.Operaciones.push(
+    webTestRegistroV18_('Operaciones', {
+      operacion_id: 'SV1',
+      pais: 'SV',
+      nombre: 'Local',
+      zona_horaria: 'America/El_Salvador',
+      activa: true
+    }),
+    webTestRegistroV18_('Operaciones', {
+      operacion_id: 'SV2',
+      pais: 'US',
+      nombre: 'Global',
+      zona_horaria: 'America/New_York',
+      activa: true
+    }),
+    webTestRegistroV18_('Operaciones', {
+      operacion_id: 'OFF',
+      pais: 'SV',
+      nombre: 'Inactiva',
+      zona_horaria: 'America/El_Salvador',
+      activa: false
+    })
+  );
+
+  datos.Usuarios.push(
+    webTestRegistroV18_('Usuarios', {
+      email: 'local@ejemplo.test',
+      nombre: 'Local',
+      activo: true
+    }),
+    webTestRegistroV18_('Usuarios', {
+      email: 'global@ejemplo.test',
+      nombre: 'Global',
+      activo: true
+    }),
+    webTestRegistroV18_('Usuarios', {
+      email: 'disabled@ejemplo.test',
+      nombre: 'Inactivo',
+      activo: false
+    })
+  );
+
+  datos.Permisos.push(
+    webTestRegistroV18_('Permisos', {
+      email: 'local@ejemplo.test',
+      rol: 'RRHH',
+      operacion_id: 'SV1'
+    }),
+    webTestRegistroV18_('Permisos', {
+      email: 'local@ejemplo.test',
+      rol: 'IT',
+      operacion_id: 'SV2'
+    }),
+    webTestRegistroV18_('Permisos', {
+      email: 'local@ejemplo.test',
+      rol: 'GERENCIA',
+      operacion_id: 'OFF'
+    }),
+    webTestRegistroV18_('Permisos', {
+      email: 'global@ejemplo.test',
+      rol: 'ADMIN',
+      operacion_id: '*'
+    }),
+    webTestRegistroV18_('Permisos', {
+      email: 'global@ejemplo.test',
+      rol: 'RRHH',
+      operacion_id: '*'
+    }),
+    webTestRegistroV18_('Permisos', {
+      email: 'global@ejemplo.test',
+      rol: 'IT',
+      operacion_id: '*'
+    }),
+    webTestRegistroV18_('Permisos', {
+      email: 'global@ejemplo.test',
+      rol: 'GERENCIA',
+      operacion_id: '*'
+    }),
+    webTestRegistroV18_('Permisos', {
+      email: 'disabled@ejemplo.test',
+      rol: 'RRHH',
+      operacion_id: 'SV1'
+    })
+  );
+
+  datos.Catalogos.push(
+    webTestRegistroV18_('Catalogos', {
+      tipo: 'DEPARTAMENTO',
+      codigo: 'VENTAS',
+      nombre: 'Ventas',
+      codigo_padre: '',
+      activo: true
+    }),
+    webTestRegistroV18_('Catalogos', {
+      tipo: 'PUESTO',
+      codigo: 'VENDEDOR',
+      nombre: 'Vendedor',
+      codigo_padre: 'VENTAS',
+      activo: true
+    })
+  );
+
+  datos.Sistemas.push(
+    webTestRegistroV18_('Sistemas', {
+      sistema_id: 'CORREO',
+      nombre: 'Correo',
+      administracion: 'EXTERNO',
+      activo: true
+    })
+  );
+
+  datos.ReglasResponsables.push(
+    webTestRegistroV18_('ReglasResponsables', {
+      operacion_id: 'SV1',
+      accion: 'SOLICITAR_BAJA_EXTERNA',
+      rol_responsable: 'VARIABLE',
+      seleccion_manual: true
+    })
+  );
+
+  datos.Personas.push(
+    webTestRegistroV18_('Personas', {
+      persona_id: 'P-1',
+      nombre_completo: 'Persona 1',
+      correo_corporativo: '',
+      estado_laboral: 'ACTIVO'
+    })
+  );
+
+  datos.Movimientos.push(
+    webTestRegistroV18_('Movimientos', {
+      movimiento_id: 'MOV-SIN-TAREAS',
+      codigo: 'ONB-2026-0001',
+      persona_id: 'P-1',
+      tipo: 'ONBOARDING',
+      operacion_id: 'SV1',
+      departamento_id: 'VENTAS',
+      puesto_id: 'VENDEDOR',
+      fecha_efectiva: new Date('2026-10-01T03:30:00Z'),
+      registrado_at: new Date('2026-09-01T12:00:00Z'),
+      estado: 'NUEVO'
+    }),
+    webTestRegistroV18_('Movimientos', {
+      movimiento_id: 'MOV-SIN-PERSONA',
+      codigo: 'ONB-2026-0002',
+      persona_id: 'NO-EXISTE',
+      tipo: 'ONBOARDING',
+      operacion_id: 'SV1',
+      departamento_id: 'VENTAS',
+      puesto_id: 'VENDEDOR',
+      fecha_efectiva: new Date('2026-10-02T03:30:00Z'),
+      registrado_at: new Date('2026-09-02T12:00:00Z'),
+      estado: 'NUEVO'
+    })
+  );
+
+  for (let i = 0; i < cantidadMovimientos; i++) {
+
+    const movimientoId = 'MOV-' + i;
+
+    const personaId = 'PX-' + i;
+
+    datos.Personas.push(
+      webTestRegistroV18_('Personas', {
+        persona_id: personaId,
+        nombre_completo: 'Persona ' + i,
+        estado_laboral: 'PREINGRESO'
+      })
+    );
+
+    datos.Movimientos.push(
+      webTestRegistroV18_('Movimientos', {
+        movimiento_id: movimientoId,
+        codigo: 'ONB-2026-' + String(i + 10).padStart(4, '0'),
+        persona_id: personaId,
+        tipo: 'ONBOARDING',
+        operacion_id: i % 2 ? 'SV1' : 'SV2',
+        departamento_id: 'VENTAS',
+        puesto_id: 'VENDEDOR',
+        fecha_efectiva: new Date('2026-10-03T12:00:00Z'),
+        registrado_at: new Date('2026-09-03T12:00:00Z'),
+        estado: 'PREPARACION'
+      })
+    );
+
+    datos.Tareas.push(
+      webTestRegistroV18_('Tareas', {
+        tarea_id: 'T-' + i,
+        movimiento_id: movimientoId,
+        codigo_catalogo: 'ON-TEST',
+        descripcion: 'Preparar acceso',
+        categoria: 'IT',
+        responsable_email: 'local@ejemplo.test',
+        obligatoria: true,
+        critica_preingreso: i === 1,
+        estado: i === 1 ? 'BLOQUEADA' : 'PENDIENTE',
+        fecha_limite: new Date('2026-10-02T12:00:00Z')
+      })
+    );
+
+  }
+
+  return datos;
+
+}
+
+
+function webTestRegistroV18_(tabla, valores) {
+
+  const registro = {};
+
+  DB[tabla].forEach(campo => {
+    registro[campo] = '';
+  });
+
+  Object.keys(valores).forEach(campo => {
+    registro[campo] = valores[campo];
+  });
+
+  return DB[tabla].map(campo => registro[campo]);
+
+}
+
+
+function webTestContextoV18_(datos, metricas) {
+
+  const hojas = {};
+
+  Object.keys(datos).forEach(tabla => {
+
+    hojas[tabla] = webTestHojaV18_(datos[tabla]);
+
+  });
+
+  const spreadsheet = {
+
+    getSheetByName: nombre => hojas[nombre] || null
+
+  };
+
+  return ctxCrearV18_({
+
+    metricas: metricas === true,
+
+    spreadsheetFactory: () => spreadsheet
+
+  });
+
+}
+
+
+function webTestHojaV18_(valores) {
+
+  const matriz = valores.map(fila => fila.slice());
+
+  return {
+
+    getMaxColumns: () => matriz[0].length,
+
+    getMaxRows: () => Math.max(matriz.length, 10),
+
+    getLastRow: () => {
+
+      for (let i = matriz.length - 1; i >= 0; i--) {
+
+        if (matriz[i].some(valor => valor !== '' && valor != null)) {
+          return i + 1;
+        }
+
+      }
+
+      return 0;
+
+    },
+
+    getRange: (fila, columna, alto, ancho) => ({
+
+      getValues: () => {
+
+        const salida = [];
+
+        for (let y = 0; y < alto; y++) {
+
+          const filaValores = [];
+
+          for (let x = 0; x < ancho; x++) {
+
+            filaValores.push(
+              matriz[fila - 1 + y] &&
+              matriz[fila - 1 + y][columna - 1 + x] !== undefined
+                ? matriz[fila - 1 + y][columna - 1 + x]
+                : ''
+            );
+
+          }
+
+          salida.push(filaValores);
+
+        }
+
+        return salida;
+
+      }
+
+    })
+
+  };
+
+}
+
+
+function webTestDashboardLegacyV173_(
+  perfil,
+  movimientosDatos,
+  personasDatos,
+  tareasDatos,
+  operacionesDatos,
+  operacionesVisibles
+) {
+
+  const operaciones = new Set(
+    operacionesVisibles.map(op => op.operacion_id)
+  );
+
+  const movimientos = movimientosDatos
+    .filter(m =>
+      operaciones.has(m.operacion_id) &&
+      m.estado !== 'COMPLETADO' &&
+      m.estado !== 'CANCELADO'
+    )
+    .map(m => {
+
+      const persona = personasDatos.find(
+        p => p.persona_id === m.persona_id
+      ) || null;
+
+      const tareas = tareasDatos.filter(
+        tarea => tarea.movimiento_id === m.movimiento_id
+      );
+
+      const resumen = tareaResumenEstados_(tareas);
+
+      const operacion = operacionesDatos.find(
+        op => op.operacion_id === m.operacion_id
+      );
+
+      return {
+
+        movimiento_id: m.movimiento_id,
+
+        codigo: m.codigo,
+
+        tipo: m.tipo,
+
+        persona_id: m.persona_id,
+
+        persona: persona
+          ? persona.nombre_completo
+          : 'Persona no encontrada',
+
+        operacion_id: m.operacion_id,
+
+        departamento_id: m.departamento_id,
+
+        puesto_id: m.puesto_id,
+
+        fecha_efectiva: webTestFechaLegacyV173_(
+          m.fecha_efectiva,
+          operacion,
+          false
+        ),
+
+        estado: m.estado,
+
+        estado_etiqueta: tareaEtiquetaMovimiento_(m.estado),
+
+        progreso: resumen.progreso,
+
+        tareas_total: resumen.total,
+
+        pendientes_obligatorias: resumen.pendientes_obligatorias,
+
+        bloqueadas: resumen.bloqueadas,
+
+        mis_tareas: tareas.filter(tarea =>
+          authNormalizarEmail_(tarea.responsable_email) === perfil.email &&
+          !tareaEsResuelta_(tarea.estado)
+        ).length
+
+      };
+
+    });
+
+  movimientos.sort((a, b) => {
+
+    if (a.fecha_efectiva !== b.fecha_efectiva) {
+      return a.fecha_efectiva.localeCompare(b.fecha_efectiva);
+    }
+
+    return a.codigo.localeCompare(b.codigo);
+
+  });
+
+  const movimientosPorId = new Map(
+    movimientos.map(m => [m.movimiento_id, m])
+  );
+
+  const misTareas = tareasDatos
+    .filter(tarea =>
+      authNormalizarEmail_(tarea.responsable_email) === perfil.email &&
+      !tareaEsResuelta_(tarea.estado) &&
+      movimientosPorId.has(tarea.movimiento_id)
+    )
+    .map(tarea => {
+
+      const movimiento = movimientosPorId.get(tarea.movimiento_id);
+
+      const operacion = operacionesDatos.find(
+        op => op.operacion_id === movimiento.operacion_id
+      );
+
+      return {
+
+        tarea_id: tarea.tarea_id,
+
+        movimiento_id: tarea.movimiento_id,
+
+        codigo_movimiento: movimiento.codigo,
+
+        persona: movimiento.persona,
+
+        tipo_movimiento: movimiento.tipo,
+
+        operacion_id: movimiento.operacion_id,
+
+        codigo_tarea: tarea.codigo_catalogo,
+
+        descripcion: tarea.descripcion,
+
+        estado: tarea.estado,
+
+        fecha_limite: webTestFechaLegacyV173_(
+          tarea.fecha_limite,
+          operacion,
+          false
+        ),
+
+        obligatoria: tarea.obligatoria === true,
+
+        critica: tarea.critica_preingreso === true
+
+      };
+
+    });
+
+  misTareas.sort((a, b) =>
+    (a.fecha_limite || '9999').localeCompare(b.fecha_limite || '9999')
+  );
+
+  return {
+
+    movimientos: movimientos,
+
+    mis_tareas: misTareas,
+
+    resumen: {
+
+      movimientos_abiertos: movimientos.length,
+
+      mis_tareas_pendientes: misTareas.length,
+
+      bloqueadas: movimientos.reduce(
+        (total, movimiento) => total + movimiento.bloqueadas,
+        0
+      ),
+
+      onboardings: movimientos.filter(m => m.tipo === 'ONBOARDING').length,
+
+      offboardings: movimientos.filter(m => m.tipo === 'OFFBOARDING').length
+
+    }
+
+  };
+
+}
+
+
+function webTestFechaLegacyV173_(fecha, operacion, conHora) {
+
+  if (!fecha || !(fecha instanceof Date)) {
+    return '';
+  }
+
+  if (!operacion) {
+    throw new Error('No se encontró la operación.');
+  }
+
+  const zona = operacion.zona_horaria || Session.getScriptTimeZone();
+
+  return Utilities.formatDate(
+    fecha,
+    zona,
+    conHora ? 'yyyy-MM-dd HH:mm:ss' : 'yyyy-MM-dd'
+  );
+
+}
+
+
+function webTestAssertV18_(condicion, mensaje) {
+
+  if (!condicion) {
+    throw new Error(mensaje);
+  }
+
+}
+
+
+function pruebaDetalleMovimientoV18Pura() {
+  const datos = webTestDatosV18_(0);
+  const fechaEfectiva = new Date('2026-10-01T03:30:00Z');
+
+  datos.Movimientos.push(
+    webTestRegistroV18_('Movimientos', {
+      movimiento_id: 'MOV-DETALLE',
+      codigo: 'ONB-DETALLE',
+      persona_id: 'P-1',
+      tipo: 'ONBOARDING',
+      operacion_id: 'SV1',
+      departamento_id: 'VENTAS',
+      puesto_id: 'VENDEDOR',
+      perfil: 'OPERATIVO',
+      jefatura_email: 'jefatura@example.test',
+      rrhh_email: 'rrhh@example.test',
+      it_email: 'it@example.test',
+      fecha_efectiva: fechaEfectiva,
+      estado: 'PREPARACION',
+      ticket_referencia: '',
+      observaciones: ''
+    }),
+    webTestRegistroV18_('Movimientos', {
+      movimiento_id: 'MOV-DETALLE-OFF',
+      codigo: 'OFF-DETALLE',
+      persona_id: 'P-1',
+      tipo: 'OFFBOARDING',
+      operacion_id: 'SV1',
+      departamento_id: 'VENTAS',
+      puesto_id: 'VENDEDOR',
+      fecha_efectiva: new Date('2026-10-02T03:30:00Z'),
+      estado: 'EN_BAJA',
+      ticket_referencia: 'TK-1',
+      observaciones: 'nota de baja'
+    })
+  );
+
+  datos.Tareas.push(
+    webTestRegistroV18_('Tareas', {
+      tarea_id: 'T-DET-2',
+      movimiento_id: 'MOV-DETALLE',
+      codigo_catalogo: 'ON-2',
+      descripcion: 'Segunda tarea',
+      categoria: 'IT',
+      fecha_limite: new Date('2026-10-02T03:30:00Z'),
+      obligatoria: true,
+      estado: 'COMPLETADA',
+      creado_at: new Date('2026-09-29T15:00:00Z'),
+      completado_at: new Date('2026-09-30T15:30:00Z')
+    }),
+    webTestRegistroV18_('Tareas', {
+      tarea_id: 'T-DET-1',
+      movimiento_id: 'MOV-DETALLE',
+      codigo_catalogo: 'ON-1',
+      descripcion: 'Primera tarea',
+      categoria: 'RRHH',
+      fecha_limite: new Date('2026-10-01T03:30:00Z'),
+      obligatoria: true,
+      estado: 'PENDIENTE',
+      creado_at: new Date('2026-09-28T15:00:00Z')
+    }),
+    webTestRegistroV18_('Tareas', {
+      tarea_id: 'T-DET-3',
+      movimiento_id: 'MOV-DETALLE',
+      codigo_catalogo: 'ON-3',
+      descripcion: 'Tercera tarea',
+      categoria: 'IT',
+      fecha_limite: new Date('2026-10-03T03:30:00Z'),
+      obligatoria: true,
+      estado: 'NO_APLICA',
+      creado_at: new Date('2026-09-30T15:00:00Z'),
+      completado_at: new Date('2026-09-30T16:30:00Z'),
+      observaciones: ''
+    })
+  );
+
+  datos.Accesos.push(
+    webTestRegistroV18_('Accesos', {
+      acceso_id: 'A-2',
+      persona_id: 'P-1',
+      sistema_id: 'CORREO',
+      usuario_sistema: 'p1',
+      estado: 'PENDIENTE',
+      fecha_alta: new Date('2026-10-01T03:30:00Z')
+    }),
+    webTestRegistroV18_('Accesos', {
+      acceso_id: 'A-1',
+      persona_id: 'P-1',
+      sistema_id: 'CORREO',
+      usuario_sistema: '',
+      estado: 'ACTIVO',
+      fecha_alta: new Date('2026-10-02T03:30:00Z'),
+      confirmado_por: 'it@example.test'
+    })
+  );
+
+  datos.Activos.push(
+    webTestRegistroV18_('Activos', {
+      asignacion_id: 'AS-2',
+      persona_id: 'P-1',
+      tipo_activo: 'LAPTOP',
+      identificador: 'LT-2',
+      descripcion: '',
+      fecha_asignacion: new Date('2026-10-01T03:30:00Z'),
+      estado: 'ASIGNADO'
+    }),
+    webTestRegistroV18_('Activos', {
+      asignacion_id: 'AS-1',
+      persona_id: 'P-1',
+      tipo_activo: 'CELULAR',
+      identificador: 'CE-1',
+      descripcion: 'Equipo devuelto',
+      fecha_asignacion: new Date('2026-09-29T03:30:00Z'),
+      estado: 'DEVUELTO'
+    })
+  );
+
+  const ctx = webTestContextoV18_(datos, true);
+  const perfil = authConstruirPerfilContextoV18_(
+    ctx,
+    'local@ejemplo.test'
+  );
+
+  const movimiento = webExigirMovimientoContextoV18_(
+    ctx,
+    'MOV-DETALLE'
+  );
+
+  const actual = webDetalleMovimientoContextoV18_(
+    ctx,
+    movimiento,
+    'MOV-DETALLE',
+    perfil
+  );
+
+  const esperado = webTestDetalleLegacyV173_(
+    datos,
+    'MOV-DETALLE',
+    'ONBOARDING'
+  );
+
+  webTestAssertV18_(
+    JSON.stringify(actual) === JSON.stringify(esperado),
+    'Detalle onboarding debe conservar la respuesta semántica V1.7.3.'
+  );
+
+  webTestAssertV18_(
+    actual.tareas.map(t => t.tarea_id).join(',') ===
+      'T-DET-2,T-DET-1,T-DET-3',
+    'Debe conservar el orden físico de tareas.'
+  );
+
+  webTestAssertV18_(
+    actual.accesos.map(a => a.acceso_id).join(',') === 'A-2,A-1' &&
+      actual.activos.map(a => a.asignacion_id).join(',') === 'AS-2,AS-1',
+    'Debe conservar el orden físico de accesos y activos.'
+  );
+
+  webTestAssertV18_(
+    actual.movimiento.fecha_efectiva === '2026-09-30' &&
+      actual.tareas[0].fecha_limite === '2026-10-01' &&
+      actual.accesos[0].fecha_alta === '2026-09-30',
+    'Fechas del detalle deben usar la zona horaria de la operación.'
+  );
+
+  const detailProfile = {
+    email: 'local@ejemplo.test',
+    permisos: [{ rol: 'RRHH', operacion_id: 'SV1' }]
+  };
+  const offMovimiento = webExigirMovimientoContextoV18_(
+    ctx,
+    'MOV-DETALLE-OFF'
+  );
+
+  webTestAssertV18_(
+    JSON.stringify(webDetalleMovimientoContextoV18_(
+      ctx,
+      offMovimiento,
+      'MOV-DETALLE-OFF',
+      detailProfile
+    )) === JSON.stringify(webTestDetalleLegacyV173_(
+      datos,
+      'MOV-DETALLE-OFF',
+      'OFFBOARDING'
+    )),
+    'Detalle offboarding debe conservar su respuesta V1.7.3.'
+  );
+
+  const cargas = ctxMetricasV18_(ctx).tables;
+  [
+    'Movimientos', 'Usuarios', 'Permisos', 'Operaciones',
+    'Personas', 'Tareas', 'Accesos', 'Activos'
+  ].forEach(tabla => {
+    webTestAssertV18_(
+      cargas[tabla] && cargas[tabla].loads === 1,
+      'La tabla ' + tabla + ' debe cargarse una sola vez por contexto.'
+    );
+  });
+
+  webTestAssertErrorV18_(
+    () => webExigirMovimientoContextoV18_(ctx, 'NO-EXISTE'),
+    'Movimiento inexistente.'
+  );
+
+  webTestAssertErrorV18_(
+    () => webDetalleMovimientoContextoV18_(
+      ctx,
+      movimiento,
+      'MOV-DETALLE',
+      {
+        email: 'local@ejemplo.test',
+        permisos: [{ rol: 'RRHH', operacion_id: 'SV2' }]
+      }
+    ),
+    'No tenés acceso a este movimiento.'
+  );
+
+  const movimientoSinPersona = webTestRegistroV18_(
+    'Movimientos',
+    {
+      movimiento_id: 'MOV-SIN-PERSONA-DET',
+      persona_id: 'P-NO-EXISTE',
+      tipo: 'ONBOARDING',
+      operacion_id: 'SV1'
+    }
+  );
+  const datosSinPersona = webTestDatosV18_(0);
+  datosSinPersona.Movimientos.push(movimientoSinPersona);
+  const ctxSinPersona = webTestContextoV18_(datosSinPersona, true);
+  const moveSinPersona = webExigirMovimientoContextoV18_(
+    ctxSinPersona,
+    'MOV-SIN-PERSONA-DET'
+  );
+
+  webTestAssertErrorV18_(
+    () => webDetalleMovimientoContextoV18_(
+      ctxSinPersona,
+      moveSinPersona,
+      'MOV-SIN-PERSONA-DET',
+      perfil
+    ),
+    'No se encontró la persona del movimiento.'
+  );
+
+  return {
+    ok: true,
+    comprobaciones: [
+      'respuesta onboarding vs semántica V1.7.3',
+      'respuesta offboarding vs semántica V1.7.3',
+      'estados de tareas y resumen',
+      'accesos/activos en varios estados',
+      'campos vacíos, fechas y zona horaria',
+      'orden físico de arrays',
+      'cargas únicas de las ocho tablas',
+      'movimiento inexistente',
+      'acceso no autorizado',
+      'persona inexistente'
+    ]
+  };
+}
+
+
+function webTestDetalleLegacyV173_(datos, movimientoId, tipo) {
+  const id = tipo === 'ONBOARDING'
+    ? onbTexto_(movimientoId, 100)
+    : offTexto_(movimientoId, 100);
+
+  const movimiento = datos.Movimientos
+    .map(fila => webTestObjetoDesdeFilaV18_('Movimientos', fila))
+    .find(registro => registro.movimiento_id === id);
+
+  if (!movimiento) throw new Error('Movimiento inexistente.');
+
+  const persona = datos.Personas
+    .map(fila => webTestObjetoDesdeFilaV18_('Personas', fila))
+    .find(registro => registro.persona_id === movimiento.persona_id);
+
+  if (!persona && tipo === 'ONBOARDING') {
+    throw new Error('No se encontró la persona del movimiento.');
+  }
+
+  const operacion = datos.Operaciones
+    .map(fila => webTestObjetoDesdeFilaV18_('Operaciones', fila))
+    .find(registro => registro.operacion_id === movimiento.operacion_id);
+
+  if (!operacion) throw new Error('No se encontró la operación.');
+
+  const zona = operacion.zona_horaria || Session.getScriptTimeZone();
+  const tareas = datos.Tareas
+    .map(fila => webTestObjetoDesdeFilaV18_('Tareas', fila))
+    .filter(registro => registro.movimiento_id === id);
+  const accesos = datos.Accesos
+    .map(fila => webTestObjetoDesdeFilaV18_('Accesos', fila))
+    .filter(registro => registro.persona_id === movimiento.persona_id);
+  const activos = datos.Activos
+    .map(fila => webTestObjetoDesdeFilaV18_('Activos', fila))
+    .filter(registro => registro.persona_id === movimiento.persona_id);
+
+  const movimientoRespuesta = {
+    movimiento_id: movimiento.movimiento_id,
+    codigo: movimiento.codigo,
+    operacion_id: movimiento.operacion_id,
+    departamento_id: movimiento.departamento_id,
+    puesto_id: movimiento.puesto_id
+  };
+  if (tipo === 'ONBOARDING') movimientoRespuesta.perfil = movimiento.perfil;
+  movimientoRespuesta[tipo === 'ONBOARDING' ? 'fecha_efectiva' : 'fecha_salida'] =
+    tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
+  movimientoRespuesta.estado = movimiento.estado;
+  movimientoRespuesta.estado_etiqueta = tareaEtiquetaMovimiento_(movimiento.estado);
+  movimientoRespuesta.ticket_referencia = movimiento.ticket_referencia || '';
+  movimientoRespuesta.rrhh_email = movimiento.rrhh_email;
+  movimientoRespuesta.it_email = movimiento.it_email;
+  movimientoRespuesta.jefatura_email = movimiento.jefatura_email;
+  movimientoRespuesta.observaciones = movimiento.observaciones || '';
+
+  return {
+    ok: true,
+    persona: {
+      persona_id: persona.persona_id,
+      nombre_completo: persona.nombre_completo,
+      correo_corporativo: persona.correo_corporativo || '',
+      estado_laboral: persona.estado_laboral
+    },
+    movimiento: movimientoRespuesta,
+    resumen: tareaResumenEstados_(tareas),
+    tareas: tareas.map(tarea => tareaSerializarTarea_(tarea, zona)),
+    accesos: accesos.map(acceso => onbSerializarAcceso_(acceso, zona)),
+    activos: activos.map(activo => onbSerializarActivo_(activo, zona))
+  };
+}
+
+
+function webTestObjetoDesdeFilaV18_(tabla, fila) {
+  const registro = {};
+  DB[tabla].forEach((columna, indice) => {
+    registro[columna] = fila[indice];
+  });
+  return registro;
+}
+
+
+function webTestAssertErrorV18_(ejecutar, mensajeEsperado) {
+  let mensaje = '';
+  try {
+    ejecutar();
+  } catch (error) {
+    mensaje = error.message;
+  }
+
+  webTestAssertV18_(
+    mensaje === mensajeEsperado,
+    'Error esperado "' + mensajeEsperado + '", recibido "' + mensaje + '".'
+  );
+}

@@ -3868,9 +3868,15 @@ function apiRecalcularOffboarding(
   const lock =
     LockService.getScriptLock();
 
-  if (
-    !lock.tryLock(30000)
-  ) {
+  const marcaLock = perfV18FaseInicio_('lockWait');
+  let lockObtenido = false;
+  try {
+    lockObtenido = lock.tryLock(30000);
+  } finally {
+    perfV18FaseFin_(marcaLock, 'lockWaitMs');
+  }
+
+  if (!lockObtenido) {
 
     throw new Error(
       'El sistema está procesando otra operación.'
@@ -3881,14 +3887,18 @@ function apiRecalcularOffboarding(
   try {
 
     const resultado =
-      offRecalcularMovimientoSinLock_(
+      perfV18Fase_(
+        'recalculoOffboarding',
+        () => offRecalcularMovimientoSinLock_(
 
-        id,
+          id,
 
-        perfil.email,
+          perfil.email,
 
-        'Recalculo manual del offboarding'
+          'Recalculo manual del offboarding'
 
+        ),
+        'recalcMs'
       );
 
     SpreadsheetApp.flush();
@@ -4015,6 +4025,19 @@ function apiDetalleOffboarding(
   movimientoId
 ) {
 
+  return perfV18Fase_(
+    'reconstruccionDetalle',
+    () => apiDetalleOffboardingInternoPerfV18_(movimientoId),
+    'detailMs'
+  );
+
+}
+
+
+function apiDetalleOffboardingInternoPerfV18_(
+  movimientoId
+) {
+
   const id =
     offTexto_(
       movimientoId,
@@ -4069,105 +4092,13 @@ function apiDetalleOffboarding(
       }
     );
 
-  return {
-
-    ok: true,
-
-    persona: {
-
-      persona_id:
-        persona.persona_id,
-
-      nombre_completo:
-        persona.nombre_completo,
-
-      correo_corporativo:
-        persona.correo_corporativo || '',
-
-      estado_laboral:
-        persona.estado_laboral
-
-    },
-
-    movimiento: {
-
-      movimiento_id:
-        movimiento.movimiento_id,
-
-      codigo:
-        movimiento.codigo,
-
-      operacion_id:
-        movimiento.operacion_id,
-
-      departamento_id:
-        movimiento.departamento_id,
-
-      puesto_id:
-        movimiento.puesto_id,
-
-      fecha_salida:
-        tareaFechaISOZona_(
-          movimiento.fecha_efectiva,
-          zona
-        ),
-
-      estado:
-        movimiento.estado,
-
-      estado_etiqueta:
-        tareaEtiquetaMovimiento_(
-          movimiento.estado
-        ),
-
-      ticket_referencia:
-        movimiento.ticket_referencia || '',
-
-      rrhh_email:
-        movimiento.rrhh_email,
-
-      it_email:
-        movimiento.it_email,
-
-      jefatura_email:
-        movimiento.jefatura_email,
-
-      observaciones:
-        movimiento.observaciones || ''
-
-    },
-
-    resumen:
-      tareaResumenEstados_(
-        tareas
-      ),
-
-    tareas:
-      tareas.map(
-        t =>
-          tareaSerializarTarea_(
-            t,
-            zona
-          )
-      ),
-
-    accesos:
-      accesos.map(
-        a =>
-          onbSerializarAcceso_(
-            a,
-            zona
-          )
-      ),
-
-    activos:
-      activos.map(
-        a =>
-          onbSerializarActivo_(
-            a,
-            zona
-          )
-      )
-
-  };
+  return webDetalleRespuestaDesdeDatosV18_(
+    movimiento,
+    persona,
+    zona,
+    tareas,
+    accesos,
+    activos,
+    'OFFBOARDING'
+  );
 }
