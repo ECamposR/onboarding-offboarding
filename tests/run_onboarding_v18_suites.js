@@ -76,6 +76,8 @@ if (!/STATE\.detalle\s*\.tareas\s*\.find\s*\(/.test(taskHandlerSource) ||
     !/estado_esperado:\s*task\.estado/.test(taskHandlerSource) ||
     !/diag_task_action_seq:\s*requestSeq/.test(taskHandlerSource) ||
     !/const requestSeq\s*=\s*\+\+taskActionSeq/.test(taskHandlerSource) ||
+    !/if\s*\(STATE\.taskMutationPending\)\s*return/.test(taskHandlerSource) ||
+    !/taskMutationTryAcquireV18_\(STATE,\s*taskId,\s*state\)/.test(taskHandlerSource) ||
     !/tareaActual\.estado\s*!==\s*estadoBaseConflicto/.test(taskChangeSource) ||
     !/perfV18RegistrarConflictoTarea_\(/.test(taskChangeSource) ||
     !/perfV18RegistrarTransicionTarea_\(/.test(taskChangeSource) ||
@@ -83,10 +85,52 @@ if (!/STATE\.detalle\s*\.tareas\s*\.find\s*\(/.test(taskHandlerSource) ||
     /apiWebDetalleMovimiento|apiDetalleOnboarding/.test(taskHandlerSource)) {
   throw new Error('Task action must read the current target state, revalidate fresh state under lock, and apply delta without detail reload');
 }
-if (!/button\.disabled/.test(taskHandlerSource) || !/setButtonBusy\(\s*button,\s*true/.test(taskHandlerSource)) {
-  throw new Error('Task RPC should retain the existing per-button busy guard');
+if (!/button\.disabled/.test(taskHandlerSource) || !/control\.disabled\s*=\s*true/.test(taskHandlerSource)) {
+  throw new Error('Task RPC must preserve the clicked-button guard and disable all task controls');
+}
+if (!/function taskButton\([\s\S]*taskMutationButtonStateV18_\(STATE,\s*id,\s*state\)/.test(html) ||
+    !/aria-disabled="' \+ moreDisabled/.test(html) ||
+    !/if\s*\(STATE\.taskMutationPending\)\s*\{\s*event\.preventDefault\(\)/.test(html)) {
+  throw new Error('Rerendered task actions and More menu must obey the task mutex');
+}
+const taskDeltaApplyAt = taskHandlerSource.indexOf('STATE.detalle = {');
+const taskLockedRenderAt = taskHandlerSource.indexOf('renderDetail();', taskDeltaApplyAt);
+const taskUnlockAt = taskHandlerSource.indexOf('taskMutationReleaseV18_(STATE)');
+if ((taskHandlerSource.match(/\bserver\s*\(/g) || []).length !== 1 ||
+    taskDeltaApplyAt < 0 || taskLockedRenderAt < taskDeltaApplyAt || taskUnlockAt < taskLockedRenderAt ||
+    taskHandlerSource.indexOf('taskMutationTryAcquireV18_(STATE, taskId, state)') > taskHandlerSource.indexOf('const requestSeq = ++taskActionSeq') ||
+    /STATE\.detalle\s*=\s*detalleAnterior|dashboardDirtyAnterior/.test(taskHandlerSource)) {
+  throw new Error('Task mutex lifecycle must apply/render delta before release and preserve current STATE on error');
 }
 console.log('PASS task concurrency is per-target, uses current STATE after deltas, and refreshes the mutable snapshot under lock');
+
+const taskMutexState = vm.runInNewContext('(' + extractInlineFunction('taskMutationTryAcquireV18_') + ')');
+const taskMutexRelease = vm.runInNewContext('(' + extractInlineFunction('taskMutationReleaseV18_') + ')');
+const taskMutexUi = vm.runInNewContext('(' + extractInlineFunction('taskMutationButtonStateV18_') + ')');
+const mutexFixture = { taskMutationPending: null, detail: { tasks: ['A:PENDIENTE', 'B:PENDIENTE', 'C:PENDIENTE'] } };
+let mutexRpcCount = 0;
+let mutexRequestSeq = 0;
+if (taskMutexState(mutexFixture, 'A', 'COMPLETADA')) { mutexRpcCount++; mutexRequestSeq++; }
+if (taskMutexState(mutexFixture, 'B', 'COMPLETADA')) { mutexRpcCount++; mutexRequestSeq++; }
+if (taskMutexState(mutexFixture, 'C', 'COMPLETADA')) { mutexRpcCount++; mutexRequestSeq++; }
+if (mutexRpcCount !== 1 || mutexRequestSeq !== 1 || !taskMutexUi(mutexFixture, 'B', 'COMPLETADA').disabled ||
+    !taskMutexUi(mutexFixture, 'A', 'COMPLETADA').busy) {
+  throw new Error('Rapid task clicks must issue one RPC and rerendered buttons remain disabled');
+}
+mutexFixture.detail.tasks[0] = 'A:COMPLETADA';
+taskMutexRelease(mutexFixture);
+if (!taskMutexState(mutexFixture, 'B', 'COMPLETADA')) throw new Error('Next task should be allowed after delta render and mutex release');
+mutexRpcCount++;
+mutexRequestSeq++;
+if (mutexRpcCount !== 2 || mutexRequestSeq !== 2) throw new Error('Accepted task action should consume one request sequence');
+
+const errorMutexFixture = { taskMutationPending: null, detail: { confirmedDelta: 'prior-success' } };
+taskMutexState(errorMutexFixture, 'A', 'COMPLETADA');
+taskMutexRelease(errorMutexFixture);
+if (errorMutexFixture.taskMutationPending !== null || errorMutexFixture.detail.confirmedDelta !== 'prior-success') {
+  throw new Error('Task error release must preserve already-confirmed STATE');
+}
+console.log('PASS rapid-click mutex, disabled rerenders, serialized follow-up, error release, and request sequence');
 const dashboardPriority = vm.runInNewContext(
   '(' + extractInlineFunction('dashboardTaskPriorityV18_') + ')',
   { formatDate: value => 'DATE:' + value }

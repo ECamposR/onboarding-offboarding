@@ -2212,7 +2212,10 @@
       '',
 
     dashboardTaskFocusId:
-      ''
+      '',
+
+    taskMutationPending:
+      null
 
   };
 
@@ -4936,11 +4939,37 @@
     const more = onboardingTaskActionsV18_(task).map(action =>
       taskButton(task.tarea_id, action.state, action.label, action.state === 'BLOQUEADA' ? 'warning' : '')
     ).join('');
+    const moreDisabled = !!STATE.taskMutationPending;
     return '<div class="task-actions">' +
       taskButton(task.tarea_id, 'COMPLETADA', 'Completar', 'success') +
-      '<details class="task-more"><summary class="btn btn-small btn-secondary" aria-expanded="false" aria-controls="task-more-' +
+      '<details class="task-more"><summary class="btn btn-small btn-secondary" aria-expanded="false" aria-disabled="' + moreDisabled + '"' + (moreDisabled ? ' tabindex="-1"' : '') + ' aria-controls="task-more-' +
       esc(task.tarea_id) + '">Más ▾</summary><div class="task-more-actions" id="task-more-' +
       esc(task.tarea_id) + '">' + more + '</div></details></div>';
+  }
+
+
+  function taskMutationTryAcquireV18_(state, taskId, requestedState) {
+    if (!state || state.taskMutationPending) return false;
+    state.taskMutationPending = {
+      taskId: taskId,
+      requestedState: requestedState,
+      requestSeq: null
+    };
+    return true;
+  }
+
+
+  function taskMutationReleaseV18_(state) {
+    if (state) state.taskMutationPending = null;
+  }
+
+
+  function taskMutationButtonStateV18_(state, taskId, actionState) {
+    const pending = state && state.taskMutationPending;
+    return {
+      disabled: !!pending,
+      busy: !!pending && pending.taskId === taskId && pending.requestedState === actionState
+    };
   }
 
 
@@ -4973,6 +5002,8 @@
     type = ''
   ) {
 
+    const mutationUi = taskMutationButtonStateV18_(STATE, id, state);
+
     let css =
       'btn-secondary';
 
@@ -4998,7 +5029,7 @@
       '<button ' +
         'class="btn btn-small ' +
           css +
-        '" ' +
+        '"' + (mutationUi.disabled ? ' disabled aria-disabled="true"' : '') + ' ' +
         'data-task-id="' +
           esc(
             id
@@ -5010,8 +5041,8 @@
           ) +
       '">' +
 
-        esc(
-          label
+      esc(
+          mutationUi.busy ? 'Guardando…' : label
         ) +
 
       '</button>'
@@ -8142,6 +8173,8 @@
     state
   ) {
 
+    if (STATE.taskMutationPending) return;
+
     if (
       button &&
       button.disabled
@@ -8244,16 +8277,24 @@
     }
 
 
-    setButtonBusy(
-      button,
-      true,
-      'Guardando…'
-    );
-
-    const detalleAnterior = STATE.detalle;
-    const dashboardDirtyAnterior = STATE.dashboardDirty;
+    if (!taskMutationTryAcquireV18_(STATE, taskId, state)) return;
     const requestSeq = ++taskActionSeq;
+    STATE.taskMutationPending.requestSeq = requestSeq;
+    const movementId = STATE.detalle.movimiento.movimiento_id;
+    document.querySelectorAll('#modalRoot [data-task-id]').forEach(control => {
+      control.disabled = true;
+      control.setAttribute('aria-disabled', 'true');
+      if (control === button || (control.dataset.taskId === taskId && control.dataset.taskState === state)) {
+        control.textContent = 'Guardando…';
+      }
+    });
+    document.querySelectorAll('.task-more[open]').forEach(details => {
+      details.open = false;
+      const summary = details.querySelector('summary');
+      if (summary) summary.setAttribute('aria-expanded', 'false');
+    });
 
+    let errorFinal = null;
     try {
       const response = await server(
         'apiWebCambiarEstadoTarea',
@@ -8275,7 +8316,13 @@
         throw new Error('La respuesta no corresponde a la tarea solicitada.');
       }
 
-      const tareas = detalleAnterior.tareas || [];
+      const detalleActual = STATE.detalle;
+      if (!detalleActual || !detalleActual.movimiento || detalleActual.movimiento.movimiento_id !== movementId) {
+        STATE.dashboardDirty = true;
+        return;
+      }
+
+      const tareas = detalleActual.tareas || [];
       let encontrada = false;
       const tareasActualizadas = tareas.map(tarea => {
         if (tarea.tarea_id !== delta.tarea.tarea_id) return tarea;
@@ -8285,29 +8332,33 @@
       if (!encontrada) tareasActualizadas.push(delta.tarea);
 
       STATE.detalle = {
-        ...detalleAnterior,
+        ...detalleActual,
         tareas: tareasActualizadas,
         resumen: delta.resumen,
         movimiento: {
-          ...detalleAnterior.movimiento,
+          ...detalleActual.movimiento,
           ...delta.movimiento
         },
         persona: delta.persona
           ? {
-              ...detalleAnterior.persona,
+              ...detalleActual.persona,
               ...delta.persona
             }
-          : detalleAnterior.persona
+          : detalleActual.persona
       };
       STATE.dashboardDirty = true;
+      // Render con el mutex todavía activo para que cualquier DOM nuevo siga
+      // deshabilitando todas las acciones de tarea.
       renderDetail();
-      toast('Tarea actualizada.');
     } catch (error) {
-      STATE.detalle = detalleAnterior;
-      STATE.dashboardDirty = dashboardDirtyAnterior;
-      setButtonBusy(button, false);
-      toast(error.message, true);
+      errorFinal = error;
+    } finally {
+      taskMutationReleaseV18_(STATE);
+      if (STATE.detalle) renderDetail();
     }
+
+    if (errorFinal) toast(errorFinal.message, true);
+    else toast('Tarea actualizada.');
 
   }
 
@@ -8441,6 +8492,10 @@
 
       const moreSummary = target.closest('.task-more > summary');
       if (moreSummary) {
+        if (STATE.taskMutationPending) {
+          event.preventDefault();
+          return;
+        }
         const details = moreSummary.parentElement;
         window.setTimeout(() => moreSummary.setAttribute('aria-expanded', details.open ? 'true' : 'false'), 0);
       }

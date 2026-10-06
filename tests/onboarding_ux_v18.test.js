@@ -32,7 +32,7 @@ function extractFunction(name) {
 }
 
 const context = vm.createContext({
-  STATE: { detalle: { movimiento: { codigo: 'ONB-2026-0001', operacion_id: 'OP1' } } },
+  STATE: { taskMutationPending: null, detalle: { movimiento: { codigo: 'ONB-2026-0001', operacion_id: 'OP1' } } },
   currentUserEmail() { return 'rrhh@example.test'; },
   isAdmin() { return false; },
   hasRole(role) { return role === 'RRHH'; },
@@ -42,10 +42,11 @@ const context = vm.createContext({
 });
 const names = [
   'isResolved', 'structuredTaskType', 'structuredTaskMessage', 'onboardingGuideV18_',
-  'onboardingTaskActionsV18_', 'onboardingTaskGuideV18_', 'taskButton', 'renderGenericTaskActions', 'renderTask'
+  'onboardingTaskActionsV18_', 'onboardingTaskGuideV18_', 'taskMutationButtonStateV18_',
+  'taskButton', 'renderGenericTaskActions', 'renderTask'
 ];
 vm.runInContext(names.map(extractFunction).join('\n') +
-  '\nglobalThis.ux = { isResolved, structuredTaskType, structuredTaskMessage, onboardingGuideV18_, onboardingTaskActionsV18_, renderTask };', context);
+  '\nglobalThis.ux = { isResolved, structuredTaskType, structuredTaskMessage, onboardingGuideV18_, onboardingTaskActionsV18_, taskMutationButtonStateV18_, renderTask };', context);
 const ux = context.ux;
 const user = (email, roles, admin) => ({ email, roles: roles || [], admin: admin === true });
 const task = (code, state, extra) => Object.assign({
@@ -130,6 +131,13 @@ assert.doesNotMatch(autoTaskHtml, /data-task-state="COMPLETADA"/);
 const manualTaskHtml = ux.renderTask(task('ON-010', 'PENDIENTE', { categoria: 'OPERATIVA' }));
 assert.match(manualTaskHtml, /data-task-state="COMPLETADA"/);
 assert.match(manualTaskHtml, /Más ▾/);
+context.STATE.taskMutationPending = { taskId: 'ON-010', requestedState: 'COMPLETADA' };
+const busyTaskHtml = ux.renderTask(task('ON-010', 'PENDIENTE', { categoria: 'OPERATIVA' }));
+assert.match(busyTaskHtml, /disabled aria-disabled="true"/);
+assert.match(busyTaskHtml, /Guardando…/);
+assert.match(busyTaskHtml, /aria-disabled="true" tabindex="-1"/);
+assert.equal(ux.taskMutationButtonStateV18_(context.STATE, 'ON-020', 'COMPLETADA').disabled, true);
+context.STATE.taskMutationPending = null;
 assert.match(html, /data-workflow-go=/);
 assert.match(html, /aria-expanded="false"/);
 const ticketHandler = html.match(/async function saveTicket[\s\S]*?\n  }\n/)[0];
