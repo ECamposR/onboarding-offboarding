@@ -1,13 +1,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+let fixtureUuidSequence = 0;
 
 const root = path.join(__dirname, '../onboarding-offboarding');
 const context = vm.createContext({
   console,
   Session: { getScriptTimeZone: () => 'UTC' },
   Utilities: {
-    getUuid: () => 'test-uuid',
+    getUuid: () => 'test-uuid-' + (++fixtureUuidSequence),
     formatDate: (value, zone, pattern) => {
       const options = { timeZone: zone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' };
       if (pattern.includes('HH')) Object.assign(options, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
@@ -326,6 +327,33 @@ if (/apiDetalleOnboarding|apiWebDetalleMovimiento|dbLeer_|dbBuscar_|dbPorId_|api
 }
 if (/ctxLeerTablaV18_\(ctx,\s*'Accesos'\)|ctxLeerTablaV18_\(ctx,\s*'Auditoria'\)/.test(equipmentBackend)) {
   throw new Error('Contextual equipment flow must not load Accesses or the full Audit history');
+}
+const equipmentGenerateAt = equipmentBackend.indexOf('const nuevas = onbPrepararTareasEquipoV18_(');
+const equipmentResolveAt = equipmentBackend.indexOf('const hechoIdentificador = onbEquipoAplicarHechoIdentificadorV18_(');
+const equipmentFinalTasksAt = equipmentBackend.indexOf('const tareasFinales = tareas.map(');
+const equipmentRecalcAt = equipmentBackend.indexOf('tareaPrepararRecalculoContextoV18_(');
+const equipmentWriteAt = equipmentBackend.indexOf("ctxInsertarFilasV18_(ctx, 'Activos'");
+if (!(equipmentGenerateAt >= 0 && equipmentGenerateAt < equipmentResolveAt && equipmentResolveAt < equipmentFinalTasksAt &&
+      equipmentFinalTasksAt < equipmentRecalcAt && equipmentRecalcAt < equipmentWriteAt)) {
+  throw new Error('Equipment operation must generate conditionals, resolve ON-012, recalculate, then write');
+}
+if (!/medicion\.tasksUpdated\s*=\s*cambios\.length/.test(equipmentBackend) ||
+    !/medicion\.conditionalTasksInserted\s*=\s*nuevas\.length/.test(equipmentBackend)) {
+  throw new Error('Equipment PERF counters must retain existing-row versus inserted-row semantics');
+}
+const reconcileStart = onboardingBackend.indexOf('function reconciliarTareasEquipoV18_(');
+const reconcileEnd = onboardingBackend.indexOf('\n\n/**', reconcileStart);
+const reconcileBackend = onboardingBackend.slice(reconcileStart, reconcileEnd);
+const dryReturnAt = reconcileBackend.indexOf('if (dryRun) {');
+const reconcileWriteAt = reconcileBackend.indexOf('const appendAuditoria = onbEquipoAuditoriaV18_(ctx, eventos)');
+if (reconcileStart < 0 || dryReturnAt < 0 || reconcileWriteAt < 0 || dryReturnAt > reconcileWriteAt ||
+    !/authPerfilContextoV18_\(ctx\)/.test(reconcileBackend) || !/onbEsAdmin_\(perfil\)/.test(reconcileBackend) ||
+    !/getScriptLock\(\)/.test(reconcileBackend)) {
+  throw new Error('Equipment reconciliation must authenticate an administrator, lock, and exit dry-run before writes');
+}
+if (/reconciliarTareasEquipoV18_\s*\(/.test(fs.readFileSync(path.join(root, 'WebDataV18.js'), 'utf8')) ||
+    /reconciliarTareasEquipoV18_\s*\(/.test(fs.readFileSync(path.join(root, 'WebApp.js'), 'utf8'))) {
+  throw new Error('Equipment reconciliation must remain explicit/internal and not be invoked by Web APIs');
 }
 new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1], { filename: 'Index.html inline script' });
 console.log('PASS equipment frontend one-RPC delta and backend no-detail contract');

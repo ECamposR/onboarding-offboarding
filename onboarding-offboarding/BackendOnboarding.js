@@ -2111,6 +2111,146 @@ function onbEquipoAplicarComplecionV18_(fila, usuario, nota) {
 }
 
 
+function onbEquipoTareaEsRegistroIdentificadorV18_(tarea, plantillas) {
+  if (!tarea || tarea.codigo_catalogo !== 'ON-012' || tarea.origen !== 'PLANTILLA' || !tarea.movimiento_id) return false;
+  const coincidencias = (plantillas || []).filter(plantilla =>
+    plantilla.plantilla_id === tarea.plantilla_id &&
+    plantilla.codigo === 'ON-012' &&
+    plantilla.tipo_movimiento === 'ONBOARDING' &&
+    plantilla.condicion === 'EQUIPO_ASIGNADO' &&
+    plantilla.dependencia_codigo === 'ON-011'
+  );
+  return coincidencias.length === 1;
+}
+
+
+function onbEquipoActivoTieneIdentificadorV18_(activo, movimiento) {
+  const identificador = String(activo && activo.identificador || '').trim();
+  return !!activo &&
+    activo.estado === 'ASIGNADO' &&
+    ONB_TIPOS_EQUIPO.includes(activo.tipo_activo) &&
+    identificador.length >= 2 && identificador.length <= 100 &&
+    activo.persona_id === movimiento.persona_id &&
+    activo.movimiento_alta_id === movimiento.movimiento_id;
+}
+
+
+function onbEquipoCrearTareaNuevaResueltaV18_(tarea, usuario, motivo) {
+  if (!tarea || tareaEsResuelta_(tarea.estado)) return null;
+  const actualizada = {
+    ...tarea,
+    estado: 'COMPLETADA',
+    motivo_bloqueo: '',
+    observaciones: tareaAgregarNota_(tarea.observaciones, motivo),
+    completado_at: new Date(),
+    completado_por: usuario
+  };
+  return {
+    data: actualizada,
+    evento: tareaCrearEventoAuditoriaV18_(
+      usuario,
+      'TAREA',
+      tarea.tarea_id,
+      'COMPLETAR_TAREA_AUTOMATICA',
+      { estado: tarea.estado },
+      { estado: actualizada.estado },
+      motivo
+    )
+  };
+}
+
+
+/** Aplica únicamente el hecho explícito de que el Activo asignado ya tiene identificador. */
+function onbEquipoAplicarHechoIdentificadorV18_(tareasExistentes, tareasNuevas, activo, movimiento, plantillas, usuario) {
+  if (!onbEquipoActivoTieneIdentificadorV18_(activo, movimiento)) {
+    return { cambios: [], tareasNuevas: tareasNuevas.slice(), eventos: [], aplicada: false };
+  }
+
+  const existentes = (tareasExistentes || []).filter(f => f.data.codigo_catalogo === 'ON-012' && f.data.movimiento_id === movimiento.movimiento_id);
+  const nuevas = (tareasNuevas || []).filter(t => t.codigo_catalogo === 'ON-012' && t.movimiento_id === movimiento.movimiento_id);
+  if (existentes.length + nuevas.length > 1) {
+    throw new Error('Existe más de una tarea con código ON-012.');
+  }
+
+  if (existentes.length === 1) {
+    const fila = existentes[0];
+    if (!onbEquipoTareaEsRegistroIdentificadorV18_(fila.data, plantillas)) {
+      return { cambios: [], tareasNuevas: tareasNuevas.slice(), eventos: [], aplicada: false };
+    }
+    const motivo = 'Activo registrado durante la asignación de equipo: ' + String(activo.identificador).trim();
+    const cambio = onbEquipoAplicarComplecionV18_(fila, usuario, motivo);
+    return {
+      cambios: cambio ? [cambio] : [],
+      tareasNuevas: tareasNuevas.slice(),
+      eventos: cambio ? [cambio.evento] : [],
+      aplicada: !!cambio
+    };
+  }
+
+  if (nuevas.length === 1) {
+    const tarea = nuevas[0];
+    if (!onbEquipoTareaEsRegistroIdentificadorV18_(tarea, plantillas)) {
+      return { cambios: [], tareasNuevas: tareasNuevas.slice(), eventos: [], aplicada: false };
+    }
+    const motivo = 'Activo registrado durante la asignación de equipo: ' + String(activo.identificador).trim();
+    const resuelta = onbEquipoCrearTareaNuevaResueltaV18_(tarea, usuario, motivo);
+    const nuevasFinales = tareasNuevas.map(item => item.tarea_id === tarea.tarea_id ? resuelta.data : item);
+    return { cambios: [], tareasNuevas: nuevasFinales, eventos: resuelta ? [resuelta.evento] : [], aplicada: !!resuelta };
+  }
+
+  return { cambios: [], tareasNuevas: tareasNuevas.slice(), eventos: [], aplicada: false };
+}
+
+
+function onbEquipoPlanReconciliacionV18_(movimiento, tareas, activos, plantillas, usuario) {
+  const candidatas = (tareas || []).filter(f => f.data.codigo_catalogo === 'ON-012');
+  const candidatasSanitizadas = candidatas.map(f => ({
+    tarea_id: f.data.tarea_id,
+    codigo: 'ON-012',
+    estado: f.data.estado
+  }));
+  const base = {
+    candidatas: candidatasSanitizadas,
+    cambio: null,
+    motivo: ''
+  };
+
+  if (!movimiento || movimiento.tipo !== 'ONBOARDING') return { ...base, motivo: 'No es un movimiento onboarding.' };
+  if (movimiento.estado === 'CANCELADO') return { ...base, motivo: 'El movimiento está cancelado.' };
+  if (candidatas.length === 0) return { ...base, motivo: 'No existe una tarea ON-012 candidata.' };
+  if (candidatas.length > 1) return { ...base, motivo: 'Hay varias tareas ON-012; se requiere revisión manual.' };
+
+  const fila = candidatas[0];
+  if (!onbEquipoTareaEsRegistroIdentificadorV18_(fila.data, plantillas)) {
+    return { ...base, motivo: 'No se pudo confirmar que la tarea provenga de la plantilla EQUIPO_ASIGNADO.' };
+  }
+  if (tareaEsResuelta_(fila.data.estado)) return { ...base, motivo: 'La tarea ya está resuelta.' };
+
+  const activosPersona = (activos || []).filter(activo =>
+    activo.persona_id === movimiento.persona_id &&
+    activo.estado === 'ASIGNADO' &&
+    ONB_TIPOS_EQUIPO.includes(activo.tipo_activo)
+  );
+  if (activosPersona.length > 1) return { ...base, motivo: 'Hay varios equipos asignados a la persona; la coincidencia es ambigua.' };
+  if (activosPersona.length === 0) return { ...base, motivo: 'No existe un equipo asignado que pruebe el hecho.' };
+
+  const activo = activosPersona[0];
+  if (activo.movimiento_alta_id !== movimiento.movimiento_id) {
+    return { ...base, motivo: 'El equipo pertenece a otro movimiento.' };
+  }
+  if (!onbEquipoActivoTieneIdentificadorV18_(activo, movimiento)) {
+    return { ...base, motivo: 'El equipo no tiene un identificador válido o su asignación no coincide.' };
+  }
+
+  const motivo = 'Activo identificado ya asignado al mismo onboarding; reconciliación automática.';
+  return {
+    ...base,
+    cambio: onbEquipoAplicarComplecionV18_(fila, usuario, motivo),
+    motivo: motivo
+  };
+}
+
+
 function onbEquipoActivoCoincideReintentoV18_(activo, movimiento, input, zona) {
   const normalizar = valor => String(valor == null ? '' : valor).trim().toLocaleLowerCase();
   return !!activo && activo.estado === 'ASIGNADO' &&
@@ -2276,17 +2416,24 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
       dbObjetoFila_('Activos', activo);
     }
 
-    const cambios = [];
-    const eventos = [];
     const tarea011 = tareas.find(f => f.data.codigo_catalogo === 'ON-011');
     const cambio011 = onbEquipoAplicarComplecionV18_(tarea011, perfil.email, 'Equipo asignado: ' + input.identificador);
-    if (cambio011) cambios.push(cambio011);
-    const tarea012 = tareas.filter(f => f.data.codigo_catalogo === 'ON-012');
-    if (tarea012.length > 1) throw new Error('Existe más de una tarea con código ON-012.');
-    const cambio012 = onbEquipoAplicarComplecionV18_(tarea012[0], perfil.email, 'Activo registrado: ' + input.identificador);
-    if (cambio012) cambios.push(cambio012);
-
     const nuevas = onbPrepararTareasEquipoV18_(ctx, movimiento, perfil, tareas.map(f => f.data));
+    // Primero incorpora todas las tareas condicionales al plan; después evalúa
+    // el hecho satisfecho por el mismo Activo, incluida una ON-012 recién creada.
+    const hechoIdentificador = onbEquipoAplicarHechoIdentificadorV18_(
+      tareas,
+      nuevas,
+      activo,
+      movimiento,
+      ctxLeerTablaV18_(ctx, 'Plantillas'),
+      perfil.email
+    );
+    const cambios = [];
+    if (cambio011) cambios.push(cambio011);
+    cambios.push(...hechoIdentificador.cambios);
+    const nuevasFinales = hechoIdentificador.tareasNuevas;
+    const eventos = [];
     const eventoCondicional = nuevas.length ? tareaCrearEventoAuditoriaV18_(perfil.email, 'MOVIMIENTO', movimiento.movimiento_id,
         'GENERAR_TAREAS_CONDICIONALES', '', {
           condiciones: ONB_CONDICIONES_EQUIPO,
@@ -2315,12 +2462,12 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
     if (eventoActivo) eventos.push(eventoActivo);
     if (cambio011) eventos.push(cambio011.evento);
     if (eventoCondicional) eventos.push(eventoCondicional);
-    if (cambio012) eventos.push(cambio012.evento);
+    eventos.push(...hechoIdentificador.eventos);
 
     const tareasFinales = tareas.map(f => {
       const cambio = cambios.find(c => c.data.tarea_id === f.data.tarea_id);
       return cambio ? cambio.data : f.data;
-    }).concat(nuevas);
+    }).concat(nuevasFinales);
     const recalculo = perfV18Fase_('recalculo', () => tareaPrepararRecalculoContextoV18_(
       ctx, movimiento, tareasFinales, perfil.email, 'Equipo asignado'
     ), 'recalcMs');
@@ -2329,7 +2476,7 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
     // Validar estructura, filas de destino y auditoría antes de persistir
     // cualquier registro de negocio.
     cambios.forEach(c => dbObjetoFila_('Tareas', c.data));
-    nuevas.forEach(t => dbObjetoFila_('Tareas', t));
+    nuevasFinales.forEach(t => dbObjetoFila_('Tareas', t));
     if (recalculo.movimientoActualizado) dbObjetoFila_('Movimientos', recalculo.movimientoActualizado);
     if (recalculo.personaActualizada) dbObjetoFila_('Personas', recalculo.personaActualizada);
     const appendAuditoria = onbEquipoAuditoriaV18_(ctx, eventos);
@@ -2339,7 +2486,7 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
     // Construir y serializar el delta antes del primer write: tras persistir
     // no queda reconstrucción ni cálculo de respuesta que pueda fallar.
     const zona = recalculo.zona;
-    const afectadas = cambios.map(c => c.data).concat(nuevas);
+    const afectadas = cambios.map(c => c.data).concat(nuevasFinales);
     const delta = {
       activo: onbSerializarActivo_(activo, zona),
       activos: [onbSerializarActivo_(activo, zona)],
@@ -2374,7 +2521,7 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
     perfV18Fase_('escritura', () => {
       if (!recuperado) ctxInsertarFilasV18_(ctx, 'Activos', [activo]);
       onbEscribirFilasContinuasContextoV18_(ctx, 'Tareas', cambios);
-      if (nuevas.length) ctxEscribirRangoV18_(ctx, 'Tareas', firstTasks, 1, nuevas.map(t => dbObjetoFila_('Tareas', t)));
+      if (nuevasFinales.length) ctxEscribirRangoV18_(ctx, 'Tareas', firstTasks, 1, nuevasFinales.map(t => dbObjetoFila_('Tareas', t)));
       if (recalculo.movimientoActualizado) tareaEscribirFilaContextoV18_(ctx, 'Movimientos', movimientoFila.rowNumber, recalculo.movimientoActualizado);
       if (recalculo.personaActualizada) tareaEscribirFilaContextoV18_(ctx, 'Personas', recalculo.personaFila.rowNumber, recalculo.personaActualizada);
       if (appendAuditoria) ctxEscribirRangoV18_(ctx, 'Auditoria', appendAuditoria.firstRow, 1, appendAuditoria.values);
@@ -2383,6 +2530,133 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
     return respuesta;
   } finally {
     if (medicion) perfV18AdjuntarMetricasDB_(ctx);
+    if (lockHeld) lock.releaseLock();
+  }
+}
+
+
+/**
+ * Reconciliación explícita y administrativa; no se invoca desde APIs de lectura
+ * ni desde la Web App. Puede ejecutarse con { dryRun: true } para inspeccionar.
+ */
+function reconciliarTareasEquipoV18_(movimientoId, opciones) {
+  const id = onbTexto_(movimientoId, 100);
+  if (!id) throw new Error('Movimiento inexistente.');
+  const dryRun = !!(opciones && opciones.dryRun === true);
+  const ctx = ctxCrearV18_({ metricas: false });
+  let lock = null;
+  let lockHeld = false;
+
+  try {
+    const perfil = authPerfilContextoV18_(ctx);
+    if (!onbEsAdmin_(perfil)) throw new Error('Solo un administrador global puede reconciliar tareas de equipo.');
+
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(30000)) throw new Error('El sistema está procesando otra operación.');
+    lockHeld = true;
+
+    const movimientos = ctxFilasPorIndiceV18_(ctx, 'Movimientos', 'movimiento_id', id);
+    if (movimientos.length > 1) throw new Error('Existen registros duplicados en Movimientos para movimiento_id.');
+    if (!movimientos.length) throw new Error('Movimiento inexistente.');
+    const movimientoFila = movimientos[0];
+    const movimiento = movimientoFila.data;
+    if (movimiento.tipo !== 'ONBOARDING') throw new Error('El movimiento indicado no es un onboarding.');
+
+    const tareas = ctxFilasPorIndiceV18_(ctx, 'Tareas', 'movimiento_id', id);
+    const activos = ctxLeerTablaV18_(ctx, 'Activos');
+    const plantillas = ctxLeerTablaV18_(ctx, 'Plantillas');
+    const plan = onbEquipoPlanReconciliacionV18_(
+      movimiento,
+      tareas,
+      activos,
+      plantillas,
+      perfil.email
+    );
+    const candidatas = plan.candidatas;
+
+    if (!plan.cambio) {
+      return {
+        ok: true,
+        dry_run: dryRun,
+        movimiento_id: id,
+        candidatas,
+        reparaciones: [],
+        cambios: 0,
+        motivo: plan.motivo
+      };
+    }
+
+    const cambios = [plan.cambio];
+    const tareasFinales = tareas.map(f => f.data.tarea_id === plan.cambio.data.tarea_id ? plan.cambio.data : f.data);
+    const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movimiento.operacion_id);
+    if (!operacion) throw new Error('No se encontró la operación.');
+    const zona = operacion.zona_horaria || Session.getScriptTimeZone();
+    const fechaEfectiva = tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
+    const hoy = Utilities.formatDate(new Date(), zona, 'yyyy-MM-dd');
+    if (fechaEfectiva && hoy >= fechaEfectiva) ctxLeerTablaV18_(ctx, 'Personas');
+
+    const recalculo = tareaPrepararRecalculoContextoV18_(
+      ctx,
+      movimiento,
+      tareasFinales,
+      perfil.email,
+      'Reconciliación de tarea derivada del registro de equipo'
+    );
+    cambios.forEach(c => dbObjetoFila_('Tareas', c.data));
+    if (recalculo.movimientoActualizado) dbObjetoFila_('Movimientos', recalculo.movimientoActualizado);
+    if (recalculo.personaActualizada) dbObjetoFila_('Personas', recalculo.personaActualizada);
+    const eventos = [plan.cambio.evento].concat(recalculo.eventos);
+    eventos.forEach(evento => dbObjetoFila_('Auditoria', evento));
+
+    const reparacion = {
+      tarea_id: plan.cambio.data.tarea_id,
+      codigo: 'ON-012',
+      estado_anterior: plan.candidatas[0].estado,
+      estado_nuevo: 'COMPLETADA',
+      motivo: plan.motivo
+    };
+    if (dryRun) {
+      return {
+        ok: true,
+        dry_run: true,
+        movimiento_id: id,
+        candidatas,
+        reparaciones: [reparacion],
+        cambios: 1,
+        resumen: recalculo.resumen,
+        estado_movimiento_resultante: recalculo.movimiento.estado,
+        persona_se_actualizaria: !!recalculo.personaActualizada,
+        escrituras: 0
+      };
+    }
+
+    const appendAuditoria = onbEquipoAuditoriaV18_(ctx, eventos);
+    perfV18Fase_('escritura', () => {
+      onbEscribirFilasContinuasContextoV18_(ctx, 'Tareas', cambios);
+      if (recalculo.movimientoActualizado) tareaEscribirFilaContextoV18_(ctx, 'Movimientos', movimientoFila.rowNumber, recalculo.movimientoActualizado);
+      if (recalculo.personaActualizada) tareaEscribirFilaContextoV18_(ctx, 'Personas', recalculo.personaFila.rowNumber, recalculo.personaActualizada);
+      if (appendAuditoria) ctxEscribirRangoV18_(ctx, 'Auditoria', appendAuditoria.firstRow, 1, appendAuditoria.values);
+    }, 'writesMs');
+
+    return {
+      ok: true,
+      dry_run: false,
+      movimiento_id: id,
+      candidatas,
+      reparaciones: [reparacion],
+      cambios: 1,
+      resumen: recalculo.resumen,
+      movimiento: {
+        movimiento_id: recalculo.movimiento.movimiento_id,
+        estado: recalculo.movimiento.estado,
+        estado_etiqueta: tareaEtiquetaMovimiento_(recalculo.movimiento.estado),
+        cerrado_at: recalculo.movimiento.cerrado_at || ''
+      },
+      persona_actualizada: !!recalculo.personaActualizada,
+      eventos_auditoria: eventos.length,
+      escrituras: ctxMetricasV18_(ctx).rangeWrites
+    };
+  } finally {
     if (lockHeld) lock.releaseLock();
   }
 }

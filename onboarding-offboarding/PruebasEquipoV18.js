@@ -18,6 +18,7 @@ function pruebaRegistroEquipoV18Pura() {
   const tarea011 = equipoTareaV18_('T-011', 'ON-011', 'PENDIENTE');
   const tarea012 = equipoTareaV18_('T-012', 'ON-012', 'EN_PROGRESO');
   const plantillas = [
+    equipoPlantillaV18_('P-012', 'ON-012', 'EQUIPO_ASIGNADO', 'IT', 'ON-011'),
     equipoPlantillaV18_('P-013', 'ON-013', 'EQUIPO_ASIGNADO', 'IT', ''),
     equipoPlantillaV18_('P-014', 'ON-014', 'RECURSO_ASIGNADO', 'RRHH', 'ON-013')
   ];
@@ -67,6 +68,126 @@ function pruebaRegistroEquipoV18Pura() {
   equipoAfirmarV18_(!onbEquipoActivoCoincideReintentoV18_({ ...exacto, identificador: 'OTRO' }, movimiento, input, 'America/El_Salvador'), 'rechaza identificador distinto');
   equipoAfirmarV18_(!onbEquipoActivoCoincideReintentoV18_({ ...exacto, tipo_activo: 'ESCRITORIO' }, movimiento, input, 'America/El_Salvador'), 'rechaza tipo distinto');
   equipoAfirmarV18_(!onbEquipoActivoCoincideReintentoV18_({ ...exacto, estado: 'DEVUELTO' }, movimiento, input, 'America/El_Salvador'), 'no confunde DEVUELTO con ASIGNADO');
+
+  const tarea012Derivada = {
+    ...tarea012, estado: 'PENDIENTE', origen: 'PLANTILLA', plantilla_id: 'P-012'
+  };
+  const activoValido = { ...exacto, identificador: 'DESK-006', tipo_activo: 'ESCRITORIO' };
+  const resuelve012 = onbEquipoAplicarHechoIdentificadorV18_(
+    [{ rowNumber: 3, data: tarea012Derivada }], [], activoValido, movimiento, plantillas, perfil.email
+  );
+  equipoAfirmarV18_(resuelve012.cambios.length === 1 && resuelve012.cambios[0].data.estado === 'COMPLETADA', 'ON-012 pendiente preexistente se completa por el activo exacto');
+  equipoAfirmarV18_(resuelve012.eventos.length === 1 && resuelve012.eventos[0].accion === 'COMPLETAR_TAREA_AUTOMATICA', 'la resolución automática genera auditoría y no intervención manual');
+  equipoAfirmarV18_(resuelve012.cambios[0].data.observaciones.includes('DESK-006'), 'la auditoría de tarea explica el hecho que la resolvió');
+  for (const estadoResuelto of ['COMPLETADA', 'NO_APLICA']) {
+    const noReabre = onbEquipoAplicarHechoIdentificadorV18_(
+      [{ rowNumber: 3, data: { ...tarea012Derivada, estado: estadoResuelto } }], [],
+      activoValido, movimiento, plantillas, perfil.email
+    );
+    equipoAfirmarV18_(noReabre.cambios.length === 0, 'ON-012 ' + estadoResuelto + ' no se reactiva ni reaudita');
+  }
+  equipoAfirmarV18_(onbEquipoAplicarHechoIdentificadorV18_(
+    [{ rowNumber: 3, data: tarea012Derivada }], [], { ...activoValido, estado: 'DEVUELTO' }, movimiento, plantillas, perfil.email
+  ).cambios.length === 0, 'un Activo DEVUELTO no satisface ON-012');
+  equipoAfirmarV18_(onbEquipoAplicarHechoIdentificadorV18_(
+    [{ rowNumber: 3, data: tarea012Derivada }], [], { ...activoValido, identificador: '' }, movimiento, plantillas, perfil.email
+  ).cambios.length === 0, 'un Activo sin identificador no satisface ON-012');
+  equipoAfirmarV18_(onbEquipoAplicarHechoIdentificadorV18_(
+    [{ rowNumber: 3, data: tarea012Derivada }], [], { ...activoValido, movimiento_alta_id: 'M-OTRO' }, movimiento, plantillas, perfil.email
+  ).cambios.length === 0, 'un Activo de otro movimiento no satisface ON-012');
+  equipoAfirmarV18_(onbEquipoAplicarHechoIdentificadorV18_(
+    [{ rowNumber: 3, data: tarea012Derivada }], [], { ...activoValido, persona_id: 'P-OTRA' }, movimiento, plantillas, perfil.email
+  ).cambios.length === 0, 'un Activo de otra persona no satisface ON-012');
+  equipoAfirmarV18_(onbEquipoAplicarHechoIdentificadorV18_(
+    [{ rowNumber: 3, data: { ...tarea012Derivada, origen: 'MANUAL' } }], [], activoValido, movimiento, plantillas, perfil.email
+  ).cambios.length === 0, 'no completa una tarea manual aunque use el código ON-012');
+  equipoAfirmarV18_(onbEquipoAplicarHechoIdentificadorV18_(
+    [{ rowNumber: 3, data: { ...tarea012Derivada, movimiento_id: 'M-OTRO' } }], [], activoValido, movimiento, plantillas, perfil.email
+  ).cambios.length === 0, 'no completa una tarea enlazada a otro movimiento');
+
+  const plantillasEquipoCompleto = [
+    equipoPlantillaV18_('P-012', 'ON-012', 'EQUIPO_ASIGNADO', 'IT', 'ON-011'),
+    equipoPlantillaV18_('P-013', 'ON-013', 'EQUIPO_ASIGNADO', 'IT', 'ON-011'),
+    equipoPlantillaV18_('P-014', 'ON-014', 'RECURSO_ASIGNADO', 'IT', ''),
+    equipoPlantillaV18_('P-015', 'ON-015', 'RECURSO_ASIGNADO', 'IT', '')
+  ];
+  const ctxGeneracion = equipoContextoV18_({
+    Operaciones: [{ operacion_id: 'OP-EQ', activa: true, pais: 'SV', zona_horaria: 'America/El_Salvador' }],
+    Plantillas: plantillasEquipoCompleto,
+    Tareas: [tarea011]
+  });
+  const condicionalesNuevas = onbPrepararTareasEquipoV18_(ctxGeneracion, movimiento, perfil, [tarea011]);
+  equipoAfirmarV18_(condicionalesNuevas.length === 4 && condicionalesNuevas.some(t => t.codigo_catalogo === 'ON-012'), 'la generación real incluye ON-012 después de calcular las tareas existentes');
+  const autoResueltaNueva = onbEquipoAplicarHechoIdentificadorV18_(
+    [{ rowNumber: 2, data: tarea011 }], condicionalesNuevas, activoValido, movimiento,
+    plantillasEquipoCompleto, perfil.email
+  );
+  const tarea012NuevaFinal = autoResueltaNueva.tareasNuevas.find(t => t.codigo_catalogo === 'ON-012');
+  equipoAfirmarV18_(tarea012NuevaFinal.estado === 'COMPLETADA' && autoResueltaNueva.tareasNuevas.length === 4,
+    'ON-012 recién generada se persiste ya resuelta en el mismo registro de equipo');
+  equipoAfirmarV18_(autoResueltaNueva.tareasNuevas.filter(t => t.codigo_catalogo !== 'ON-012').every(t => t.estado === 'PENDIENTE'),
+    'ON-013/014/015 siguen pendientes porque requieren configuración posterior');
+  equipoAfirmarV18_(autoResueltaNueva.eventos.length === 1 && autoResueltaNueva.eventos[0].accion === 'COMPLETAR_TAREA_AUTOMATICA',
+    'la tarea nueva resuelta tiene evento de auditoría automática separado del evento de generación');
+  const tareasFinalesEquipo = [onbEquipoAplicarComplecionV18_({ rowNumber: 2, data: tarea011 }, perfil.email, 'Equipo asignado').data]
+    .concat(autoResueltaNueva.tareasNuevas);
+  const resumenFinalEquipo = tareaResumenEstados_(tareasFinalesEquipo);
+  equipoAfirmarV18_(resumenFinalEquipo.resueltas === 2 && resumenFinalEquipo.pendientes_obligatorias === 3,
+    'el resumen final incluye ON-012 resuelta y no la cuenta como pendiente');
+  const contextoRecalculoEquipo = equipoContextoV18_({
+    Operaciones: [{ operacion_id: 'OP-EQ', activa: true, zona_horaria: 'America/El_Salvador' }],
+    Movimientos: [movimiento],
+    Tareas: tareasFinalesEquipo
+  });
+  const recalculoFinalEquipo = tareaPrepararRecalculoContextoV18_(
+    contextoRecalculoEquipo, movimiento, tareasFinalesEquipo, perfil.email, 'Equipo asignado'
+  );
+  equipoAfirmarV18_(recalculoFinalEquipo.resumen.pendientes_obligatorias === 3 && recalculoFinalEquipo.movimiento.estado !== 'COMPLETADO',
+    'el recálculo consume el conjunto final, incluyendo tareas condicionales');
+  const deltaFinalEquipo = onbEquipoRespuestaV18_({
+    activo: onbSerializarActivo_(activoValido, 'America/El_Salvador'),
+    tareas: tareasFinalesEquipo.map(t => tareaSerializarTarea_(t, 'America/El_Salvador')),
+    resumen: recalculoFinalEquipo.resumen,
+    movimiento: { movimiento_id: movimiento.movimiento_id, tipo: movimiento.tipo, estado: recalculoFinalEquipo.movimiento.estado,
+      estado_etiqueta: tareaEtiquetaMovimiento_(recalculoFinalEquipo.movimiento.estado), cerrado_at: '' },
+    persona: null, recuperado: false
+  });
+  equipoAfirmarV18_(deltaFinalEquipo.delta.tareas.find(t => t.codigo_catalogo === 'ON-012').estado === 'COMPLETADA',
+    'el delta autoritativo contiene ON-012 nueva ya resuelta');
+  equipoAfirmarV18_(deltaFinalEquipo.delta.resumen.resueltas === 2, 'el delta devuelve resumen final autoritativo');
+
+  const planReconciliacion = onbEquipoPlanReconciliacionV18_(
+    movimiento, [{ rowNumber: 9, data: tarea012Derivada }], [activoValido], plantillas, perfil.email
+  );
+  equipoAfirmarV18_(planReconciliacion.cambio.data.estado === 'COMPLETADA' &&
+    planReconciliacion.candidatas.length === 1 && planReconciliacion.motivo.includes('reconciliación automática'),
+    'reconciliación planifica ON-012 pendiente con activo asignado a la misma persona y movimiento');
+  const segundoPlanReconciliacion = onbEquipoPlanReconciliacionV18_(
+    movimiento, [{ rowNumber: 9, data: planReconciliacion.cambio.data }], [activoValido], plantillas, perfil.email
+  );
+  equipoAfirmarV18_(segundoPlanReconciliacion.cambio === null && segundoPlanReconciliacion.motivo === 'La tarea ya está resuelta.',
+    'segunda reconciliación es idempotente y no vuelve a generar auditoría');
+  equipoAfirmarV18_(onbEquipoPlanReconciliacionV18_(
+    { ...movimiento, estado: 'CANCELADO' }, [{ rowNumber: 9, data: tarea012Derivada }], [activoValido], plantillas, perfil.email
+  ).cambio === null, 'movimiento cancelado no se repara');
+  equipoAfirmarV18_(onbEquipoPlanReconciliacionV18_(
+    movimiento, [{ rowNumber: 9, data: tarea012Derivada }], [{ ...activoValido, movimiento_alta_id: 'M-OTRO' }], plantillas, perfil.email
+  ).cambio === null, 'activo de otro movimiento no se reconcilia');
+  equipoAfirmarV18_(onbEquipoPlanReconciliacionV18_(
+    movimiento, [{ rowNumber: 9, data: tarea012Derivada }], [{ ...activoValido, identificador: '' }], plantillas, perfil.email
+  ).cambio === null, 'activo sin evidencia suficiente no se reconcilia');
+  equipoAfirmarV18_(onbEquipoPlanReconciliacionV18_(
+    movimiento, [{ rowNumber: 9, data: tarea012Derivada }], [activoValido, { ...activoValido, asignacion_id: 'AS-2' }], plantillas, perfil.email
+  ).motivo.includes('ambigua'), 'coincidencia de varios activos se rechaza conservadoramente');
+  equipoAfirmarV18_(onbEquipoPlanReconciliacionV18_(
+    movimiento, [{ rowNumber: 9, data: { ...tarea012Derivada, origen: 'MANUAL' } }], [activoValido], plantillas, perfil.email
+  ).cambio === null, 'reconciliación no completa una tarea no derivada');
+  equipoAfirmarV18_(onbEquipoPlanReconciliacionV18_(movimiento, [], [activoValido], plantillas, perfil.email).cambio === null,
+    'sin tarea candidata no hay cambio');
+  equipoAfirmarV18_(onbEquipoPlanReconciliacionV18_(
+    movimiento, [{ rowNumber: 9, data: tarea012Derivada }, { rowNumber: 10, data: { ...tarea012Derivada, tarea_id: 'T-012-DUP' } }],
+    [activoValido], plantillas, perfil.email
+  ).motivo.includes('varias tareas'), 'ON-012 duplicadas no se reparan automáticamente');
 
   const cambio = onbEquipoAplicarComplecionV18_({ rowNumber: 4, data: tarea011 }, perfil.email, 'Equipo asignado: Test002');
   equipoAfirmarV18_(cambio.data.estado === 'COMPLETADA' && cambio.evento.accion === 'COMPLETAR_TAREA_AUTOMATICA', 'completa ON-011 y prepara auditoría');
