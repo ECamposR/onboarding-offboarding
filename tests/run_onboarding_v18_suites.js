@@ -69,6 +69,33 @@ const dashboardPriority = vm.runInNewContext(
 const visibleDashboardTasks = vm.runInNewContext(
   '(' + extractInlineFunction('dashboardVisibleTasksV18_') + ')'
 );
+const movementNeedsAttention = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardMovementNeedsAttentionV18_') + ')'
+);
+const attentionMovementIds = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardAttentionMovementIdsV18_') + ')',
+  {
+    dashboardTaskPriorityV18_: dashboardPriority,
+    dashboardMovementNeedsAttentionV18_: vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNeedsAttentionV18_') + ')')
+  }
+);
+const filterDashboardMovements = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardFilterMovementsV18_') + ')'
+);
+const movementNextStep = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardMovementNextStepV18_') + ')'
+);
+const temporalLabel = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardTemporalLabelV18_') + ')',
+  { formatDate: value => 'DATE:' + value }
+);
+const attentionVisible = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardAttentionVisibleV18_') + ')',
+  { dashboardVisibleTasksV18_: visibleDashboardTasks }
+);
+const catalogName = vm.runInNewContext(
+  '(' + extractInlineFunction('dashboardCatalogNameV18_') + ')'
+);
 const taskGroups = vm.runInNewContext(
   '(' + extractInlineFunction('taskPresentationGroupsV18_') + ')'
 );
@@ -203,6 +230,81 @@ if ((html.slice(openMovementStart, openMovementEnd).match(/\bserver\s*\(/g) || [
   throw new Error('Task priority must always derive from current local dashboard state; task open uses one existing detail RPC');
 }
 console.log('PASS dashboard priority, urgency labels, deterministic ordering, initial limit, local expansion, and task navigation');
+
+const movementFixture = (movement_id, tipo, overrides = {}) => ({
+  movimiento_id: movement_id, tipo: tipo, persona: movement_id + ' persona', codigo: movement_id,
+  operacion_id: 'OP-1', fecha_efectiva: '2026-10-10', progreso: 40,
+  bloqueadas: 0, estado_etiqueta: 'En preparación', ...overrides
+});
+const dashboardMovementsFixture = [
+  movementFixture('M-ON-1', 'ONBOARDING'),
+  movementFixture('M-ON-2', 'ONBOARDING', { bloqueadas: 1 }),
+  movementFixture('M-OFF-1', 'OFFBOARDING'),
+  movementFixture('M-READY', 'ONBOARDING', { progreso: 100, estado: 'LISTO_PARA_INGRESO', fecha_efectiva: '2026-10-12' }),
+  movementFixture('M-LATE', 'OFFBOARDING', { fecha_efectiva: '2026-10-04' })
+];
+const dashboardTaskFixture = [
+  { tarea_id: 'T-BLOCK', movimiento_id: 'M-ON-2', codigo_movimiento: 'M-ON-2', codigo_tarea: 'ON-20', descripcion: 'Asignar correo', persona: 'M-ON-2 persona', estado: 'BLOQUEADA', fecha_limite: '2026-10-12' },
+  { tarea_id: 'T-DUE', movimiento_id: 'M-ON-1', codigo_movimiento: 'M-ON-1', codigo_tarea: 'ON-10', descripcion: 'Entrega laptop', persona: 'M-ON-1 persona', estado: 'PENDIENTE', fecha_limite: '2026-10-05' },
+  { tarea_id: 'T-TOM', movimiento_id: 'M-OFF-1', codigo_movimiento: 'M-OFF-1', codigo_tarea: 'OFF-10', descripcion: 'Validar salida', persona: 'M-OFF-1 persona', estado: 'EN_PROCESO', fecha_limite: '2026-10-06' }
+];
+const attnIds = attentionMovementIds(dashboardMovementsFixture, dashboardTaskFixture, '2026-10-05');
+if (attnIds.join(',') !== 'M-ON-1,M-ON-2,M-LATE') {
+  throw new Error('Movement attention should derive from blocked count, assigned due today/overdue tasks, and passed effective date');
+}
+if (attentionMovementIds([], [], '2026-10-05').length !== 0 ||
+    attentionMovementIds([movementFixture('ONLY-ON', 'ONBOARDING')], [], '2026-10-05').length !== 0) {
+  throw new Error('Empty and ordinary onboarding dashboard fixtures should not invent attention');
+}
+if (!movementNeedsAttention(dashboardMovementsFixture[1], [], '2026-10-05') ||
+    movementNeedsAttention(dashboardMovementsFixture[3], [], '2026-10-05') ||
+    !movementNeedsAttention(dashboardMovementsFixture[4], [], '2026-10-05')) {
+  throw new Error('Blocked, ready, and overdue movement attention signals are incorrect');
+}
+const operationLookup = { 'OP-1': 'Oficina Central' };
+if (filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, '', operationLookup).length !== 5 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ONBOARDING', attnIds, '', operationLookup).length !== 3 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'OFFBOARDING', attnIds, '', operationLookup).length !== 2 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ATTENTION', attnIds, '', operationLookup).map(m => m.movimiento_id).join(',') !== attnIds.join(',')) {
+  throw new Error('Local dashboard filters must cover all, onboarding, offboarding, and attention');
+}
+if (filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'm-on-1', operationLookup).length !== 1 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'oficina central', operationLookup).length !== 5 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'no existe', operationLookup).length !== 0) {
+  throw new Error('Dashboard local search must match persona/code/operation and support no results');
+}
+const readyStep = movementNextStep({ ...dashboardMovementsFixture[3], estado_etiqueta: 'Listo para ingreso' }, []);
+const blockedStep = movementNextStep(dashboardMovementsFixture[1], dashboardPriority(dashboardTaskFixture, '2026-10-05').filter(entry => entry.task.movimiento_id === 'M-ON-2'));
+const dueStep = movementNextStep(dashboardMovementsFixture[0], dashboardPriority(dashboardTaskFixture, '2026-10-05').filter(entry => entry.task.movimiento_id === 'M-ON-1'));
+if (readyStep.label !== 'Listo' || readyStep.text !== 'Listo para ingreso · pendiente de fecha efectiva.' ||
+    blockedStep.label !== 'Bloqueado por' || blockedStep.text !== 'Asignar correo' ||
+    dueStep.label !== 'Siguiente paso' || dueStep.text !== 'Entrega laptop') {
+  throw new Error('Movement next-step derivation should prefer the real prioritized task and identify ready/blocked cases');
+}
+if (temporalLabel(dashboardMovementsFixture[4], '2026-10-05') !== 'Fecha efectiva vencida' ||
+    temporalLabel(dashboardMovementsFixture[3], '2026-10-05') !== 'En 7 días' ||
+    temporalLabel(movementFixture('NO-DATE', 'ONBOARDING', { fecha_efectiva: '' }), '2026-10-05') !== 'Sin fecha efectiva') {
+  throw new Error('Movement temporal signals must handle late, future, and missing effective dates');
+}
+const attentionTasks = dashboardPriority(Array.from({ length: 6 }, (_, index) => ({
+  tarea_id: 'A-' + index, movimiento_id: 'M-' + index, codigo_movimiento: 'M-' + index,
+  codigo_tarea: 'T-' + index, estado: index === 0 ? 'BLOQUEADA' : 'PENDIENTE',
+  fecha_limite: index === 1 ? '2026-10-04' : '2026-10-08', descripcion: 'Tarea ' + index, persona: 'Persona ' + index
+})), '2026-10-05');
+if (attentionVisible(attentionTasks, false, 3).length !== 3 || attentionVisible(attentionTasks, true, 3).length !== 6 ||
+    attentionVisible(attentionTasks, false, 3)[0].task.tarea_id !== 'A-0' || catalogName([{ codigo: 'P1', nombre: 'Laptop' }], 'P1') !== 'Laptop') {
+  throw new Error('Attention panel must rank then limit to three, expand locally, and resolve catalog labels');
+}
+const dashboardSource = html.slice(html.indexOf('function renderDashboard('), html.indexOf('async function refreshDashboard(', html.indexOf('function renderDashboard(')));
+const filterListenerStart = html.indexOf("  document.querySelectorAll('[data-dashboard-filter]')");
+const searchListenerEnd = html.indexOf("document.getElementById('dashboardSearch').addEventListener", filterListenerStart);
+const dashboardLocalEvents = html.slice(filterListenerStart, searchListenerEnd + 300);
+if (!/data-open-task-id/.test(dashboardSource) || !/data-open-movement/.test(dashboardSource) ||
+    /server\s*\(|refreshDashboard\(/.test(dashboardLocalEvents) ||
+    !/Tu atención ahora/.test(html) || !/Movimientos en curso/.test(html) || /Últimas acciones/.test(html)) {
+  throw new Error('Movement dashboard must focus a selected task, keep local interactions RPC-free, and omit activity history');
+}
+console.log('PASS movement-first dashboard, derived attention/next step, local filters/search, top-three urgent tasks, and ready/late visuals');
 
 const start = html.indexOf('async function registerEquipment(');
 const end = html.indexOf('async function requestOffboarding(', start);

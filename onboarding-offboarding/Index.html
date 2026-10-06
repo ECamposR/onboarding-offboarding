@@ -262,6 +262,11 @@
 
     }
 
+    .dashboard-welcome { align-items: center; margin-bottom: 18px; }
+    .dashboard-welcome h2 { margin: 0 0 3px; font-size: 23px; }
+    .dashboard-welcome p { font-size: 13px; }
+    .dashboard-overview { margin: 0; }
+
 
     .hero h2 {
 
@@ -431,11 +436,11 @@
       display: grid;
 
       grid-template-columns:
-        repeat(5, minmax(0, 1fr));
+        repeat(4, minmax(0, 1fr));
 
-      gap: 14px;
+      gap: 10px;
 
-      margin-bottom: 28px;
+      margin-bottom: 20px;
 
     }
 
@@ -451,7 +456,7 @@
       border-radius:
         var(--radius);
 
-      padding: 17px;
+      padding: 13px 15px;
 
     }
 
@@ -735,6 +740,38 @@
       font-size: 12px;
 
     }
+
+    .dashboard-layout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(270px, .8fr); gap: 18px; align-items: start; }
+    .dashboard-movements { min-width: 0; }
+    .dashboard-side { min-width: 0; }
+    .dashboard-side-panel { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 15px; }
+    .dashboard-side-panel h3 { margin: 0 0 4px; font-size: 17px; }
+    .dashboard-side-panel > p { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+    .dashboard-task-list { display: flex; flex-direction: column; }
+    .dashboard-task-row { display: block; padding: 11px 2px; border-top: 1px solid var(--border); color: inherit; text-decoration: none; min-width: 0; }
+    .dashboard-task-row:first-child { border-top: 0; }
+    .dashboard-task-row:hover strong { color: var(--primary); }
+    .dashboard-task-row:focus-visible, .movement-card:focus-visible, .dashboard-filter:focus-visible, .dashboard-search:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+    .dashboard-task-row strong { display: block; font-size: 13px; line-height: 1.4; }
+    .dashboard-task-row small { display: block; color: var(--muted); margin-top: 3px; }
+    .dashboard-task-toggle { padding-top: 10px; }
+    .dashboard-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+    .dashboard-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+    .dashboard-filter { min-height: 36px; border: 1px solid var(--border); border-radius: 999px; padding: 6px 10px; background: #fff; color: var(--text); font-size: 12px; }
+    .dashboard-filter[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .dashboard-search { min-height: 38px; width: min(100%, 245px); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+    .dashboard-section-head { align-items: flex-end; }
+    .movement-card { display: block; width: 100%; min-width: 0; text-align: left; color: inherit; font: inherit; background: #fff; cursor: pointer; }
+    .movement-card:hover { box-shadow: 0 5px 18px rgba(0,0,0,.07); }
+    .movement-card .card-title { font-size: 15px; }
+    .movement-card .card-subtitle { overflow-wrap: anywhere; }
+    .movement-card .movement-next { margin-top: 12px; font-size: 12px; line-height: 1.45; }
+    .movement-next strong { display: block; margin-bottom: 2px; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+    .movement-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 11px; }
+    .movement-temporal { color: var(--muted); font-size: 11px; margin-top: 8px; }
+    .movement-card.attention-card { border-left: 3px solid #d99a1a; }
+    .movement-card.blocked-card { border-left-color: var(--danger); }
+    .movement-card.ready-card { border-left-color: var(--success); }
 
 
     /* ======================================================
@@ -1842,6 +1879,10 @@
 
       }
 
+      .dashboard-layout { grid-template-columns: minmax(0, 1.5fr) minmax(245px, .9fr); gap: 12px; }
+      .dashboard-controls { justify-content: flex-start; }
+      .dashboard-section-head { align-items: flex-start; flex-direction: column; }
+
 
       .detail-summary {
 
@@ -1896,6 +1937,17 @@
         padding:
           20px 14px 50px;
       }
+
+      .dashboard-welcome { align-items: flex-start; gap: 12px; }
+      .dashboard-welcome h2 { font-size: 21px; }
+      .dashboard-layout { grid-template-columns: 1fr; }
+      .dashboard-side { grid-row: auto; }
+      .dashboard-section-head { align-items: flex-start; flex-direction: column; }
+      .dashboard-controls { width: 100%; flex-direction: column; align-items: stretch; }
+      .dashboard-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dashboard-filter { min-height: 42px; }
+      .dashboard-search { width: 100%; min-height: 44px; }
+      .movement-card { padding: 14px; }
 
 
       .form-grid {
@@ -2028,18 +2080,13 @@
 
   <main>
 
-    <section class="hero">
+    <section class="hero dashboard-welcome">
 
       <div>
 
-        <h2>
-          Movimientos de personal
-        </h2>
+        <h2 id="dashboardGreeting">Hola</h2>
 
-        <p>
-          Altas, bajas y tareas pendientes
-          de las operaciones autorizadas.
-        </p>
+        <p id="dashboardOverview" class="dashboard-overview"></p>
 
       </div>
 
@@ -2077,87 +2124,42 @@
 
     <section class="section">
 
-      <div class="section-header">
+      <div class="section-header dashboard-section-head">
 
         <div>
 
           <h3>
-            Requieren tu atención
+            Movimientos en curso
           </h3>
 
           <p>
-            Tareas pendientes asignadas a tu usuario, ordenadas por urgencia.
-          </p>
-
-        </div>
-
-      </div>
-
-      <div id="myTasks">
-      </div>
-
-    </section>
-
-
-    <section class="section">
-
-      <div class="section-header">
-
-        <div>
-
-          <h3>
-            Movimientos abiertos
-          </h3>
-
-          <p>
-            Onboardings y offboardings
-            actualmente en proceso.
+            Personas y procesos en las operaciones autorizadas.
           </p>
 
         </div>
 
 
-        <div class="filters">
-
-          <select
-            id="filterOperation"
-            class="filter"
-          >
-
-            <option value="">
-              Todas las operaciones
-            </option>
-
-          </select>
-
-
-          <select
-            id="filterType"
-            class="filter"
-          >
-
-            <option value="">
-              Todos
-            </option>
-
-            <option value="ONBOARDING">
-              Onboarding
-            </option>
-
-            <option value="OFFBOARDING">
-              Offboarding
-            </option>
-
-          </select>
-
+        <div class="dashboard-controls">
+          <div id="dashboardFilters" class="dashboard-filters" role="group" aria-label="Filtrar movimientos">
+            <button type="button" class="dashboard-filter" data-dashboard-filter="ALL" aria-pressed="true">Todos</button>
+            <button type="button" class="dashboard-filter" data-dashboard-filter="ONBOARDING" aria-pressed="false">Ingresos</button>
+            <button type="button" class="dashboard-filter" data-dashboard-filter="OFFBOARDING" aria-pressed="false">Bajas</button>
+            <button type="button" class="dashboard-filter" data-dashboard-filter="ATTENTION" aria-pressed="false">Con atención</button>
+          </div>
+          <input id="dashboardSearch" class="dashboard-search" type="search" autocomplete="off" aria-label="Buscar por persona, código u operación" placeholder="Buscar persona, código u operación">
         </div>
 
       </div>
 
-      <div
-        id="movements"
-        class="grid"
-      >
+      <div class="dashboard-layout">
+        <div id="movements" class="grid dashboard-movements"></div>
+        <aside class="dashboard-side" aria-labelledby="attentionPanelTitle">
+          <section class="dashboard-side-panel">
+            <h3 id="attentionPanelTitle">Tu atención ahora</h3>
+            <p>Tareas asignadas ordenadas por urgencia.</p>
+            <div id="myTasks"></div>
+          </section>
+        </aside>
       </div>
 
     </section>
@@ -2196,9 +2198,9 @@
     activeDetailTab:
       'summary',
 
-    filtroOperacion: '',
+    dashboardFilter: 'ALL',
 
-    filtroTipo: '',
+    dashboardSearch: '',
 
     dashboardDirty:
       false,
@@ -3496,39 +3498,6 @@
     }
 
 
-    const opSelect =
-      document.getElementById(
-        'filterOperation'
-      );
-
-
-    STATE.bootstrap
-      .operaciones
-      .forEach(
-        operation => {
-
-          opSelect
-            .insertAdjacentHTML(
-
-              'beforeend',
-
-              '<option value="' +
-                esc(
-                  operation.operacion_id
-                ) +
-              '">' +
-
-                esc(
-                  operation.nombre
-                ) +
-
-              '</option>'
-
-            );
-
-        }
-      );
-
   }
 
 
@@ -3543,6 +3512,9 @@
     renderMyTasks();
 
     renderMovements();
+
+    const name = String(STATE.bootstrap.usuario.nombre || STATE.bootstrap.usuario.email || '').trim();
+    document.getElementById('dashboardGreeting').textContent = 'Hola' + (name ? ', ' + name.split(/\s+/)[0] : '');
 
   }
 
@@ -3593,40 +3565,82 @@
   }
 
 
+  function dashboardMovementNeedsAttentionV18_(movement, assignedTasks, todayISO) {
+    if (Number(movement.bloqueadas || 0) > 0) return true;
+    if ((assignedTasks || []).some(entry => entry.rank <= 2)) return true;
+    const effective = String(movement.fecha_efectiva || '').slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(effective) && effective < String(todayISO || '');
+  }
+
+
+  function dashboardAttentionMovementIdsV18_(movements, tasks, todayISO) {
+    const prioritized = dashboardTaskPriorityV18_(tasks || [], todayISO);
+    return (movements || []).filter(movement =>
+      dashboardMovementNeedsAttentionV18_(
+        movement,
+        prioritized.filter(entry => entry.task.movimiento_id === movement.movimiento_id),
+        todayISO
+      )
+    ).map(movement => movement.movimiento_id);
+  }
+
+
+  function dashboardFilterMovementsV18_(movements, filter, attentionIds, query, operationNames) {
+    const attention = new Set(attentionIds || []);
+    const term = String(query || '').trim().toLocaleLowerCase();
+    return (movements || []).filter(movement => {
+      if (filter === 'ONBOARDING' && movement.tipo !== 'ONBOARDING') return false;
+      if (filter === 'OFFBOARDING' && movement.tipo !== 'OFFBOARDING') return false;
+      if (filter === 'ATTENTION' && !attention.has(movement.movimiento_id)) return false;
+      if (!term) return true;
+      const operation = operationNames && operationNames[movement.operacion_id] || movement.operacion_id || '';
+      return [movement.persona, movement.codigo, operation].some(value => String(value || '').toLocaleLowerCase().includes(term));
+    });
+  }
+
+
+  function dashboardMovementNextStepV18_(movement, taskEntries) {
+    const first = taskEntries && taskEntries[0];
+    if (first && first.task.estado === 'BLOQUEADA') return { label: 'Bloqueado por', text: first.task.descripcion };
+    if (first) return { label: 'Siguiente paso', text: first.task.descripcion };
+    if (Number(movement.bloqueadas || 0) > 0) return { label: 'Bloqueado', text: 'Una tarea requiere resolución.' };
+    if (movement.estado === 'LISTO_PARA_INGRESO') return { label: 'Listo', text: 'Listo para ingreso · pendiente de fecha efectiva.' };
+    if (Number(movement.progreso || 0) >= 100) return { label: 'Listo', text: 'Pendiente de la fecha efectiva.' };
+    return { label: 'Siguiente paso', text: movement.estado_etiqueta || 'Continuar el proceso.' };
+  }
+
+
+  function dashboardTemporalLabelV18_(movement, todayISO) {
+    const effective = String(movement.fecha_efectiva || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(effective)) return 'Sin fecha efectiva';
+    const days = Math.round((Date.parse(effective + 'T00:00:00Z') - Date.parse(String(todayISO) + 'T00:00:00Z')) / 86400000);
+    if (days < 0) return 'Fecha efectiva vencida';
+    if (days === 0) return 'Hoy';
+    if (days === 1) return 'Mañana';
+    return 'En ' + days + ' días';
+  }
+
+
+  function dashboardAttentionVisibleV18_(prioritized, expanded, limit) {
+    return dashboardVisibleTasksV18_(prioritized, expanded, limit || 3);
+  }
+
+
+  function dashboardCatalogNameV18_(items, code) {
+    const item = (items || []).find(entry => entry.codigo === code);
+    return item ? item.nombre : '';
+  }
+
+
   function renderStats() {
 
-    const summary =
-      STATE.dashboard
-        .resumen;
-
-
+    const movements = STATE.dashboard.movimientos || [];
+    const attentionIds = dashboardAttentionMovementIdsV18_(movements, STATE.dashboard.mis_tareas || [], dashboardTodayISO_());
     const values = [
-
-      [
-        summary.movimientos_abiertos,
-        'Movimientos abiertos'
-      ],
-
-      [
-        summary.mis_tareas_pendientes,
-        'Tareas pendientes'
-      ],
-
-      [
-        summary.bloqueadas,
-        'Tareas bloqueadas'
-      ],
-
-      [
-        summary.onboardings,
-        'Onboardings'
-      ],
-
-      [
-        summary.offboardings,
-        'Offboardings'
-      ]
-
+      [movements.length, 'En proceso'],
+      [movements.filter(m => m.tipo === 'ONBOARDING').length, 'Ingresos'],
+      [movements.filter(m => m.tipo === 'OFFBOARDING').length, 'Bajas'],
+      [attentionIds.length, 'Requieren atención']
     ];
 
 
@@ -3658,6 +3672,9 @@
           )
           .join('');
 
+    document.getElementById('dashboardOverview').textContent =
+      movements.length + ' movimientos activos · ' + attentionIds.length + ' requieren atención';
+
   }
 
 
@@ -3670,7 +3687,7 @@
 
 
     const prioritized = dashboardTaskPriorityV18_(STATE.dashboard.mis_tareas || [], dashboardTodayISO_());
-    const tasks = dashboardVisibleTasksV18_(prioritized, STATE.dashboardTasksExpanded, 5);
+    const tasks = dashboardAttentionVisibleV18_(prioritized, STATE.dashboardTasksExpanded, 3);
 
 
     if (
@@ -3679,7 +3696,7 @@
 
       root.innerHTML =
 
-        '<div class="empty dashboard-empty"><strong>Todo al día</strong><span>No tenés tareas pendientes asignadas.</span></div>';
+        '<div class="empty dashboard-empty"><strong>Sin tareas asignadas</strong><span>No tenés tareas pendientes a tu cargo.</span></div>';
 
       return;
 
@@ -3688,7 +3705,7 @@
 
     root.innerHTML =
 
-      '<div class="compact-list">' +
+      '<div class="dashboard-task-list">' +
 
         tasks
           .map(
@@ -3696,7 +3713,7 @@
               const task = entry.task;
               const detail = [task.descripcion, task.persona, operationName(task.operacion_id), task.codigo_movimiento, task.estado, entry.urgency].filter(Boolean).join('. ');
               return '<a href="#" ' +
-                'class="compact-row" ' +
+                'class="dashboard-task-row" ' +
                 'aria-label="' + esc(detail) + '" ' +
                 'data-open-movement="' +
                   esc(
@@ -3704,47 +3721,18 @@
                   ) +
                 '" data-open-task-id="' + esc(task.tarea_id) + '">' +
 
-                '<div class="compact-main">' +
-
-                  '<strong>' +
+                '<strong>' +
                     esc(
                       task.descripcion
                     ) +
                   '</strong>' +
 
-                  '<small>' +
+                '<small>' +
                     esc(
-                      task.codigo_movimiento
+                      task.persona + ' · ' + task.codigo_movimiento
                     ) +
                   '</small>' +
-
-                '</div>' +
-
-                '<div class="compact-cell">' +
-
-                  esc(
-                    task.persona
-                  ) +
-
-                  '<br>' +
-
-                  '<small>' + esc(operationName(task.operacion_id)) + '</small>' +
-
-                '</div>' +
-
-                '<div class="compact-cell">' +
-
-                  '<span class="dashboard-urgency ' + (entry.rank <= 2 ? 'urgent' : '') + '">' + esc(entry.urgency) + '</span>' +
-
-                '</div>' +
-
-                '<div>' +
-
-                  statusBadge(
-                    task.estado
-                  ) +
-
-                '</div>' +
+                '<small class="dashboard-urgency ' + (entry.rank <= 2 ? 'urgent' : '') + '">' + esc(entry.urgency) + '</small>' +
 
               '</a>';
             }
@@ -3753,7 +3741,7 @@
           .join('') +
 
       '</div>' +
-      (prioritized.length > 5
+      (prioritized.length > 3
         ? '<div class="dashboard-task-toggle"><button type="button" class="btn btn-secondary" data-toggle-all-dashboard-tasks aria-expanded="' + STATE.dashboardTasksExpanded + '">' +
           (STATE.dashboardTasksExpanded ? 'Mostrar menos' : 'Ver todas las tareas (' + prioritized.length + ')') + '</button></div>'
         : '');
@@ -3769,38 +3757,22 @@
       );
 
 
-    let movements =
-      STATE.dashboard
-        .movimientos
-        .slice();
-
-
-    if (
-      STATE.filtroOperacion
-    ) {
-
-      movements =
-        movements.filter(
-          movement =>
-            movement.operacion_id ===
-            STATE.filtroOperacion
-        );
-
-    }
-
-
-    if (
-      STATE.filtroTipo
-    ) {
-
-      movements =
-        movements.filter(
-          movement =>
-            movement.tipo ===
-            STATE.filtroTipo
-        );
-
-    }
+    const allMovements = STATE.dashboard.movimientos || [];
+    const today = dashboardTodayISO_();
+    const tasks = dashboardTaskPriorityV18_(STATE.dashboard.mis_tareas || [], today);
+    const attentionIds = dashboardAttentionMovementIdsV18_(allMovements, STATE.dashboard.mis_tareas || [], today);
+    const operationNames = Object.fromEntries((STATE.bootstrap.operaciones || []).map(operation => [operation.operacion_id, operation.nombre]));
+    const movements = dashboardFilterMovementsV18_(allMovements, STATE.dashboardFilter, attentionIds, STATE.dashboardSearch, operationNames);
+    const filterButtons = document.querySelectorAll('[data-dashboard-filter]');
+    filterButtons.forEach(button => {
+      const filter = button.dataset.dashboardFilter;
+      const count = filter === 'ALL' ? allMovements.length :
+        filter === 'ONBOARDING' ? allMovements.filter(m => m.tipo === 'ONBOARDING').length :
+        filter === 'OFFBOARDING' ? allMovements.filter(m => m.tipo === 'OFFBOARDING').length : attentionIds.length;
+      const label = filter === 'ALL' ? 'Todos' : filter === 'ONBOARDING' ? 'Ingresos' : filter === 'OFFBOARDING' ? 'Bajas' : 'Con atención';
+      button.textContent = label + ' (' + count + ')';
+      button.setAttribute('aria-pressed', String(filter === STATE.dashboardFilter));
+    });
 
 
     if (
@@ -3809,8 +3781,8 @@
 
       root.innerHTML =
 
-        '<div class="empty">' +
-          'No hay movimientos abiertos con estos filtros.' +
+        '<div class="empty dashboard-empty">' +
+          (allMovements.length ? 'No hay movimientos que coincidan con estos filtros.' : 'No hay movimientos en curso.') +
         '</div>';
 
       return;
@@ -3820,11 +3792,21 @@
 
     root.innerHTML =
       movements
-        .map(
-          movement =>
-
-            '<div ' +
-              'class="card clickable" ' +
+        .map(movement => {
+          const movementTasks = tasks.filter(entry => entry.task.movimiento_id === movement.movimiento_id);
+          const next = dashboardMovementNextStepV18_(movement, movementTasks);
+          const hasBlocked = Number(movement.bloqueadas || 0) > 0;
+          const needsAttention = attentionIds.includes(movement.movimiento_id);
+          const ready = Number(movement.progreso || 0) >= 100 || movement.estado === 'LISTO_PARA_INGRESO';
+          const effectiveDate = movement.fecha_efectiva ? ' · ' + formatDate(movement.fecha_efectiva) : '';
+          const position = [
+            dashboardCatalogNameV18_(STATE.bootstrap.puestos, movement.puesto_id),
+            dashboardCatalogNameV18_(STATE.bootstrap.departamentos, movement.departamento_id)
+          ].filter(Boolean).join(' · ');
+          const classes = 'card movement-card' + (needsAttention ? ' attention-card' : '') + (hasBlocked ? ' blocked-card' : '') + (ready ? ' ready-card' : '');
+          return '<button type="button" ' +
+              'class="' + classes + '" ' +
+              'aria-label="Abrir detalle de ' + esc(movement.persona) + ', ' + esc(movement.codigo) + '" ' +
               'data-open-movement="' +
                 esc(
                   movement.movimiento_id
@@ -3842,77 +3824,25 @@
                   '</div>' +
 
                   '<div class="card-subtitle">' +
-
                     esc(
-                      movement.codigo
-                    ) +
-
-                    ' · ' +
-
-                    esc(
-                      operationName(
-                        movement.operacion_id
-                      )
+                      [movement.codigo, position, operationName(movement.operacion_id)].filter(Boolean).join(' · ')
                     ) +
 
                   '</div>' +
 
                 '</div>' +
 
-                '<span class="badge ' +
-
-                  (
-                    movement.tipo ===
-                      'ONBOARDING'
-
-                      ? 'badge-primary'
-
-                      : 'badge-danger'
-                  ) +
-
-                '">' +
-
-                  (
-                    movement.tipo ===
-                      'ONBOARDING'
-
-                      ? 'Alta'
-
-                      : 'Baja'
-                  ) +
-
-                '</span>' +
-
               '</div>' +
 
-              '<div class="card-meta">' +
-
-                '<span class="badge">' +
-                  esc(
-                    movement.estado_etiqueta
-                  ) +
-                '</span>' +
-
-                '<span class="badge">' +
-                  esc(
-                    formatDate(
-                      movement.fecha_efectiva
-                    )
-                  ) +
-                '</span>' +
-
-                (
-                  movement.mis_tareas
-
-                    ? '<span class="badge badge-warning">' +
-                        movement.mis_tareas +
-                        ' mía(s)' +
-                      '</span>'
-
-                    : ''
-                ) +
-
+              '<div class="movement-tags">' +
+                '<span class="badge ' + (movement.tipo === 'ONBOARDING' ? 'badge-primary' : 'badge-danger') + '">' + (movement.tipo === 'ONBOARDING' ? 'Ingreso' : 'Baja') + '</span>' +
+                (hasBlocked ? '<span class="badge badge-danger">Bloqueado</span>' : needsAttention ? '<span class="badge badge-warning">Atención</span>' : '') +
+                (ready ? '<span class="badge badge-success">' + (movement.estado === 'LISTO_PARA_INGRESO' ? 'Listo para ingreso' : 'Listo') + '</span>' : '') +
               '</div>' +
+
+              '<div class="movement-next"><strong>' + esc(next.label) + '</strong>' + esc(next.text) + '</div>' +
+
+              '<div class="movement-temporal">' + esc(dashboardTemporalLabelV18_(movement, today)) + esc(effectiveDate) + '</div>' +
 
               '<div class="progress">' +
 
@@ -3927,17 +3857,12 @@
 
               '<div class="card-subtitle" style="margin-top:7px">' +
 
-                movement.progreso +
-
-                '% · ' +
-
-                movement.pendientes_obligatorias +
-
-                ' obligatoria(s) pendiente(s)' +
+                Math.min(100, Number(movement.progreso || 0)) + '% de progreso' +
 
               '</div>' +
 
-            '</div>'
+            '</button>';
+        }
 
         )
         .join('');
@@ -9123,40 +9048,18 @@
     );
 
 
-  document
-    .getElementById(
-      'filterOperation'
-    )
-    .addEventListener(
-      'change',
-      event => {
-
-        STATE.filtroOperacion =
-          event.target.value;
+  document.querySelectorAll('[data-dashboard-filter]').forEach(button => {
+    button.addEventListener('click', event => {
+      STATE.dashboardFilter = event.currentTarget.dataset.dashboardFilter;
+      renderMovements();
+    });
+  });
 
 
-        renderMovements();
-
-      }
-    );
-
-
-  document
-    .getElementById(
-      'filterType'
-    )
-    .addEventListener(
-      'change',
-      event => {
-
-        STATE.filtroTipo =
-          event.target.value;
-
-
-        renderMovements();
-
-      }
-    );
+  document.getElementById('dashboardSearch').addEventListener('input', event => {
+    STATE.dashboardSearch = event.target.value;
+    renderMovements();
+  });
 
 
   /* ==========================================================
