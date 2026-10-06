@@ -128,6 +128,33 @@ function pruebaCambioTareaV18Pura() {
   tareaPruebaAfirmarV18_(conflicto, 'conflicto concurrente');
   tareaValidarConflictoV18_({ estado: 'PENDIENTE' }, 'PENDIENTE');
 
+  // Una respuesta delta al completar A no debe invalidar B: el token
+  // optimista es el estado de la tarea objetivo, no el movimiento completo.
+  const tareaA = tareaFixtureTareaV18_({ tarea_id: 'T-A', estado: 'PENDIENTE' });
+  const tareaB = tareaFixtureTareaV18_({ tarea_id: 'T-B', estado: 'PENDIENTE' });
+  const tareaACompletada = {
+    ...tareaA,
+    ...tareaCalcularCambiosEstadoV18_(tareaA, 'COMPLETADA', '', '', usuario.email, new Date('2026-01-03T12:00:00Z'))
+  };
+  const tareasTrasDeltaA = [tareaACompletada, tareaB];
+  tareaPruebaAfirmarV18_(tareasTrasDeltaA[0].estado === 'COMPLETADA' && tareasTrasDeltaA[1].estado === 'PENDIENTE',
+    'delta de A actualiza A y conserva el token de B');
+  tareaValidarConflictoV18_(tareasTrasDeltaA.find(t => t.tarea_id === 'T-B'), 'PENDIENTE');
+  let conflictoMismoClienteObsoleto = false;
+  try {
+    tareaValidarConflictoV18_(tareasTrasDeltaA.find(t => t.tarea_id === 'T-A'), 'PENDIENTE');
+  } catch (error) {
+    conflictoMismoClienteObsoleto = /modificada por otro usuario/.test(error.message);
+  }
+  tareaPruebaAfirmarV18_(conflictoMismoClienteObsoleto, 'estado esperado viejo de A sigue detectando conflicto');
+  let conflictoSegundoCliente = false;
+  try {
+    tareaValidarConflictoV18_({ ...tareaACompletada }, 'PENDIENTE');
+  } catch (error) {
+    conflictoSegundoCliente = /modificada por otro usuario/.test(error.message);
+  }
+  tareaPruebaAfirmarV18_(conflictoSegundoCliente, 'segundo cliente sobre la misma tarea obtiene conflicto');
+
   const sinCambio = tareaPrepararRecalculoContextoV18_(
     ctx,
     { ...movimiento, estado: 'NUEVO' },
@@ -137,6 +164,26 @@ function pruebaCambioTareaV18Pura() {
   );
   tareaPruebaAfirmarV18_(sinCambio.movimiento.estado === 'NUEVO', 'recálculo sin cambio de movimiento');
   tareaPruebaAfirmarV18_(!sinCambio.movimientoActualizado, 'recálculo sin escritura de movimiento');
+
+  const tareasOn014On015 = Array.from({ length: 12 }, (_, index) =>
+    tareaFixtureTareaV18_({ tarea_id: 'T-R-' + index, estado: 'COMPLETADA' })
+  ).concat([
+    tareaFixtureTareaV18_({ tarea_id: 'ON-014', codigo_catalogo: 'ON-014', estado: 'PENDIENTE', critica_preingreso: true }),
+    tareaFixtureTareaV18_({ tarea_id: 'ON-015', codigo_catalogo: 'ON-015', estado: 'PENDIENTE', critica_preingreso: true })
+  ]);
+  const resumenOn014On015 = tareaResumenEstados_(tareasOn014On015);
+  tareaPruebaAfirmarV18_(resumenOn014On015.progreso === 86 && resumenOn014On015.pendientes_obligatorias === 2 &&
+    resumenOn014On015.criticas_pendientes === 2, 'ON-014/ON-015 pendientes cuentan en porcentaje y pendientes obligatorias');
+  tareaPruebaAfirmarV18_(tareaCalcularEstadoOnboarding_(movimiento, tareasOn014On015, 'America/El_Salvador') === 'PREPARACION',
+    'dos tareas críticas pendientes impiden LISTO_PARA_INGRESO');
+  const quedaUnaPendiente = tareasOn014On015.map(t => t.tarea_id === 'ON-014' ? { ...t, estado: 'COMPLETADA' } : t);
+  tareaPruebaAfirmarV18_(tareaResumenEstados_(quedaUnaPendiente).progreso === 93 &&
+    tareaResumenEstados_(quedaUnaPendiente).pendientes_obligatorias === 1, 'completar ON-014 deja ON-015 pendiente y porcentaje menor a 100');
+  const todasResueltas = quedaUnaPendiente.map(t => t.tarea_id === 'ON-015' ? { ...t, estado: 'COMPLETADA' } : t);
+  tareaPruebaAfirmarV18_(tareaResumenEstados_(todasResueltas).progreso === 100 &&
+    tareaResumenEstados_(todasResueltas).pendientes_obligatorias === 0 &&
+    tareaCalcularEstadoOnboarding_(movimiento, todasResueltas, 'America/El_Salvador') === 'LISTO_PARA_INGRESO',
+    'LISTO_PARA_INGRESO y 100/0 solo ocurren al resolver también ON-014 y ON-015');
 
   const tareasDelta = [
     tareaFixtureTareaV18_({ estado: 'EN_PROCESO', categoria: 'CREDENCIALES' })

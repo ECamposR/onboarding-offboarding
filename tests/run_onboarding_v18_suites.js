@@ -63,6 +63,21 @@ for (const suite of suites) {
 }
 
 const html = fs.readFileSync(path.join(root, 'Index.html'), 'utf8');
+const taskHandlerStart = html.indexOf('async function changeTask(');
+const taskHandlerEnd = html.indexOf('\n\n  /* ==========================================================\n     EVENTS', taskHandlerStart);
+const taskHandlerSource = html.slice(taskHandlerStart, taskHandlerEnd);
+const taskBackend = fs.readFileSync(path.join(root, 'BackendTareas.js'), 'utf8');
+const taskChangeStart = taskBackend.indexOf('function tareaCambiarEstadoContextoV18_(');
+const taskChangeEnd = taskBackend.indexOf('\n\nfunction tareaValidarCambioEstadoV18_', taskChangeStart);
+const taskChangeSource = taskBackend.slice(taskChangeStart, taskChangeEnd);
+if (!/STATE\.detalle\s*\.tareas\s*\.find\s*\(/.test(taskHandlerSource) ||
+    !/estado_esperado:\s*task\.estado/.test(taskHandlerSource) ||
+    !/tareaActual\.estado\s*!==\s*estadoBaseConflicto/.test(taskChangeSource) ||
+    !/ctxInvalidarTablaV18_\(ctx,\s*'Tareas'\)/.test(taskChangeSource) ||
+    /apiWebDetalleMovimiento|apiDetalleOnboarding/.test(taskHandlerSource)) {
+  throw new Error('Task action must read the current target state, revalidate fresh state under lock, and apply delta without detail reload');
+}
+console.log('PASS task concurrency is per-target, uses current STATE after deltas, and refreshes the mutable snapshot under lock');
 const dashboardPriority = vm.runInNewContext(
   '(' + extractInlineFunction('dashboardTaskPriorityV18_') + ')',
   { formatDate: value => 'DATE:' + value }

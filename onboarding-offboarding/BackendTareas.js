@@ -1229,12 +1229,11 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
   }
 
   try {
-    // Las tablas mutables se cargan una vez, ya dentro del lock. Así el
-    // snapshot completo de tareas sirve tanto para el conflicto como para
-    // recalcular el movimiento con los cambios de otros usuarios ya visibles.
-    if (!estadoEsperado) {
-      ctxInvalidarTablaV18_(ctx, 'Tareas');
-    }
+    // El conflicto y el recálculo deben usar siempre un snapshot posterior a
+    // adquirir el lock, incluso si un helper ya hubiera cargado Tareas antes.
+    // La respuesta delta anterior solo actualiza el navegador; no sustituye
+    // esta revalidación autoritativa bajo lock.
+    ctxInvalidarTablaV18_(ctx, 'Tareas');
 
     const coincidencias = ctxFilasPorIndiceV18_(
       ctx,
