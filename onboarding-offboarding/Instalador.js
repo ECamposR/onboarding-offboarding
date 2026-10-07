@@ -1574,7 +1574,8 @@ function asegurarConfiguracionAlertasV19_(ss) {
   const defaults = [
     ['ALERTAS_V19_ACTIVAS', 'NO', 'Habilitar evaluación manual de alertas temporales'],
     ['ALERTA_ALTA_ACCESOS_DIAS_HABILES', 2, 'Días hábiles antes de fecha efectiva para alerta de alta'],
-    ['ALERTA_BAJA_ACCESOS_DIAS_HABILES', 1, 'Días hábiles antes de fecha efectiva para alerta de baja']
+    ['ALERTA_BAJA_ACCESOS_DIAS_HABILES', 1, 'Días hábiles antes de fecha efectiva para alerta de baja'],
+    ['ALERTAS_V19_MOVIMIENTO_PRUEBA', '', 'Movimiento seleccionado para previsualizar o probar alertas V1.9']
   ];
   const nuevas = defaults.filter(f => !existentes.has(f[0]));
   if (nuevas.length) sh.getRange(ultima + 1, 1, nuevas.length, DB.Configuracion.length).setValues(nuevas);

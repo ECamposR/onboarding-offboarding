@@ -1,5 +1,6 @@
 function pruebaCalendarioAlertasV19Pura() {
   const assert = (ok, msg) => { if (!ok) throw new Error('V1.9-C: ' + msg); };
+  const invalid = fn => { let failed = false; try { fn(); } catch (_) { failed = true; } assert(failed, 'se esperaba error controlado'); };
   const schema = {
     Operaciones: DB.Operaciones, DiasNoLaborales: DB.DiasNoLaborales,
     Configuracion: DB.Configuracion, Movimientos: DB.Movimientos,
@@ -15,7 +16,10 @@ function pruebaCalendarioAlertasV19Pura() {
     Configuracion: matrix('Configuracion', [
       { clave: 'ALERTAS_V19_ACTIVAS', valor: 'SI' },
       { clave: 'ALERTA_ALTA_ACCESOS_DIAS_HABILES', valor: 2 },
-      { clave: 'ALERTA_BAJA_ACCESOS_DIAS_HABILES', valor: 1 }
+      { clave: 'ALERTA_BAJA_ACCESOS_DIAS_HABILES', valor: 1 },
+      { clave: 'ALERTAS_V19_MOVIMIENTO_PRUEBA', valor: '' },
+      { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: 'NO' },
+      { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRUEBA' }
     ]), Movimientos: matrix('Movimientos', []), Tareas: matrix('Tareas', []),
     Plantillas: matrix('Plantillas', []), Accesos: matrix('Accesos', []), Alertas: matrix('Alertas', []),
     EventosNotificacion: matrix('EventosNotificacion', []), ReglasNotificacion: matrix('ReglasNotificacion', [])
@@ -181,5 +185,76 @@ function pruebaCalendarioAlertasV19Pura() {
   putRows('Tareas', [{ ...task('T-OFF-004', 'M-OFF', 'OFF-004', '2026-10-12'), responsable_email: 'off-owner@example.test' }]);
   assert(notificacionV19ResolverResponsable_(ctx, 'RESPONSABLE_DESACTIVACION', { movimiento_id: 'M-OFF' })[0] === 'off-owner@example.test', 'responsable de desactivación respeta tarea ya resuelta/materializada');
   assert(rows('EventosNotificacion').every(e => e.estado === 'PENDIENTE'), 'eventos de alerta quedan PENDIENTE');
+
+  // Previsualización es solo lectura y comparte la decisión del evaluador.
+  putRows('Movimientos', [movement('M-PREVIEW', 'ONBOARDING', '2020-10-12'), movement('M-OTHER', 'ONBOARDING', '2020-10-12')]);
+  putRows('Tareas', [task('T-PREVIEW', 'M-PREVIEW', 'ON-005-CORREO', '2020-10-12', 'PENDIENTE', false), task('T-PREVIEW-DUE', 'M-PREVIEW', 'ON-010-ENTREGA', '2020-10-07'), task('T-FUTURE', 'M-PREVIEW', 'ON-010-FUTURO', '2026-10-09'), task('T-OTHER', 'M-OTHER', 'ON-005-CORREO', '2020-10-12')]);
+  putRows('Alertas', []);
+  putRows('EventosNotificacion', []);
+  const writes = { insert: ctxInsertarFilasV18_, update: notificacionV19ActualizarFila_, event: notificacionV19CrearEvento_, writeRange: ctxEscribirRangoV18_, mail: MailApp.sendEmail, lock: LockService.getScriptLock };
+  let forbiddenWrites = 0, mailCalls = 0, lockCalls = 0;
+  ctxInsertarFilasV18_ = () => { forbiddenWrites++; throw new Error('dry-run attempted insert'); };
+  notificacionV19ActualizarFila_ = () => { forbiddenWrites++; throw new Error('dry-run attempted update'); };
+  notificacionV19CrearEvento_ = () => { forbiddenWrites++; throw new Error('dry-run attempted event'); };
+  ctxEscribirRangoV18_ = () => { forbiddenWrites++; throw new Error('dry-run attempted range write'); };
+  MailApp.sendEmail = () => { mailCalls++; throw new Error('dry-run attempted mail'); };
+  LockService.getScriptLock = () => { lockCalls++; throw new Error('dry-run attempted lock'); };
+  const preview = alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', dryRun: true, ahora: new Date('2026-10-08T14:00:00Z') });
+  const previewAgain = alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', dryRun: true, ahora: new Date('2026-10-08T14:00:00Z') });
+  ctxInsertarFilasV18_ = writes.insert; notificacionV19ActualizarFila_ = writes.update; notificacionV19CrearEvento_ = writes.event; ctxEscribirRangoV18_ = writes.writeRange; MailApp.sendEmail = writes.mail; LockService.getScriptLock = writes.lock;
+  assert(preview.dryRun && preview.alertas_que_abriria === 2 && preview.eventos_que_crearia === 2, 'previsualización detecta las dos alertas y eventos que abriría: ' + JSON.stringify(preview));
+  assert(preview.detalle.some(d => d.condition_key.includes('T-FUTURE') && d.accion_prevista === 'SIN_CAMBIO'), 'preview identifica condición falsa sin alerta como SIN_CAMBIO');
+  assert(JSON.stringify(preview) === JSON.stringify(previewAgain) && forbiddenWrites === 0 && mailCalls === 0 && lockCalls === 0, 'dry-run repetido es estable, no escribe, bloquea ni envía');
+  assert(rows('Alertas').length === 0 && rows('EventosNotificacion').length === 0, 'dry-run conserva Alertas y outbox');
+  const previewMovements = rows('Movimientos').map(m => m.fecha_efectiva);
+  assert(previewMovements.every(f => f === '2020-10-12'), 'dry-run no modifica fechas de negocio');
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'ALERTAS_V19_ACTIVAS', { valor: 'NO' });
+  assert(alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', dryRun: true, ahora: new Date('2026-10-08T14:00:00Z') }).alertas_que_abriria === 2, 'dry-run funciona con alertas desactivadas');
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'ALERTAS_V19_ACTIVAS', { valor: 'SI' });
+  const oldCtxFactory = ctxCrearV18_, oldLogger = Logger.log;
+  const logs = [];
+  ctxCrearV18_ = () => ctx; Logger.log = value => logs.push(String(value));
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'ALERTAS_V19_MOVIMIENTO_PRUEBA', { valor: 'M-PREVIEW' });
+  const manualPreview = previsualizarAlertasManualV19();
+  const manualCalendar = diagnosticarCalendarioManualV19();
+  const manualAlerts = diagnosticarAlertasManualV19();
+  assert(manualPreview.dryRun && manualCalendar.operaciones.length === 2 && manualAlerts.alertas.abiertas === 0 && logs.length === 3, 'wrappers manuales imprimen y conservan retorno');
+  assert(!JSON.stringify(manualCalendar).includes('@') && !JSON.stringify(manualAlerts).includes('@'), 'diagnósticos no exponen correos');
+  invalid(() => { notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'ALERTAS_V19_MOVIMIENTO_PRUEBA', { valor: '' }); previsualizarAlertasManualV19(); });
+  invalid(() => { notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'ALERTAS_V19_MOVIMIENTO_PRUEBA', { valor: 'MISSING' }); previsualizarAlertasManualV19(); });
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'ALERTAS_V19_MOVIMIENTO_PRUEBA', { valor: 'M-PREVIEW' });
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'ALERTAS_V19_ACTIVAS', { valor: 'NO' });
+  invalid(() => evaluarAlertasMovimientoPruebaV19());
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'ALERTAS_V19_ACTIVAS', { valor: 'SI' });
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'SI' });
+  invalid(() => evaluarAlertasMovimientoPruebaV19());
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'NO' });
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_MODO', { valor: 'PRODUCCION' });
+  invalid(() => evaluarAlertasMovimientoPruebaV19());
+  notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_MODO', { valor: 'PRUEBA' });
+  const focused = evaluarAlertasMovimientoPruebaV19();
+  assert(focused.abiertas === 2 && rows('Alertas').filter(a => a.movimiento_id === 'M-PREVIEW').length === 2, 'evaluación focalizada aplica solo el movimiento seleccionado');
+  assert(rows('Alertas').every(a => a.movimiento_id === 'M-PREVIEW') && rows('EventosNotificacion').every(e => e.movimiento_id === 'M-PREVIEW'), 'movimiento B no recibe alertas ni eventos');
+  const maintained = alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', dryRun: true, ahora: new Date('2026-10-08T14:00:00Z') });
+  assert(maintained.alertas_que_mantendria === 2 && maintained.alertas_que_abriria === 0, 'preview posterior a evaluación predice MANTENER');
+  notificacionV19ActualizarFila_(ctx, 'Tareas', 'tarea_id', 'T-PREVIEW-DUE', { estado: 'COMPLETADA' });
+  const resolving = alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', dryRun: true, ahora: new Date('2026-10-08T14:00:00Z') });
+  assert(resolving.alertas_que_resolveria === 1 && resolving.detalle.some(d => d.accion_prevista === 'RESOLVER'), 'preview predice RESOLVER al desaparecer una condición');
+  alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', ahora: new Date('2026-10-08T14:00:00Z') });
+  assert(rows('Alertas').filter(a => a.movimiento_id === 'M-PREVIEW' && a.estado === 'RESUELTA').length === 1, 'evaluación real aplica la resolución previsualizada');
+  notificacionV19ActualizarFila_(ctx, 'Tareas', 'tarea_id', 'T-PREVIEW-DUE', { estado: 'PENDIENTE' });
+  const reopenPreview = alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', dryRun: true, ahora: new Date('2026-10-08T14:00:00Z') });
+  assert(reopenPreview.alertas_que_abriria === 1, 'preview predice ABRIR una nueva alerta después de reapertura');
+  alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', ahora: new Date('2026-10-08T14:00:00Z') });
+  assert(rows('Alertas').filter(a => a.movimiento_id === 'M-PREVIEW' && a.tipo_alerta === ALERTA_V19_TIPOS[2]).length === 2, 'reapertura real crea una alerta nueva sin reutilizar la resuelta');
+  const otherAlert = { alerta_id: 'A-OTHER', tipo_alerta: ALERTA_V19_TIPOS[0], movimiento_id: 'M-OTHER', operacion_id: 'SV-SS', condition_key: 'ALTA_PROXIMA_ACCESOS_PENDIENTES:M-OTHER:2026-10-12', estado: 'ABIERTA', ultima_evaluacion_en: new Date('2026-10-01T12:00:00Z'), evento_id: 'EV-OTHER' };
+  addRows('Alertas', [otherAlert]);
+  const previousLastEval = rows('Alertas').find(a => a.alerta_id === 'A-OTHER').ultima_evaluacion_en;
+  alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', ahora: new Date('2026-10-09T14:00:00Z') });
+  assert(rows('Alertas').find(a => a.alerta_id === 'A-OTHER').estado === 'ABIERTA' && rows('Alertas').find(a => a.alerta_id === 'A-OTHER').ultima_evaluacion_en.getTime() === previousLastEval.getTime(), 'evaluación focalizada no reconcilia ni toca última evaluación ajena');
+  putRows('Tareas', [task('T-OTHER', 'M-OTHER', 'ON-005-CORREO', '2026-10-12', 'COMPLETADA')]);
+  alertasV19Evaluar_(ctx, { movimiento_id: 'M-OTHER', ahora: new Date('2026-10-09T15:00:00Z') });
+  assert(rows('Alertas').find(a => a.alerta_id === 'A-OTHER').estado === 'RESUELTA', 'movimiento seleccionado sí puede resolver su alerta abierta');
+  ctxCrearV18_ = oldCtxFactory; Logger.log = oldLogger;
   return { ok: true };
 }

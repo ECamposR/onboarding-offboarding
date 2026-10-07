@@ -156,22 +156,36 @@ function alertasV19Evaluar_(ctx, opciones) {
   const opts = opciones || {};
   const config = alertaV19Configuracion_(ctx);
   if (config.problemas.length) return { disabled: true, configuracion_invalida: true, problemas: config.problemas };
-  if (!config.activas && opts.force !== true) return { disabled: true, abiertas: 0, resueltas: 0, eventos: 0 };
+  if (!config.activas && opts.force !== true && opts.dryRun !== true) return { disabled: true, abiertas: 0, resueltas: 0, eventos: 0 };
+  const movimientoFiltro = opts.movimiento_id == null ? '' : String(opts.movimiento_id).trim();
   const operaciones = ctxLeerTablaV18_(ctx, 'Operaciones');
-  const movimientos = ctxLeerTablaV18_(ctx, 'Movimientos');
-  const tareas = ctxLeerTablaV18_(ctx, 'Tareas');
-  const accesos = ctxLeerTablaV18_(ctx, 'Accesos');
+  const movimientos = ctxLeerTablaV18_(ctx, 'Movimientos').filter(m => !movimientoFiltro || String(m.movimiento_id) === movimientoFiltro);
+  let tareas = ctxLeerTablaV18_(ctx, 'Tareas');
+  let accesos = ctxLeerTablaV18_(ctx, 'Accesos');
   const alertas = ctxLeerTablaV18_(ctx, 'Alertas');
   ctxLeerTablaV18_(ctx, 'DiasNoLaborales');
+  if (movimientoFiltro) {
+    const personas = new Set(movimientos.map(m => String(m.persona_id || '')));
+    tareas = tareas.filter(t => String(t.movimiento_id) === movimientoFiltro);
+    accesos = accesos.filter(a => personas.has(String(a.persona_id || '')));
+  }
   const opPorId = new Map(operaciones.map(o => [o.operacion_id, o]));
   const ahora = opts.ahora instanceof Date ? opts.ahora : new Date(opts.ahora == null ? Date.now() : opts.ahora);
   const hoyPorOp = new Map();
   const habilPorOp = new Map();
   const desired = new Map();
-  const addCondition = (kind, mov, task, target, data, temporal) => {
+  const previewCandidates = new Map();
+  const conditionKey = (kind, mov, task, target) => {
     const zone = opPorId.get(mov.operacion_id)?.zona_horaria || Session.getScriptTimeZone();
-    const targetKey = calendarioV19FechaClave_(target, zone);
-    const key = kind + ':' + (task ? task.tarea_id : mov.movimiento_id) + ':' + targetKey;
+    return kind + ':' + (task ? task.tarea_id : mov.movimiento_id) + ':' + calendarioV19FechaClave_(target, zone);
+  };
+  const noteCandidate = (kind, mov, task, target, applies, data) => {
+    const key = conditionKey(kind, mov, task, target);
+    previewCandidates.set(key, { kind, mov, task, target: calendarioV19FechaClave_(target, opPorId.get(mov.operacion_id)?.zona_horaria), applies: !!applies, data });
+  };
+  const addCondition = (kind, mov, task, target, data, temporal) => {
+    const targetKey = calendarioV19FechaClave_(target, opPorId.get(mov.operacion_id)?.zona_horaria);
+    const key = conditionKey(kind, mov, task, target);
     desired.set(key, { kind, mov, task, target: targetKey, data, temporal });
   };
   const today = opId => {
@@ -195,19 +209,73 @@ function alertasV19Evaluar_(ctx, opciones) {
     if (m.tipo === 'ONBOARDING') {
       const pending = taskRows.filter(t => t.categoria === 'CREDENCIALES' && /^(ON-005-|ON-030-)/.test(String(t.codigo_catalogo || '')) && !['COMPLETADA', 'NO_APLICA'].includes(String(t.estado || '').toUpperCase()));
       const threshold = calendarioV19FechaClave_(calendarioV19MoverDiasHabiles_(ctx, m.operacion_id, effective, -config.alta), zone);
-      if (pending.length && today(m.operacion_id) >= threshold) addCondition(ALERTA_V19_TIPOS[0], m, null, effective, { accesos_pendientes_count: pending.length }, true);
+      const aplica = pending.length > 0 && today(m.operacion_id) >= threshold;
+      const data = { accesos_pendientes_count: pending.length };
+      noteCandidate(ALERTA_V19_TIPOS[0], m, null, effective, aplica, data);
+      if (aplica) addCondition(ALERTA_V19_TIPOS[0], m, null, effective, data, true);
     }
     if (m.tipo === 'OFFBOARDING') {
       const active = (accessesByPerson.get(m.persona_id) || []).filter(a => String(a.estado || '').toUpperCase() !== 'REVOCADO');
       const threshold = calendarioV19FechaClave_(calendarioV19MoverDiasHabiles_(ctx, m.operacion_id, effective, -config.baja), zone);
-      if (active.length && today(m.operacion_id) >= threshold) addCondition(ALERTA_V19_TIPOS[1], m, null, effective, { accesos_activos_count: active.length }, true);
+      const aplica = active.length > 0 && today(m.operacion_id) >= threshold;
+      const data = { accesos_activos_count: active.length };
+      noteCandidate(ALERTA_V19_TIPOS[1], m, null, effective, aplica, data);
+      if (aplica) addCondition(ALERTA_V19_TIPOS[1], m, null, effective, data, true);
     }
     taskRows.forEach(t => {
-      if (t.obligatoria !== true || !t.fecha_limite || ['COMPLETADA', 'NO_APLICA'].includes(String(t.estado || '').toUpperCase())) return;
+      if (t.obligatoria !== true || !t.fecha_limite) return;
       const due = calendarioV19FechaClave_(t.fecha_limite, zone);
-      if (today(m.operacion_id) > due) addCondition(ALERTA_V19_TIPOS[2], m, t, due, { fecha_vencimiento: due }, true);
+      const aplica = !['COMPLETADA', 'NO_APLICA'].includes(String(t.estado || '').toUpperCase()) && today(m.operacion_id) > due;
+      const data = { fecha_vencimiento: due };
+      noteCandidate(ALERTA_V19_TIPOS[2], m, t, due, aplica, data);
+      if (aplica) addCondition(ALERTA_V19_TIPOS[2], m, t, due, data, true);
     });
   });
+  if (opts.dryRun === true) {
+    const actuales = alertas.filter(a => a.estado === 'ABIERTA' && (!movimientoFiltro || String(a.movimiento_id) === movimientoFiltro));
+    const porClave = new Map(actuales.map(a => [a.condition_key, a]));
+    const detalle = [];
+    let abrir = 0, resolver = 0, mantener = 0, eventosPrevistos = 0;
+    previewCandidates.forEach((c, key) => {
+      const existente = porClave.get(key);
+      if (existente) {
+        const recuperar = c.applies && !existente.evento_id;
+        const accion = !c.applies ? 'RESOLVER' : recuperar ? 'RECUPERAR_EVENTO' : 'MANTENER';
+        detalle.push({ tipo_alerta: c.kind, estado_actual: 'ABIERTA', accion_prevista: accion, condition_key: key });
+        if (!c.applies) { resolver++; return; }
+        mantener++;
+        if (recuperar) eventosPrevistos++;
+      } else if (!c.applies) {
+        detalle.push({ tipo_alerta: c.kind, estado_actual: 'SIN_ALERTA', accion_prevista: 'SIN_CAMBIO', condition_key: key });
+      } else if (!isBusiness(c.mov.operacion_id)) {
+        detalle.push({ tipo_alerta: c.kind, estado_actual: 'SIN_ALERTA', accion_prevista: 'SIN_CAMBIO', condition_key: key });
+      } else {
+        detalle.push({ tipo_alerta: c.kind, estado_actual: 'SIN_ALERTA', accion_prevista: 'ABRIR', condition_key: key });
+        abrir++;
+        eventosPrevistos++;
+      }
+    });
+    actuales.forEach(a => {
+      if (!previewCandidates.has(a.condition_key)) {
+        detalle.push({ tipo_alerta: a.tipo_alerta, estado_actual: 'ABIERTA', accion_prevista: 'RESOLVER', condition_key: a.condition_key });
+        resolver++;
+      }
+    });
+    const mov = movimientoFiltro ? movimientos.find(m => String(m.movimiento_id) === movimientoFiltro) : null;
+    const op = mov && opPorId.get(mov.operacion_id);
+    return {
+      dryRun: true,
+      movimiento_id: movimientoFiltro || '',
+      operacion_id: op ? op.operacion_id : '',
+      fecha_hoy_operacion: op ? today(op.operacion_id) : '',
+      condiciones_detectadas: desired.size,
+      alertas_que_abriria: abrir,
+      alertas_que_resolveria: resolver,
+      alertas_que_mantendria: mantener,
+      eventos_que_crearia: eventosPrevistos,
+      detalle: detalle.slice(0, 200)
+    };
+  }
   const toEnsureEvents = [];
   let opened = 0, resolved = 0;
   const lock = LockService.getScriptLock();
@@ -215,7 +283,7 @@ function alertasV19Evaluar_(ctx, opciones) {
   try {
     ctxInvalidarTablaV18_(ctx, 'Alertas');
     const current = ctxLeerTablaV18_(ctx, 'Alertas');
-    const currentOpen = current.filter(a => a.estado === 'ABIERTA');
+    const currentOpen = current.filter(a => a.estado === 'ABIERTA' && (!movimientoFiltro || String(a.movimiento_id) === movimientoFiltro));
     const byKey = new Map();
     currentOpen.forEach(a => { if (!byKey.has(a.condition_key)) byKey.set(a.condition_key, a); });
     currentOpen.forEach(a => {
@@ -264,12 +332,45 @@ function evaluarAlertasManualV19() {
   return alertasV19Evaluar_(ctxCrearV18_());
 }
 
+function alertasV19MovimientoPrueba_(ctx) {
+  const filas = ctxLeerTablaV18_(ctx, 'Configuracion');
+  const movimientoId = String(filas.find(r => r.clave === 'ALERTAS_V19_MOVIMIENTO_PRUEBA')?.valor || '').trim();
+  if (!movimientoId) throw new Error('Configure ALERTAS_V19_MOVIMIENTO_PRUEBA con el movimiento que desea probar.');
+  if (!ctxPorIndiceV18_(ctx, 'Movimientos', 'movimiento_id', movimientoId)) throw new Error('El movimiento configurado en ALERTAS_V19_MOVIMIENTO_PRUEBA no existe.');
+  return movimientoId;
+}
+
+function previsualizarAlertasManualV19() {
+  const ctx = ctxCrearV18_();
+  const movimientoId = alertasV19MovimientoPrueba_(ctx);
+  const resultado = alertasV19Evaluar_(ctx, { movimiento_id: movimientoId, dryRun: true });
+  Logger.log(JSON.stringify(resultado, null, 2));
+  return resultado;
+}
+
+function evaluarAlertasMovimientoPruebaV19() {
+  const ctx = ctxCrearV18_();
+  const movimientoId = alertasV19MovimientoPrueba_(ctx);
+  const filas = ctxLeerTablaV18_(ctx, 'Configuracion');
+  const config = Object.fromEntries(filas.map(r => [String(r.clave), String(r.valor == null ? '' : r.valor).trim().toUpperCase()]));
+  if (config.ALERTAS_V19_ACTIVAS !== 'SI') throw new Error('Para evaluar alertas reales, ALERTAS_V19_ACTIVAS debe ser SI.');
+  if (config.NOTIFICACIONES_V19_ACTIVAS !== 'NO') throw new Error('Por seguridad, NOTIFICACIONES_V19_ACTIVAS debe permanecer en NO.');
+  if (config.NOTIFICACIONES_V19_MODO !== 'PRUEBA') throw new Error('Por seguridad, NOTIFICACIONES_V19_MODO debe ser PRUEBA.');
+  const resultado = alertasV19Evaluar_(ctx, { movimiento_id: movimientoId });
+  Logger.log(JSON.stringify(resultado, null, 2));
+  return resultado;
+}
+
 function diagnosticarCalendarioManualV19() {
-  return diagnosticarCalendarioV19_(ctxCrearV18_());
+  const resultado = diagnosticarCalendarioV19_(ctxCrearV18_());
+  Logger.log(JSON.stringify(resultado, null, 2));
+  return resultado;
 }
 
 function diagnosticarAlertasManualV19() {
-  return diagnosticarAlertasV19_(ctxCrearV18_());
+  const resultado = diagnosticarAlertasV19_(ctxCrearV18_());
+  Logger.log(JSON.stringify(resultado, null, 2));
+  return resultado;
 }
 
 function diagnosticarCalendarioV19_(ctx) {
