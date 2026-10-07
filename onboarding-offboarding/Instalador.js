@@ -182,12 +182,16 @@ const DB = {
 
   Notificaciones: [
     'notificacion_id',
+    'evento_id',
     'movimiento_id',
-    'tipo',
+    'evento_codigo',
     'destinatario',
+    'canal',
+    'modo',
     'estado',
     'intentos',
     'creado_at',
+    'procesando_at',
     'enviado_at',
     'clave_deduplicacion',
     'error'
@@ -249,6 +253,7 @@ function instalarBaseDatos() {
     cargarPlantillas_(ss);
     cargarConfiguracion_(ss);
     asegurarConfiguracionNotificacionV19_(ss);
+    asegurarConfiguracionEmailPruebaV19_(ss);
     cargarAudienciasNotificacionV19_(ss);
     cargarReglasNotificacionV19_(ss);
 
@@ -415,6 +420,18 @@ function prepararHoja_(ss, nombre, columnas) {
       1, 1, 1, columnas.length
     ).setValues([columnas]);
 
+  }
+
+  if (nombre === 'Notificaciones') {
+    const anterior = sh.getRange(1, 1, 1, sh.getMaxColumns()).getValues()[0];
+    const actual = anterior.slice(0, columnas.length);
+    if (JSON.stringify(actual) !== JSON.stringify(columnas)) {
+      const claveIdx = anterior.indexOf('notificacion_id');
+      const ultimaLogica = claveIdx < 0 ? 1 : dbV19UltimaFilaLogicaHoja_(sh, [claveIdx + 1]);
+      if (ultimaLogica > 1) throw new Error('Notificaciones contiene entregas antiguas; se requiere revisar su schema antes de adaptarla.');
+      sh.getRange(1, 1, 1, columnas.length).setValues([columnas]);
+      sh.getRange(2, 1, sh.getMaxRows() - 1, columnas.length).clearDataValidations();
+    }
   }
 
   sh.setFrozenRows(1);
@@ -1431,6 +1448,7 @@ function cargarConfiguracion_(ss) {
 
     ['NOTIFICACIONES_V19_ACTIVAS', 'NO', 'Habilitar procesamiento futuro de notificaciones V1.9'],
     ['NOTIFICACIONES_V19_MODO', 'PRUEBA', 'Modo de notificaciones V1.9: PRUEBA o PRODUCCION'],
+    ['NOTIFICACIONES_V19_EMAIL_PRUEBA', '', 'Dirección única de destino para correos en modo PRUEBA'],
 
     [
       'CERRAR_AUTOMATICAMENTE',
@@ -1444,8 +1462,9 @@ function cargarConfiguracion_(ss) {
 
 function cargarAudienciasNotificacionV19_(ss) {
   const sh = ss.getSheetByName('Audiencias');
-  const existentes = sh.getLastRow() > 1
-    ? sh.getRange(2, 1, sh.getLastRow() - 1, DB.Audiencias.length).getValues()
+  const ultimaLogica = dbV19UltimaFilaLogicaHoja_(sh, [1]);
+  const existentes = ultimaLogica > 1
+    ? sh.getRange(2, 1, ultimaLogica - 1, DB.Audiencias.length).getValues()
     : [];
   const codigos = new Set(existentes.map(f => String(f[1] || '').trim().toUpperCase()));
   const ahora = new Date();
@@ -1453,15 +1472,17 @@ function cargarAudienciasNotificacionV19_(ss) {
   [['IT', 'IT'], ['ADMINISTRACION', 'Administración']].forEach(([codigo, nombre]) => {
     if (!codigos.has(codigo)) filas.push([dbNuevoId_(), codigo, nombre, '', true, ahora, ahora]);
   });
-  if (filas.length) sh.getRange(sh.getLastRow() + 1, 1, filas.length, DB.Audiencias.length).setValues(filas);
+  if (filas.length) sh.getRange(ultimaLogica + 1, 1, filas.length, DB.Audiencias.length).setValues(filas);
 }
 
 function cargarReglasNotificacionV19_(ss) {
   const shAud = ss.getSheetByName('Audiencias');
-  const audRows = shAud.getLastRow() > 1 ? shAud.getRange(2, 1, shAud.getLastRow() - 1, DB.Audiencias.length).getValues() : [];
+  const ultimaAudienciaLogica = dbV19UltimaFilaLogicaHoja_(shAud, [1]);
+  const audRows = ultimaAudienciaLogica > 1 ? shAud.getRange(2, 1, ultimaAudienciaLogica - 1, DB.Audiencias.length).getValues() : [];
   const ids = Object.fromEntries(audRows.map(f => [String(f[1]).toUpperCase(), f[0]]));
   const sh = ss.getSheetByName('ReglasNotificacion');
-  const actuales = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, DB.ReglasNotificacion.length).getValues() : [];
+  const ultimaReglaLogica = dbV19UltimaFilaLogicaHoja_(sh, [1]);
+  const actuales = ultimaReglaLogica > 1 ? sh.getRange(2, 1, ultimaReglaLogica - 1, DB.ReglasNotificacion.length).getValues() : [];
   const claves = new Set(actuales.map(f => [f[1], f[2], f[3], f[4] || ''].join('|')));
   const semillas = [];
   const agregar = (evento, tipo, ref) => {
@@ -1478,18 +1499,26 @@ function cargarReglasNotificacionV19_(ss) {
   });
   ['MOVIMIENTO_BLOQUEADO_CRITICO', 'TAREA_OBLIGATORIA_VENCIDA'].forEach(evento => agregar(evento, 'RESPONSABLE_TAREA', ''));
   ['ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS'].forEach(evento => { if (ids.IT) agregar(evento, 'AUDIENCIA', ids.IT); });
-  if (semillas.length) sh.getRange(sh.getLastRow() + 1, 1, semillas.length, DB.ReglasNotificacion.length).setValues(semillas);
+  if (semillas.length) sh.getRange(ultimaReglaLogica + 1, 1, semillas.length, DB.ReglasNotificacion.length).setValues(semillas);
 }
 
 function asegurarConfiguracionNotificacionV19_(ss) {
   const sh = ss.getSheetByName('Configuracion');
-  const ultima = sh.getLastRow();
+  const ultima = dbV19UltimaFilaLogicaHoja_(sh, [1]);
   const filas = ultima > 1 ? sh.getRange(2, 1, ultima - 1, DB.Configuracion.length).getValues() : [];
   const existentes = new Set(filas.map(f => String(f[0] || '')));
   const nuevas = [];
   if (!existentes.has('NOTIFICACIONES_V19_ACTIVAS')) nuevas.push(['NOTIFICACIONES_V19_ACTIVAS', 'NO', 'Habilitar procesamiento futuro de notificaciones V1.9']);
   if (!existentes.has('NOTIFICACIONES_V19_MODO')) nuevas.push(['NOTIFICACIONES_V19_MODO', 'PRUEBA', 'Modo de notificaciones V1.9: PRUEBA o PRODUCCION']);
-  if (nuevas.length) sh.getRange(sh.getLastRow() + 1, 1, nuevas.length, DB.Configuracion.length).setValues(nuevas);
+  if (nuevas.length) sh.getRange(ultima + 1, 1, nuevas.length, DB.Configuracion.length).setValues(nuevas);
+}
+
+function asegurarConfiguracionEmailPruebaV19_(ss) {
+  const sh = ss.getSheetByName('Configuracion');
+  const ultima = dbV19UltimaFilaLogicaHoja_(sh, [1]);
+  const filas = ultima > 1 ? sh.getRange(2, 1, ultima - 1, DB.Configuracion.length).getValues() : [];
+  if (filas.some(f => String(f[0] || '') === 'NOTIFICACIONES_V19_EMAIL_PRUEBA')) return;
+  sh.getRange(ultima + 1, 1, 1, DB.Configuracion.length).setValues([['NOTIFICACIONES_V19_EMAIL_PRUEBA', '', 'Dirección única de destino para correos en modo PRUEBA']]);
 }
 
 
@@ -1662,16 +1691,21 @@ function aplicarValidaciones_(ss) {
 
   lista('Notificaciones', 'estado', [
     'PENDIENTE',
-    'ENVIADO',
-    'ERROR'
+    'ENVIANDO',
+    'ENVIADA',
+    'ERROR',
+    'INCIERTA',
+    'DESCARTADA'
   ]);
+  lista('Notificaciones', 'modo', ['PRUEBA', 'PRODUCCION']);
+  lista('Notificaciones', 'canal', ['EMAIL']);
 
   lista('MiembrosAudiencia', 'alcance_tipo', ['GLOBAL', 'OPERACION']);
   lista('ReglasNotificacion', 'evento_codigo', NOTIFICACION_V19_EVENTOS);
   lista('ReglasNotificacion', 'destinatario_tipo', NOTIFICACION_V19_DESTINATARIOS);
   lista('ReglasNotificacion', 'canal', ['EMAIL']);
   lista('EventosNotificacion', 'evento_codigo', NOTIFICACION_V19_EVENTOS);
-  lista('EventosNotificacion', 'estado', NOTIFICACION_V19_ESTADOS);
+  lista('EventosNotificacion', 'estado', NOTIFICACION_V19_ESTADOS_EVENTO);
 
   lista('Personas', 'estado_laboral', [
     'PREINGRESO',
@@ -1745,7 +1779,7 @@ function aplicarValidaciones_(ss) {
     ['Auditoria', 'fecha_hora', true],
 
     ['Notificaciones', 'creado_at', true],
-
+    ['Notificaciones', 'procesando_at', true],
     ['Notificaciones', 'enviado_at', true],
 
     ['Audiencias', 'creado_en', true],
@@ -1807,10 +1841,7 @@ function verificarInstalacion() {
 
       if (!correcta) errores++;
 
-      const registros = Math.max(
-        sh.getLastRow() - 1,
-        0
-      );
+      const registros = dbV19ContarFilasLogicasHoja_(nombre, sh, columnas);
 
       return (
         nombre +
@@ -1855,7 +1886,7 @@ function verificarInstalacion() {
     );
 
     ss.toast(
-      'Verificación correcta: 15 hojas.',
+      'Verificación correcta: ' + Object.keys(DB).length + ' hojas.',
       'Base de datos',
       6
     );
@@ -1870,4 +1901,45 @@ function verificarInstalacion() {
 
   return resultado;
 
+}
+
+function dbV19ColumnasClaveTabla_(nombre) {
+  if (nombre === 'Catalogos') return ['tipo', 'codigo'];
+  return [DB[nombre][0]];
+}
+
+function dbV19ContarFilasLogicasHoja_(nombre, sh, columnas) {
+  if (!columnas || !columnas.length) return 0;
+  const claves = dbV19ColumnasClaveTabla_(nombre).map(c => columnas.indexOf(c) + 1).filter(c => c > 0);
+  const ultima = sh.getLastRow();
+  if (ultima <= 1 || !claves.length) return 0;
+  const valores = claves.map(col => sh.getRange(2, col, ultima - 1, 1).getValues());
+  let total = 0;
+  for (let i = 0; i < ultima - 1; i++) {
+    const existe = nombre === 'Catalogos'
+      ? valores.every(col => col[i][0] !== '' && col[i][0] != null)
+      : valores[0][i][0] !== '' && valores[0][i][0] != null;
+    if (existe) total++;
+  }
+  return total;
+}
+
+function dbV19UltimaFilaLogicaHoja_(sh, columnasClave, todasObligatorias) {
+  const ultima = sh.getLastRow();
+  if (ultima <= 1 || !columnasClave.length) return 1;
+  const valores = columnasClave.map(col => sh.getRange(2, col, ultima - 1, 1).getValues());
+  for (let i = ultima - 2; i >= 0; i--) {
+    const existe = todasObligatorias
+      ? valores.every(col => col[i][0] !== '' && col[i][0] != null)
+      : valores.some(col => col[i][0] !== '' && col[i][0] != null);
+    if (existe) return i + 2;
+  }
+  return 1;
+}
+
+function dbV19ContarRegistrosLogicos_(nombre, filas, columnas) {
+  const indices = dbV19ColumnasClaveTabla_(nombre).map(c => columnas.indexOf(c)).filter(i => i >= 0);
+  return filas.filter(f => indices.length && (nombre === 'Catalogos'
+    ? indices.every(i => f[i] !== '' && f[i] != null)
+    : f[indices[0]] !== '' && f[indices[0]] != null)).length;
 }

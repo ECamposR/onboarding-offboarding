@@ -2,12 +2,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 let fixtureUuidSequence = 0;
+let mailApiCalls = 0;
 const perfLogLines = [];
 
 const root = path.join(__dirname, '../onboarding-offboarding');
 const context = vm.createContext({
   console,
   Logger: { log: line => perfLogLines.push(String(line)) },
+  SpreadsheetApp: { getActiveSpreadsheet: () => context.SpreadsheetApp.activeSpreadsheet },
+  MailApp: { sendEmail: () => { mailApiCalls++; throw new Error('Real mail is disabled in test runner'); } },
   Session: { getScriptTimeZone: () => 'UTC' },
   LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
   Utilities: {
@@ -60,7 +63,8 @@ const suites = [
   'pruebaRegistroTicketV18Pura',
   'pruebaCreacionOnboardingV18Pura',
   'pruebaRegistroEquipoV18Pura',
-  'pruebaNotificacionesV19Pura'
+  'pruebaNotificacionesV19Pura',
+  'pruebaNotificacionesV19BPura'
 ];
 for (const suite of suites) {
   if (typeof context[suite] !== 'function') throw new Error('Missing suite: ' + suite);
@@ -726,3 +730,5 @@ context.perfV18RegistrarConflictoTarea_({ taskCode: 'ON-020', expectedState: 'PE
 context.perfV18Ejecutar_('apiWebCambiarEstadoTarea', () => true);
 if (perfLogLines.length !== silentBefore) throw new Error('Disabled task diagnostics emitted extra logs');
 console.log('PASS task PERF transition/conflict values, duplicate signal, normalization signal, and silent disabled mode');
+if (mailApiCalls !== 0) throw new Error('A test attempted to call the MailApp transport');
+console.log('PASS zero MailApp calls in automated suites');

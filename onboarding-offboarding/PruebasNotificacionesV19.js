@@ -3,7 +3,8 @@ function pruebaNotificacionesV19Pura() {
     Operaciones: DB.Operaciones, Audiencias: DB.Audiencias,
     MiembrosAudiencia: DB.MiembrosAudiencia, ReglasNotificacion: DB.ReglasNotificacion,
     EventosNotificacion: DB.EventosNotificacion, Configuracion: DB.Configuracion,
-    Movimientos: DB.Movimientos, Tareas: DB.Tareas
+    Movimientos: DB.Movimientos, Tareas: DB.Tareas, Personas: DB.Personas,
+    Notificaciones: DB.Notificaciones
   };
   const data = {
     Operaciones: [schema.Operaciones, ['SV-SS', 'SV', 'SS', 'UTC', true], ['SV-SA', 'SV', 'SA', 'UTC', true]],
@@ -22,10 +23,18 @@ function pruebaNotificacionesV19Pura() {
       ['R5', 'ALTA_CREADA', 'AUDIENCIA', 'A-IT', 'SV-SA', 'CHAT', true, '', '', ''],
       ['R6', 'ALTA_CREADA', 'AUDIENCIA', 'A-IT', 'SV-SA', 'EMAIL', false, '', '', '']],
     EventosNotificacion: [schema.EventosNotificacion],
-    Configuracion: [schema.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['NOTIFICACIONES_V19_MODO', 'PRUEBA', '']],
+    Notificaciones: [schema.Notificaciones],
+    Configuracion: [schema.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['NOTIFICACIONES_V19_MODO', 'PRUEBA', ''], ['NOTIFICACIONES_V19_EMAIL_PRUEBA', 'qa@example.test', '']],
     Movimientos: [schema.Movimientos, ['MOV1', 'C1', 'P1', 'ONBOARDING', 'SV-SS', '', '', '', 'jefe@example.test', 'rrhh@example.test', 'it@example.test', '', '', '', '', '', '', '']],
-    Tareas: [schema.Tareas, ['T1', 'MOV1', '', '', '', '', '', '', 'IT', 'it@example.test', true, false, '', 'PENDIENTE', '', '', '', '', '', '']]
+    Tareas: [schema.Tareas, ['T1', 'MOV1', '', '', '', '', '', '', 'IT', 'it@example.test', true, false, '', 'PENDIENTE', '', '', '', '', '', '']],
+    Personas: [schema.Personas, ['P1', 'Persona Prueba', '', 'PREINGRESO']]
   };
+  for (let i = 6; i <= 9; i++) data.MiembrosAudiencia.push(['M' + i, 'A-IT', 'IT' + i, 'it' + i + '@example.test', 'GLOBAL', '', true, '', '']);
+  data.ReglasNotificacion.push(
+    ['R7', 'MOVIMIENTO_CANCELADO', 'AUDIENCIA', 'A-IT', '', 'EMAIL', true, '', '', ''],
+    ['R8', 'MOVIMIENTO_CANCELADO', 'AUDIENCIA', 'A-ADM', '', 'EMAIL', true, '', '', ''],
+    ['R9', 'MOVIMIENTO_CANCELADO', 'RESPONSABLE_MOVIMIENTO', '', 'SV-SS', 'EMAIL', true, '', '', '']
+  );
   const hojas = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, ctxPruebaHojaDBV18_(v)]));
   const ctx = ctxCrearV18_({ esquemas: schema, spreadsheetFactory: () => ({ getSheetByName: n => hojas[n] || null }) });
   const afirmar = (ok, mensaje) => { if (!ok) throw new Error('V1.9: ' + mensaje); };
@@ -47,7 +56,7 @@ function pruebaNotificacionesV19Pura() {
   invalid(() => notificacionV19ValidarRegla_(ctx, { evento_codigo: 'ALTA_CREADA', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'A-IT', canal: 'CHAT', activo: true }));
   const evento = { evento_codigo: 'ALTA_CREADA', movimiento_id: 'MOV1', operacion_id: 'SV-SS', dedupe_key: 'ALTA_CREADA:MOV1', datos_json: {} };
   const dest = notificacionV19ResolverDestinatarios_(ctx, evento).destinatarios;
-  afirmar(dest.length === 4 && dest.some(x => x.email === 'it@example.test') && dest.some(x => x.email === 'admin@example.test') && dest.some(x => x.email === 'jefe@example.test') && dest.some(x => x.email === 'rrhh@example.test'), 'audiencias y responsable dinámico');
+  afirmar(dest.length === 8 && dest.some(x => x.email === 'it@example.test') && dest.some(x => x.email === 'admin@example.test') && dest.some(x => x.email === 'jefe@example.test') && dest.some(x => x.email === 'rrhh@example.test'), 'audiencias y responsable dinámico');
   afirmar(!notificacionV19ResolverReglas_(ctx, { ...evento, operacion_id: 'SV-SA' }).reglas.some(r => r.regla_id === 'R3'), 'regla específica distinta excluida');
   afirmar(notificacionV19ResolverReglas_(ctx, evento).reglas.some(r => r.regla_id === 'R3'), 'regla específica misma operación aplicada');
   const primero = notificacionV19CrearEvento_(ctx, evento);
@@ -57,9 +66,34 @@ function pruebaNotificacionesV19Pura() {
   invalid(() => notificacionV19CrearEvento_(ctx, { ...evento, dedupe_key: 'BAD', datos_json: { notas: 'sensible' } }));
   invalid(() => notificacionV19CrearEvento_(ctx, { ...evento, evento_codigo: 'COMPLETADO', dedupe_key: 'BAD' }));
   invalid(() => notificacionV19CrearEvento_(ctx, { ...evento, evento_codigo: 'FECHA_EFECTIVA_CAMBIADA', dedupe_key: 'BAD2', datos_json: { fecha_anterior: '2026-01-01', fecha_nueva: '2026-01-02', extra: true } }));
+  invalid(() => notificacionV19CrearEvento_(ctx, { ...evento, evento_codigo: 'FECHA_EFECTIVA_CAMBIADA', dedupe_key: 'BAD3', datos_json: { fecha_anterior: 'not-a-date', fecha_nueva: '2026-01-02' } }));
   const diag = diagnosticarNotificacionesV19_(ctx);
   afirmar(diag.configuracion.activas === false && diag.configuracion.modo === 'PRUEBA' && diag.reglas.invalidas >= 1 && diag.miembros.invalidos === 1, 'diagnóstico');
+  pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid);
+  pruebaFilasLogicasNotificacionesV19_(afirmar);
+  pruebaVerificacionInstalacionV19_(afirmar);
   pruebaInstaladorNotificacionesV19_(afirmar);
+  return { ok: true };
+}
+
+function pruebaNotificacionesV19BPura() {
+  const afirmar = (ok, mensaje) => { if (!ok) throw new Error('V1.9-B: ' + mensaje); };
+  const evento = { evento_id: 'E-B', evento_codigo: 'ALTA_CREADA', movimiento_id: 'M-B' };
+  const produccion = notificacionV19CrearEntregaObjeto_(evento, ' User@Example.test ', 'PRODUCCION');
+  const prueba = notificacionV19CrearEntregaObjeto_(evento, ' QA@Example.test ', 'PRUEBA');
+  afirmar(produccion.destinatario === 'user@example.test' && produccion.clave_deduplicacion === 'E-B|EMAIL|user@example.test', 'dedupe producción normalizado');
+  afirmar(prueba.destinatario === 'qa@example.test' && prueba.clave_deduplicacion === 'E-B|EMAIL|PRUEBA|qa@example.test', 'dedupe de prueba aislado');
+  afirmar(NOTIFICACION_V19_MAX_INTENTOS === 3 && NOTIFICACION_V19_MAX_LOTE === 20 && NOTIFICACION_V19_UMBRAL_INCIERTA_MS === 1200000, 'política acotada de worker');
+  const conocido = new Error('cuota');
+  conocido.notificacionV19KnownFailure = true;
+  afirmar(notificacionV19EsFalloConocido_(conocido) && !notificacionV19EsFalloConocido_(new Error('resultado de red desconocido')), 'separa fallo conocido de resultado ambiguo');
+  const transporteOriginal = MailApp.sendEmail;
+  const payloads = [];
+  MailApp.sendEmail = payload => payloads.push(payload);
+  notificacionV19EnviarEmail_(produccion, { subject: 'Asunto', textBody: 'Texto' });
+  MailApp.sendEmail = transporteOriginal;
+  afirmar(payloads.length === 1 && payloads[0].to === 'user@example.test' && payloads[0].subject === 'Asunto' && payloads[0].body === 'Texto', 'transporte envuelve MailApp con el payload esperado');
+  afirmar(JSON.stringify(NOTIFICACION_V19_ESTADOS) === JSON.stringify(['PENDIENTE', 'ENVIANDO', 'ENVIADA', 'ERROR', 'INCIERTA', 'DESCARTADA']), 'estados explícitos de entrega');
   return { ok: true };
 }
 
@@ -77,12 +111,13 @@ function pruebaInstaladorNotificacionesV19_(afirmar) {
     ReglasNotificacion: makeSheet(DB.ReglasNotificacion),
     Configuracion: makeSheet(DB.Configuracion)
   };
-  sheets.Configuracion.cells.push(['NOTIFICACIONES_V19_ACTIVAS', 'SI', 'valor manual'], ['OTRA', 'conservar', '']);
+  sheets.Configuracion.cells.push(['NOTIFICACIONES_V19_ACTIVAS', 'SI', 'valor manual'], ['NOTIFICACIONES_V19_MODO', 'PRODUCCION', 'modo manual'], ['OTRA', 'conservar', '']);
   const ss = { getSheetByName: name => sheets[name] };
   const execute = () => {
     cargarAudienciasNotificacionV19_(ss);
     cargarReglasNotificacionV19_(ss);
     asegurarConfiguracionNotificacionV19_(ss);
+    asegurarConfiguracionEmailPruebaV19_(ss);
   };
   execute();
   const totals = ['Audiencias', 'ReglasNotificacion', 'Configuracion'].map(k => sheets[k].getLastRow());
@@ -90,5 +125,174 @@ function pruebaInstaladorNotificacionesV19_(afirmar) {
   const totalsRepetidos = ['Audiencias', 'ReglasNotificacion', 'Configuracion'].map(k => sheets[k].getLastRow());
   afirmar(totals.every((n, i) => n === totalsRepetidos[i]), 'instalador no duplica semillas/configuración');
   afirmar(sheets.Audiencias.getLastRow() === 3, 'instalador crea las dos audiencias semilla');
-  afirmar(sheets.Configuracion.cells[1][1] === 'SI' && sheets.Configuracion.cells[2][0] === 'OTRA', 'instalador preserva configuración existente');
+  afirmar(sheets.Configuracion.cells[1][1] === 'SI' && sheets.Configuracion.cells[2][1] === 'PRODUCCION' && sheets.Configuracion.cells[3][0] === 'OTRA', 'instalador preserva configuración existente');
+  afirmar(sheets.ReglasNotificacion.cells.slice(1).every(f => f[6] === false), 'reglas semilla permanecen desactivadas');
+  const shConfigConEmail = makeSheet(DB.Configuracion);
+  shConfigConEmail.cells.push(['NOTIFICACIONES_V19_EMAIL_PRUEBA', 'keep@example.test', 'personal']);
+  asegurarConfiguracionEmailPruebaV19_({ getSheetByName: () => shConfigConEmail });
+  afirmar(shConfigConEmail.cells[1][1] === 'keep@example.test', 'instalador no pisa email de prueba existente');
+}
+
+function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
+  const config = (clave, valor) => notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', clave, { valor });
+  const crear = (codigo, suffix, datos) => notificacionV19CrearEvento_(ctx, {
+    evento_codigo: codigo, movimiento_id: 'MOV1', operacion_id: 'SV-SS',
+    tarea_id: '', dedupe_key: codigo + ':' + suffix, datos_json: datos || {}
+  });
+  config('NOTIFICACIONES_V19_ACTIVAS', 'SI');
+  config('NOTIFICACIONES_V19_MODO', 'PRODUCCION');
+  const eventResult = crear('ALTA_CREADA', 'PIPE');
+  const materializado = notificacionV19MaterializarEvento_(ctx, eventResult.evento);
+  afirmar(materializado.ok && materializado.creadas === 8 && materializado.destinatarios_resueltos === 8, 'producción materializa ocho entregas deduplicadas');
+  const repetido = notificacionV19MaterializarEvento_(ctx, eventResult.evento);
+  afirmar(repetido.ok && repetido.ya_materializado && ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === eventResult.evento.evento_id).length === 8, 'materialización idempotente');
+
+  let llamadas = [];
+  const lote1 = procesarNotificacionesPendientesV19_({ ctx, limite: 3, enviarEmail: (entrega, contenido) => llamadas.push({ entrega, contenido }) });
+  afirmar(lote1.enviados === 3 && llamadas.length === 3 && llamadas.every(x => x.entrega.estado === 'ENVIANDO' && x.contenido.subject), 'worker reserva y envía lote limitado');
+  let limiteCalls = 0;
+  const lote2 = procesarNotificacionesPendientesV19_({ ctx, limite: 100, enviarEmail: () => { limiteCalls++; } });
+  afirmar(lote2.enviados === 5 && limiteCalls === 5, 'worker termina entregas pendientes y limita lote máximo');
+  afirmar(ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === eventResult.evento.evento_id && n.estado === 'ENVIADA').length === 8, 'estado final ENVIADA');
+  afirmar(procesarNotificacionesPendientesV19_({ ctx, enviarEmail: () => { throw new Error('already sent'); } }).enviados === 0, 'ENVIADA no vuelve a enviarse');
+
+  config('NOTIFICACIONES_V19_MODO', 'PRUEBA');
+  const testEvent = crear('MOVIMIENTO_CANCELADO', 'TEST');
+  const testMaterializado = notificacionV19MaterializarEvento_(ctx, testEvent.evento);
+  const testDelivery = ctxLeerTablaV18_(ctx, 'Notificaciones').find(n => n.evento_id === testEvent.evento.evento_id);
+  afirmar(testMaterializado.ok && testMaterializado.destinatarios_resueltos === 8 && ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === testEvent.evento.evento_id).length === 1 && testDelivery.destinatario === 'qa@example.test', 'PRUEBA reduce ocho destinatarios a una entrega controlada');
+  const realHold = notificacionV19CrearEntregaObjeto_(testEvent.evento, 'real@example.test', 'PRODUCCION');
+  ctxInsertarFilasV18_(ctx, 'Notificaciones', [realHold]);
+  let pruebaCall;
+  const workerTest = procesarNotificacionesPendientesV19_({ ctx, enviarEmail: (entrega, contenido) => { pruebaCall = { entrega, contenido }; } });
+  afirmar(workerTest.enviados === 1 && pruebaCall.entrega.destinatario === 'qa@example.test' && pruebaCall.contenido.subject.startsWith('[PRUEBA]') && pruebaCall.contenido.textBody.includes('Destinatarios que se habrían resuelto: 8') && !/it\d*@example\.test|admin@example\.test|jefe@example\.test|rrhh@example\.test/.test(pruebaCall.contenido.textBody) && notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', realHold.notificacion_id).estado === 'PENDIENTE', 'correo de PRUEBA único, sin emails reales y sin tomar entregas PRODUCCION');
+  notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', realHold.notificacion_id, { estado: 'DESCARTADA' });
+  const manual = notificacionV19CrearPruebaManual_(ctx);
+  afirmar(manual.modo === 'PRUEBA' && manual.entregas_creadas === 1 && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', manual.evento_id).movimiento_id.startsWith('PRUEBA-V19-'), 'función manual solo materializa evento sintético de prueba');
+
+  const eventNoRecipient = crear('BAJA_CREADA', 'SIN_DEST');
+  const sinDest = notificacionV19MaterializarEvento_(ctx, eventNoRecipient.evento);
+  afirmar(sinDest.ok && sinDest.creadas === 0 && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventNoRecipient.evento.evento_id).estado === 'PROCESADO', 'evento sin destinatarios se procesa sin entrega');
+
+  config('NOTIFICACIONES_V19_EMAIL_PRUEBA', '');
+  const eventBadConfig = crear('ALTA_CREADA', 'CFG_BAD');
+  const badConfig = notificacionV19MaterializarEvento_(ctx, eventBadConfig.evento);
+  afirmar(!badConfig.ok && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventBadConfig.evento.evento_id).estado === 'ERROR', 'configuración PRUEBA sin email deja evento ERROR');
+  config('NOTIFICACIONES_V19_EMAIL_PRUEBA', 'qa@example.test');
+  config('NOTIFICACIONES_V19_MODO', 'PRODUCCION');
+
+  const retry = notificacionV19CrearEntregaObjeto_(eventResult.evento, 'retry@example.test', 'PRODUCCION');
+  ctxInsertarFilasV18_(ctx, 'Notificaciones', [retry]);
+  for (let intento = 1; intento <= 3; intento++) {
+    let calls = 0;
+    procesarNotificacionesPendientesV19_({ ctx, limite: 1, enviarEmail: () => { calls++; const e = new Error('Dirección rechazada qa@example.test'); e.notificacionV19KnownFailure = true; throw e; } });
+    afirmar(calls === 1, 'cada reintento usa exactamente una llamada mock');
+    const estado = notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', retry.notificacion_id).estado;
+    afirmar(estado === (intento === 3 ? 'DESCARTADA' : 'ERROR'), 'transición de retry ' + intento);
+  }
+  const retryRow = notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', retry.notificacion_id);
+  afirmar(retryRow.estado === 'DESCARTADA' && retryRow.intentos === 3 && !/qa@example\.test/.test(retryRow.error), 'tres fallos agotan reintentos con error sanitizado');
+
+  const ambiguous = { ...notificacionV19CrearEntregaObjeto_(eventResult.evento, 'ambiguous@example.test', 'PRODUCCION') };
+  ctxInsertarFilasV18_(ctx, 'Notificaciones', [ambiguous]);
+  procesarNotificacionesPendientesV19_({ ctx, limite: 1, enviarEmail: () => { throw new Error('Unexpected transport failure'); } });
+  afirmar(notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', ambiguous.notificacion_id).estado === 'INCIERTA', 'error ambiguo de transporte no se reintenta');
+
+  const incierta = { ...notificacionV19CrearEntregaObjeto_(eventResult.evento, 'uncertain@example.test', 'PRODUCCION'), estado: 'ENVIANDO', intentos: 1, procesando_at: new Date(Date.now() - NOTIFICACION_V19_UMBRAL_INCIERTA_MS - 1000) };
+  const reciente = { ...notificacionV19CrearEntregaObjeto_(eventResult.evento, 'recent@example.test', 'PRODUCCION'), estado: 'ENVIANDO', intentos: 1, procesando_at: new Date() };
+  ctxInsertarFilasV18_(ctx, 'Notificaciones', [incierta, reciente]);
+  afirmar(notificacionV19ResolverEnviosAntiguos_(ctx, new Date()).resueltos === 1, 'una reserva antigua se resuelve INCIERTA');
+  afirmar(notificacionV19ResolverEnviosAntiguos_(ctx, new Date()).resueltos === 0, 'recuperación antigua es idempotente');
+  const afterUncertain = notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', incierta.notificacion_id);
+  afirmar(afterUncertain.estado === 'INCIERTA' && notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', reciente.notificacion_id).estado === 'ENVIANDO', 'reserva reciente permanece ENVIANDO');
+  let uncertainCalls = 0;
+  procesarNotificacionesPendientesV19_({ ctx, limite: 20, enviarEmail: () => { uncertainCalls++; } });
+  afirmar(uncertainCalls === 0, 'INCIERTA no se reintenta');
+
+  const pending = { ...notificacionV19CrearEntregaObjeto_(eventResult.evento, 'flag@example.test', 'PRODUCCION') };
+  ctxInsertarFilasV18_(ctx, 'Notificaciones', [pending]);
+  config('NOTIFICACIONES_V19_ACTIVAS', 'NO');
+  const disabled = procesarNotificacionesPendientesV19_({ ctx, enviarEmail: () => { throw new Error('no debe invocarse'); } });
+  afirmar(disabled.disabled && notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', pending.notificacion_id).estado === 'PENDIENTE', 'feature flag apagado no modifica cola');
+  config('NOTIFICACIONES_V19_ACTIVAS', 'SI');
+  const reserve = notificacionV19ReservarEntrega_(ctx, new Date(), 'PRODUCCION');
+  afirmar(reserve && !notificacionV19ReservarEntrega_(ctx, new Date(), 'PRODUCCION'), 'entrega ENVIANDO no se reserva dos veces');
+  config('NOTIFICACIONES_V19_MODO', 'DESCONOCIDO');
+  let invalidModeCalls = 0;
+  afirmar(procesarNotificacionesPendientesV19_({ ctx, enviarEmail: () => { invalidModeCalls++; } }).configuracion_invalida && invalidModeCalls === 0, 'modo inválido bloquea envío');
+  config('NOTIFICACIONES_V19_MODO', 'PRODUCCION');
+
+  const loteMaximo = Array.from({ length: NOTIFICACION_V19_MAX_LOTE + 1 }, (_, i) => notificacionV19CrearEntregaObjeto_(eventResult.evento, 'batch' + i + '@example.test', 'PRODUCCION'));
+  ctxInsertarFilasV18_(ctx, 'Notificaciones', loteMaximo);
+  let maxCalls = 0;
+  const maxResult = procesarNotificacionesPendientesV19_({ ctx, limite: 100, enviarEmail: () => { maxCalls++; } });
+  afirmar(maxResult.enviados === NOTIFICACION_V19_MAX_LOTE && maxCalls === NOTIFICACION_V19_MAX_LOTE && ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => loteMaximo.some(x => x.notificacion_id === n.notificacion_id) && n.estado === 'PENDIENTE').length === 1, 'worker limita el lote máximo a veinte');
+
+  const templateEvent = { evento_codigo: 'FECHA_EFECTIVA_CAMBIADA', movimiento_id: 'MOV1', operacion_id: 'SV-SS', datos_json: JSON.stringify({ fecha_anterior: '2026-10-14', fecha_nueva: '2026-10-21' }) };
+  const template = notificacionV19ConstruirEmail_(ctx, templateEvent, null);
+  afirmar(template.subject.includes('Cambio de fecha') && template.textBody.includes('14 oct') && template.textBody.includes('21 oct') && !template.textBody.includes('@example.test'), 'template fecha incluye resumen permitido sin correos');
+  ['ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'MOVIMIENTO_BLOQUEADO_CRITICO', 'ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS', 'TAREA_OBLIGATORIA_VENCIDA'].forEach(code => {
+    const built = notificacionV19ConstruirEmail_(ctx, { ...templateEvent, evento_codigo: code }, null);
+    afirmar(!!built.subject && !!built.textBody && !/password|contraseña|credencial|observaciones/i.test(built.textBody), 'template seguro ' + code);
+  });
+}
+
+function notificacionV19PorIndice_(ctx, tabla, campo, id) {
+  return ctxLeerTablaV18_(ctx, tabla).find(f => f[campo] === id);
+}
+
+function pruebaFilasLogicasNotificacionesV19_(afirmar) {
+  const audienciaRows = [['A1'], ['A2']].concat(Array.from({ length: 997 }, () => ['']));
+  afirmar(dbV19ContarRegistrosLogicos_('Audiencias', audienciaRows, DB.Audiencias) === 2, '2 audiencias frente a 997 filas físicas vacías');
+  const miembros = Array.from({ length: 997 }, () => ['', '', '', '', false, '', false, '', '']);
+  afirmar(dbV19ContarRegistrosLogicos_('MiembrosAudiencia', miembros, DB.MiembrosAudiencia) === 0, 'checkbox FALSE no crea miembro');
+  const reglas = [['R1'], ['R2']].concat(Array.from({ length: 997 }, () => ['']));
+  afirmar(dbV19ContarRegistrosLogicos_('ReglasNotificacion', reglas, DB.ReglasNotificacion) === 2, 'reglas usa regla_id como clave');
+
+  const schema = { Notificaciones: DB.Notificaciones, EventosNotificacion: DB.EventosNotificacion, Configuracion: DB.Configuracion, Operaciones: DB.Operaciones, Movimientos: DB.Movimientos, Personas: DB.Personas };
+  const notifMatrix = [schema.Notificaciones, ['N1', 'E1', 'MOV1', 'ALTA_CREADA', 'qa@example.test', 'EMAIL', 'PRODUCCION', 'PENDIENTE', 0, new Date(), '', '', 'K', ''], ...Array.from({ length: 997 }, () => ['', '', '', '', '', '', '', false, '', '', '', '', '', ''])];
+  const eventMatrix = [schema.EventosNotificacion, ['E1', 'ALTA_CREADA', 'MOV1', 'SV-SS', '', '', '{}', 'D1', 'PENDIENTE', 0, new Date(), '', ''], ...Array.from({ length: 997 }, () => ['', '', '', '', '', '', '', '', '', false, '', '', ''])];
+  const matrices = {
+    Notificaciones: notifMatrix,
+    EventosNotificacion: eventMatrix,
+    Configuracion: [schema.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'SI', ''], ['NOTIFICACIONES_V19_MODO', 'PRODUCCION', ''], ['NOTIFICACIONES_V19_EMAIL_PRUEBA', '', '']],
+    Operaciones: [schema.Operaciones, ['SV-SS', 'SV', 'San Salvador', 'UTC', true]],
+    Movimientos: [schema.Movimientos, ['MOV1', 'C1', 'P1', 'ONBOARDING', 'SV-SS', '', '', '', '', '', '', '', '', '', '', '', '', '']],
+    Personas: [schema.Personas, ['P1', 'Test', '', 'ACTIVO']]
+  };
+  const sheets = Object.fromEntries(Object.entries(matrices).map(([k, v]) => [k, ctxPruebaHojaDBV18_(v)]));
+  const ctx = ctxCrearV18_({ esquemas: schema, spreadsheetFactory: () => ({ getSheetByName: n => sheets[n] || null }) });
+  afirmar(ctxLeerTablaV18_(ctx, 'Notificaciones').length === 1 && ctxLeerTablaV18_(ctx, 'EventosNotificacion').length === 1, 'reader lógico ignora filas de checkbox');
+  let sent = 0;
+  const result = procesarNotificacionesPendientesV19_({ ctx, enviarEmail: () => { sent++; } });
+  afirmar(result.enviados === 1 && sent === 1 && ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.notificacion_id === 'N1').length === 1, 'worker procesa solo una fila lógica frente a 997 físicas vacías');
+  const segunda = notificacionV19CrearEntregaObjeto_({ evento_id: 'E1', evento_codigo: 'ALTA_CREADA', movimiento_id: 'MOV1' }, 'second@example.test', 'PRODUCCION');
+  notificacionV19InsertarFilasLogicas_(ctx, 'Notificaciones', [segunda]);
+  ctxLeerTablaV18_(ctx, 'Notificaciones');
+  afirmar(ctx._rows.Notificaciones.find(r => r.data.notificacion_id === segunda.notificacion_id).rowNumber === 3, 'inserción V1.9 continúa tras última fila lógica, no al final del rango formateado');
+}
+
+function pruebaVerificacionInstalacionV19_(afirmar) {
+  const sheets = {};
+  Object.keys(DB).forEach(nombre => {
+    const headers = DB[nombre];
+    const values = [headers.slice()];
+    if (nombre === 'Audiencias') values.push(['A1', 'IT'], ['A2', 'ADMINISTRACION']);
+    for (let i = values.length; i < 1000; i++) values.push(Array(headers.length).fill(''));
+    if (headers.includes('activo')) values[500][headers.indexOf('activo')] = false;
+    sheets[nombre] = {
+      getLastRow: () => 1000,
+      getRange: (r, c, h, w) => ({ getValues: () => Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => { const v = (values[r - 1 + y] || [])[c - 1 + x]; return v == null ? '' : v; })) })
+    };
+  });
+  let toast = '';
+  SpreadsheetApp.activeSpreadsheet = { getSheetByName: n => sheets[n], toast: message => { toast = message; } };
+  const linesBefore = Logger.log;
+  Logger.log = () => {};
+  const result = verificarInstalacion();
+  Logger.log = linesBefore;
+  SpreadsheetApp.activeSpreadsheet = null;
+  afirmar(result.some(x => x.startsWith('Audiencias: OK (2 registros)')), 'verificarInstalacion cuenta registros lógicos');
+  afirmar(result.some(x => x.startsWith('Notificaciones: OK (0 registros)')), 'verificarInstalacion ignora filas físicas');
+  afirmar(toast === 'Verificación correcta: ' + Object.keys(DB).length + ' hojas.', 'toast usa cantidad dinámica');
 }
