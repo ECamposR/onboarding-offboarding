@@ -9,6 +9,7 @@ const context = vm.createContext({
   console,
   Logger: { log: line => perfLogLines.push(String(line)) },
   Session: { getScriptTimeZone: () => 'UTC' },
+  LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
   Utilities: {
     getUuid: () => 'test-uuid-' + (++fixtureUuidSequence),
     formatDate: (value, zone, pattern) => {
@@ -40,7 +41,9 @@ const files = [
   'PruebasBatchV18.js',
   'PruebasTicketV18.js',
   'PruebasCreacionV18.js',
-  'PruebasEquipoV18.js'
+  'PruebasEquipoV18.js',
+  'NotificacionesV19.js',
+  'PruebasNotificacionesV19.js'
 ];
 
 for (const file of files) {
@@ -56,7 +59,8 @@ const suites = [
   'pruebaBatchAccesosV18Pura',
   'pruebaRegistroTicketV18Pura',
   'pruebaCreacionOnboardingV18Pura',
-  'pruebaRegistroEquipoV18Pura'
+  'pruebaRegistroEquipoV18Pura',
+  'pruebaNotificacionesV19Pura'
 ];
 for (const suite of suites) {
   if (typeof context[suite] !== 'function') throw new Error('Missing suite: ' + suite);

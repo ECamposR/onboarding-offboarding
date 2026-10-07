@@ -193,6 +193,11 @@ const DB = {
     'error'
   ],
 
+  Audiencias: ['audiencia_id', 'codigo', 'nombre', 'descripcion', 'activo', 'creado_en', 'actualizado_en'],
+  MiembrosAudiencia: ['miembro_id', 'audiencia_id', 'nombre', 'email', 'alcance_tipo', 'operacion_id', 'activo', 'creado_en', 'actualizado_en'],
+  ReglasNotificacion: ['regla_id', 'evento_codigo', 'destinatario_tipo', 'destinatario_ref', 'operacion_id', 'canal', 'activo', 'comentario', 'creado_en', 'actualizado_en'],
+  EventosNotificacion: ['evento_id', 'evento_codigo', 'movimiento_id', 'operacion_id', 'tarea_id', 'alerta_id', 'datos_json', 'dedupe_key', 'estado', 'intentos', 'creado_en', 'procesado_en', 'ultimo_error'],
+
   Configuracion: [
     'clave',
     'valor',
@@ -243,6 +248,9 @@ function instalarBaseDatos() {
     cargarResponsables_(ss);
     cargarPlantillas_(ss);
     cargarConfiguracion_(ss);
+    asegurarConfiguracionNotificacionV19_(ss);
+    cargarAudienciasNotificacionV19_(ss);
+    cargarReglasNotificacionV19_(ss);
 
     // Aplicar validaciones.
     aplicarValidaciones_(ss);
@@ -1421,6 +1429,9 @@ function cargarConfiguracion_(ss) {
       'Notificar inmediatamente los nuevos movimientos'
     ],
 
+    ['NOTIFICACIONES_V19_ACTIVAS', 'NO', 'Habilitar procesamiento futuro de notificaciones V1.9'],
+    ['NOTIFICACIONES_V19_MODO', 'PRUEBA', 'Modo de notificaciones V1.9: PRUEBA o PRODUCCION'],
+
     [
       'CERRAR_AUTOMATICAMENTE',
       true,
@@ -1429,6 +1440,56 @@ function cargarConfiguracion_(ss) {
 
   ]);
 
+}
+
+function cargarAudienciasNotificacionV19_(ss) {
+  const sh = ss.getSheetByName('Audiencias');
+  const existentes = sh.getLastRow() > 1
+    ? sh.getRange(2, 1, sh.getLastRow() - 1, DB.Audiencias.length).getValues()
+    : [];
+  const codigos = new Set(existentes.map(f => String(f[1] || '').trim().toUpperCase()));
+  const ahora = new Date();
+  const filas = [];
+  [['IT', 'IT'], ['ADMINISTRACION', 'Administración']].forEach(([codigo, nombre]) => {
+    if (!codigos.has(codigo)) filas.push([dbNuevoId_(), codigo, nombre, '', true, ahora, ahora]);
+  });
+  if (filas.length) sh.getRange(sh.getLastRow() + 1, 1, filas.length, DB.Audiencias.length).setValues(filas);
+}
+
+function cargarReglasNotificacionV19_(ss) {
+  const shAud = ss.getSheetByName('Audiencias');
+  const audRows = shAud.getLastRow() > 1 ? shAud.getRange(2, 1, shAud.getLastRow() - 1, DB.Audiencias.length).getValues() : [];
+  const ids = Object.fromEntries(audRows.map(f => [String(f[1]).toUpperCase(), f[0]]));
+  const sh = ss.getSheetByName('ReglasNotificacion');
+  const actuales = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, DB.ReglasNotificacion.length).getValues() : [];
+  const claves = new Set(actuales.map(f => [f[1], f[2], f[3], f[4] || ''].join('|')));
+  const semillas = [];
+  const agregar = (evento, tipo, ref) => {
+    const clave = [evento, tipo, ref || '', ''].join('|');
+    if (!claves.has(clave)) {
+      claves.add(clave);
+      const ahora = new Date();
+      semillas.push([dbNuevoId_(), evento, tipo, ref || '', '', 'EMAIL', false, 'Semilla V1.9; desactivada hasta configuración explícita.', ahora, ahora]);
+    }
+  };
+  ['ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'FECHA_EFECTIVA_CAMBIADA'].forEach(evento => {
+    ['IT', 'ADMINISTRACION'].forEach(codigo => { if (ids[codigo]) agregar(evento, 'AUDIENCIA', ids[codigo]); });
+    agregar(evento, 'RESPONSABLE_MOVIMIENTO', '');
+  });
+  ['MOVIMIENTO_BLOQUEADO_CRITICO', 'TAREA_OBLIGATORIA_VENCIDA'].forEach(evento => agregar(evento, 'RESPONSABLE_TAREA', ''));
+  ['ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS'].forEach(evento => { if (ids.IT) agregar(evento, 'AUDIENCIA', ids.IT); });
+  if (semillas.length) sh.getRange(sh.getLastRow() + 1, 1, semillas.length, DB.ReglasNotificacion.length).setValues(semillas);
+}
+
+function asegurarConfiguracionNotificacionV19_(ss) {
+  const sh = ss.getSheetByName('Configuracion');
+  const ultima = sh.getLastRow();
+  const filas = ultima > 1 ? sh.getRange(2, 1, ultima - 1, DB.Configuracion.length).getValues() : [];
+  const existentes = new Set(filas.map(f => String(f[0] || '')));
+  const nuevas = [];
+  if (!existentes.has('NOTIFICACIONES_V19_ACTIVAS')) nuevas.push(['NOTIFICACIONES_V19_ACTIVAS', 'NO', 'Habilitar procesamiento futuro de notificaciones V1.9']);
+  if (!existentes.has('NOTIFICACIONES_V19_MODO')) nuevas.push(['NOTIFICACIONES_V19_MODO', 'PRUEBA', 'Modo de notificaciones V1.9: PRUEBA o PRODUCCION']);
+  if (nuevas.length) sh.getRange(sh.getLastRow() + 1, 1, nuevas.length, DB.Configuracion.length).setValues(nuevas);
 }
 
 
@@ -1605,6 +1666,13 @@ function aplicarValidaciones_(ss) {
     'ERROR'
   ]);
 
+  lista('MiembrosAudiencia', 'alcance_tipo', ['GLOBAL', 'OPERACION']);
+  lista('ReglasNotificacion', 'evento_codigo', NOTIFICACION_V19_EVENTOS);
+  lista('ReglasNotificacion', 'destinatario_tipo', NOTIFICACION_V19_DESTINATARIOS);
+  lista('ReglasNotificacion', 'canal', ['EMAIL']);
+  lista('EventosNotificacion', 'evento_codigo', NOTIFICACION_V19_EVENTOS);
+  lista('EventosNotificacion', 'estado', NOTIFICACION_V19_ESTADOS);
+
   lista('Personas', 'estado_laboral', [
     'PREINGRESO',
     'ACTIVO',
@@ -1636,7 +1704,10 @@ function aplicarValidaciones_(ss) {
 
     ['Tareas', 'obligatoria'],
 
-    ['Tareas', 'critica_preingreso']
+    ['Tareas', 'critica_preingreso'],
+    ['Audiencias', 'activo'],
+    ['MiembrosAudiencia', 'activo'],
+    ['ReglasNotificacion', 'activo']
 
   ];
 
@@ -1675,7 +1746,16 @@ function aplicarValidaciones_(ss) {
 
     ['Notificaciones', 'creado_at', true],
 
-    ['Notificaciones', 'enviado_at', true]
+    ['Notificaciones', 'enviado_at', true],
+
+    ['Audiencias', 'creado_en', true],
+    ['Audiencias', 'actualizado_en', true],
+    ['MiembrosAudiencia', 'creado_en', true],
+    ['MiembrosAudiencia', 'actualizado_en', true],
+    ['ReglasNotificacion', 'creado_en', true],
+    ['ReglasNotificacion', 'actualizado_en', true],
+    ['EventosNotificacion', 'creado_en', true],
+    ['EventosNotificacion', 'procesado_en', true]
 
   ];
 
