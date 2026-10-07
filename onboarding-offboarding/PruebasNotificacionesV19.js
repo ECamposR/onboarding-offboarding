@@ -123,12 +123,21 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     // Reproduce el runtime: hojas V1.8/V1.9-A correctas y Notificaciones legacy vacía.
     const ss = makeSpreadsheet('Notificaciones', legacy);
     const config = ss.getSheetByName('Configuracion');
-    config.getRange(2, 1, 1, 3).setValues([['NOTIFICACIONES_V19_ACTIVAS', 'SI', 'valor conservado']]);
+    config.getRange(2, 1, 3, 3).setValues([
+      ['NOTIFICACIONES_V19_ACTIVAS', 'SI', 'valor conservado'],
+      ['ALERTAS_V19_ACTIVAS', 'SI', 'valor manual'],
+      ['ALERTA_ALTA_ACCESOS_DIAS_HABILES', 5, 'umbral manual']
+    ]);
     runInstall(ss);
     afirmar(JSON.stringify(instaladorLeerEncabezados_(ss.getSheetByName('Notificaciones'))) === JSON.stringify(DB.Notificaciones), 'instalador migra schema V1.9-A vacío al actual');
     afirmar(instaladorContarFilasLogicas_(ss.getSheetByName('Notificaciones'), 'notificacion_id') === 0, 'migración vacía no crea entregas');
     afirmar(ss.getSheetByName('Configuracion').getRange(2, 1, 1, 3).getValues()[0][1] === 'SI', 'migración conserva configuración existente');
     const seedCounts = ['Audiencias', 'ReglasNotificacion', 'Configuracion'].map(n => instaladorContarFilasLogicas_(ss.getSheetByName(n), DB[n][0]));
+    const configuracionFilas = ss.getSheetByName('Configuracion').getRange(2, 1, ss.getSheetByName('Configuracion').getLastRow() - 1, 3).getValues();
+    afirmar(configuracionFilas.some(f => f[0] === 'ALERTAS_V19_ACTIVAS' && f[1] === 'SI') && configuracionFilas.some(f => f[0] === 'ALERTA_ALTA_ACCESOS_DIAS_HABILES' && Number(f[1]) === 5) && configuracionFilas.some(f => f[0] === 'ALERTA_BAJA_ACCESOS_DIAS_HABILES' && Number(f[1]) === 1), 'instalador conserva config V1.9-C existente y completa la faltante');
+    afirmar(instaladorContarFilasLogicas_(ss.getSheetByName('Alertas'), 'alerta_id') === 0 && instaladorContarFilasLogicas_(ss.getSheetByName('DiasNoLaborales'), 'dia_no_laboral_id') === 0, 'instalador no siembra alertas ni feriados');
+    const ruleRows = ss.getSheetByName('ReglasNotificacion').getRange(2, 1, ss.getSheetByName('ReglasNotificacion').getLastRow() - 1, DB.ReglasNotificacion.length).getValues();
+    afirmar(ruleRows.some(f => f[1] === 'ALTA_PROXIMA_ACCESOS_PENDIENTES' && f[2] === 'RESPONSABLE_ACCESOS' && f[6] === false) && ruleRows.some(f => f[1] === 'BAJA_PROXIMA_ACCESOS_ACTIVOS' && f[2] === 'RESPONSABLE_DESACTIVACION' && f[6] === false) && ruleRows.some(f => f[1] === 'TAREA_OBLIGATORIA_VENCIDA' && f[2] === 'RESPONSABLE_OPERATIVO' && f[6] === false), 'reglas nuevas se siembran desactivadas');
     runInstall(ss); runInstall(ss);
     afirmar(JSON.stringify(seedCounts) === JSON.stringify(['Audiencias', 'ReglasNotificacion', 'Configuracion'].map(n => instaladorContarFilasLogicas_(ss.getSheetByName(n), DB[n][0]))), 'segunda y tercera instalación no duplican semillas');
     const verifier = verificarDestino_(ss);
@@ -142,6 +151,9 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     runInstall(physical);
     afirmar(JSON.stringify(instaladorLeerEncabezados_(physical.getSheetByName('Notificaciones'))) === JSON.stringify(DB.Notificaciones), 'filas físicas vacías no impiden migración');
     afirmar(instaladorContarFilasLogicas_(physical.getSheetByName('Notificaciones'), 'notificacion_id') === 0, '400 filas físicas con FALSE equivalen a cero entregas');
+    const configPhysical = physical.getSheetByName('Configuracion');
+    const configPhysicalRows = configPhysical.getRange(2, 1, configPhysical.getLastRow() - 1, DB.Configuracion.length).getValues();
+    afirmar(configPhysicalRows.some(f => f[0] === 'ALERTAS_V19_ACTIVAS' && f[1] === 'NO') && configPhysicalRows.some(f => f[0] === 'ALERTA_ALTA_ACCESOS_DIAS_HABILES' && Number(f[1]) === 2) && configPhysicalRows.some(f => f[0] === 'ALERTA_BAJA_ACCESOS_DIAS_HABILES' && Number(f[1]) === 1), 'instalador crea defaults seguros cuando faltan');
 
     // Entrega lógica legacy: no escribir ni cambiar los headers.
     const withData = makeSpreadsheet('Notificaciones', legacy, [['N-LEGACY', 'M1', 'ALTA', 'x@example.test', 'PENDIENTE', 0, new Date(), '', 'K', '']]);

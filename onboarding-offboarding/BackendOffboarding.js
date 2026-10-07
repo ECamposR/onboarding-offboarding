@@ -1343,6 +1343,8 @@ function offGenerarTareas_(
   contexto
 ) {
 
+  const calendarioCtx = ctxCrearV18_();
+
   const plantillas =
     dbBuscar_(
       'Plantillas',
@@ -1458,7 +1460,9 @@ function offGenerarTareas_(
           fecha_limite:
             movFechaLimite_(
               datos.fecha_salida,
-              p.desfase_dias
+              p.desfase_dias,
+              calendarioCtx,
+              datos.operacion_id
             ),
 
           dependencia_codigo:
@@ -3276,7 +3280,9 @@ function offGenerarTareaCodigoSinLock_(
     fecha_limite:
       movFechaLimite_(
         movimiento.fecha_efectiva,
-        plantilla[0].desfase_dias
+        plantilla[0].desfase_dias,
+        ctxCrearV18_(),
+        movimiento.operacion_id
       ),
 
     estado:

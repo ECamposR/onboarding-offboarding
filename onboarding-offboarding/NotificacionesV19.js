@@ -83,8 +83,10 @@ function notificacionV19ValidarEvento_(ctx, entrada) {
   const operacion = notificacionV19Texto_(entrada.operacion_id);
   if (!operacion || !notificacionV19PorId_(ctx, 'Operaciones', 'operacion_id', operacion)) notificacionV19Error_('operación inexistente.');
   const movimiento = notificacionV19Texto_(entrada.movimiento_id);
-  const eventosMovimiento = ['ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'FECHA_EFECTIVA_CAMBIADA', 'MOVIMIENTO_BLOQUEADO_CRITICO'];
+  const eventosMovimiento = ['ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'FECHA_EFECTIVA_CAMBIADA', 'MOVIMIENTO_BLOQUEADO_CRITICO', 'ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS', 'TAREA_OBLIGATORIA_VENCIDA'];
   if (eventosMovimiento.includes(codigo) && !movimiento) notificacionV19Error_('movimiento_id es requerido para este evento.');
+  const alerta = notificacionV19Texto_(entrada.alerta_id);
+  if (['ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS', 'TAREA_OBLIGATORIA_VENCIDA'].includes(codigo) && !alerta) notificacionV19Error_('evento de alerta requiere alerta_id.');
   const datos = entrada.datos_json == null ? {} : (typeof entrada.datos_json === 'string' ? JSON.parse(entrada.datos_json) : entrada.datos_json);
   if (!datos || Array.isArray(datos) || typeof datos !== 'object') notificacionV19Error_('datos_json debe ser un objeto.');
   const permitidos = NOTIFICACION_V19_DATOS[codigo];
@@ -97,7 +99,7 @@ function notificacionV19ValidarEvento_(ctx, entrada) {
   const dedupe = notificacionV19Texto_(entrada.dedupe_key);
   if (!dedupe) notificacionV19Error_('dedupe_key es obligatorio.');
   if (entrada.estado && entrada.estado !== 'PENDIENTE') notificacionV19Error_('los eventos nuevos deben iniciar PENDIENTE.');
-  return { ...entrada, evento_codigo: codigo, movimiento_id: movimiento, operacion_id: operacion, tarea_id: notificacionV19Texto_(entrada.tarea_id), alerta_id: notificacionV19Texto_(entrada.alerta_id), datos_json: JSON.stringify(datos), dedupe_key: dedupe, estado: 'PENDIENTE', intentos: 0 };
+  return { ...entrada, evento_codigo: codigo, movimiento_id: movimiento, operacion_id: operacion, tarea_id: notificacionV19Texto_(entrada.tarea_id), alerta_id: alerta, datos_json: JSON.stringify(datos), dedupe_key: dedupe, estado: 'PENDIENTE', intentos: 0 };
 }
 
 function notificacionV19CrearEvento_(ctx, entrada) {
@@ -151,7 +153,16 @@ function notificacionV19ResolverResponsable_(ctx, tipo, evento) {
   if (tipo === 'RESPONSABLE_TAREA' && tarea) return [tarea.responsable_email];
   // Los movimientos guardan responsables explícitos al crearse; se reutilizan esos valores.
   if (tipo === 'RESPONSABLE_MOVIMIENTO' && mov) return [mov.rrhh_email, mov.it_email, mov.jefatura_email];
-  // No hay semántica común en V1.8 para los otros conceptos. ReglasResponsables gobierna acciones de tareas, no una audiencia de avisos.
+  if (tipo === 'RESPONSABLE_OPERATIVO' && mov) return [mov.jefatura_email];
+  if ((tipo === 'RESPONSABLE_ACCESOS' || tipo === 'RESPONSABLE_DESACTIVACION') && mov) {
+    const tareas = ctxLeerTablaV18_(ctx, 'Tareas').filter(t => t.movimiento_id === mov.movimiento_id);
+    const esTareaAcceso = t => {
+      const codigo = String(t.codigo_catalogo || '');
+      if (tipo === 'RESPONSABLE_ACCESOS') return t.categoria === 'CREDENCIALES' && /^ON-(005|030)-/.test(codigo);
+      return /^OFF-(004|005|01[0-4])$/.test(codigo);
+    };
+    return tareas.filter(esTareaAcceso).map(t => t.responsable_email);
+  }
   return null;
 }
 

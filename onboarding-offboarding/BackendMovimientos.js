@@ -142,30 +142,13 @@ function movFecha_(texto) {
 }
 
 
-/**
- * Desplazamiento provisional en días calendario.
- *
- * El tratamiento de días hábiles se añadirá
- * en el motor de vencimientos.
- */
 function movFechaLimite_(
   fecha,
-  desfase
+  desfase,
+  ctx,
+  operacionId
 ) {
-
-  const resultado =
-    new Date(
-      fecha.getTime()
-    );
-
-  resultado.setUTCDate(
-    resultado.getUTCDate() +
-    Number(
-      desfase || 0
-    )
-  );
-
-  return resultado;
+  return tareaCalcularFechaLimiteV19_(ctx || ctxCrearV18_(), operacionId, fecha, desfase);
 
 }
 
@@ -813,6 +796,8 @@ function movAplicaPlantilla_(
 
 function movGenerarTareas_(datos, ctx) {
 
+  const calendarioCtx = ctx || ctxCrearV18_();
+
   const plantillas = ctx
     ? ctxLeerTablaV18_(ctx, 'Plantillas').filter(p => p.activa === true)
     : dbBuscar_('Plantillas', { activa: true });
@@ -858,7 +843,9 @@ function movGenerarTareas_(datos, ctx) {
         const fechaLimite =
           movFechaLimite_(
             datos.fecha_ingreso,
-            p.desfase_dias
+            p.desfase_dias,
+            calendarioCtx,
+            datos.operacion_id
           );
 
         return {

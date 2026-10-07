@@ -786,6 +786,8 @@ function onbGenerarCondicionalesSinLock_(
   const ahora =
     new Date();
 
+  const calendarioCtx = ctxCrearV18_();
+
   const nuevos =
     aplicables.map(
       p => {
@@ -837,7 +839,9 @@ function onbGenerarCondicionalesSinLock_(
           fecha_limite:
             movFechaLimite_(
               movimiento.fecha_efectiva,
-              p.desfase_dias
+              p.desfase_dias,
+              calendarioCtx,
+              movimiento.operacion_id
             ),
 
           estado:
@@ -2077,7 +2081,7 @@ function onbPrepararTareasEquipoV18_(ctx, movimiento, perfil, tareasActuales) {
       descripcion: p.descripcion, categoria: p.categoria, sistema_id: p.sistema_id,
       responsable_rol: responsable.rol, responsable_email: responsable.email,
       obligatoria: p.obligatoria === true, critica_preingreso: p.critica_preingreso === true,
-      fecha_limite: movFechaLimite_(movimiento.fecha_efectiva, p.desfase_dias),
+      fecha_limite: movFechaLimite_(movimiento.fecha_efectiva, p.desfase_dias, ctx, movimiento.operacion_id),
       estado: 'PENDIENTE', motivo_bloqueo: '', observaciones: '', creado_at: ahora,
       creado_por: perfil.email, completado_at: '', completado_por: ''
     };

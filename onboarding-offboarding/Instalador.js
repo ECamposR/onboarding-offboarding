@@ -202,6 +202,9 @@ const DB = {
   ReglasNotificacion: ['regla_id', 'evento_codigo', 'destinatario_tipo', 'destinatario_ref', 'operacion_id', 'canal', 'activo', 'comentario', 'creado_en', 'actualizado_en'],
   EventosNotificacion: ['evento_id', 'evento_codigo', 'movimiento_id', 'operacion_id', 'tarea_id', 'alerta_id', 'datos_json', 'dedupe_key', 'estado', 'intentos', 'creado_en', 'procesado_en', 'ultimo_error'],
 
+  DiasNoLaborales: ['dia_no_laboral_id', 'fecha', 'operacion_id', 'descripcion', 'activo', 'creado_en', 'actualizado_en'],
+  Alertas: ['alerta_id', 'tipo_alerta', 'movimiento_id', 'tarea_id', 'operacion_id', 'condition_key', 'fecha_objetivo', 'estado', 'detectada_en', 'ultima_evaluacion_en', 'resuelta_en', 'evento_id'],
+
   Configuracion: [
     'clave',
     'valor',
@@ -263,6 +266,7 @@ function instalarBaseDatos() {
     asegurarConfiguracionEmailPruebaV19_(ss);
     cargarAudienciasNotificacionV19_(ss);
     cargarReglasNotificacionV19_(ss);
+    asegurarConfiguracionAlertasV19_(ss);
 
     // Aplicar validaciones.
     aplicarValidaciones_(ss);
@@ -1552,9 +1556,28 @@ function cargarReglasNotificacionV19_(ss) {
     ['IT', 'ADMINISTRACION'].forEach(codigo => { if (ids[codigo]) agregar(evento, 'AUDIENCIA', ids[codigo]); });
     agregar(evento, 'RESPONSABLE_MOVIMIENTO', '');
   });
-  ['MOVIMIENTO_BLOQUEADO_CRITICO', 'TAREA_OBLIGATORIA_VENCIDA'].forEach(evento => agregar(evento, 'RESPONSABLE_TAREA', ''));
+  ['MOVIMIENTO_BLOQUEADO_CRITICO', 'TAREA_OBLIGATORIA_VENCIDA'].forEach(evento => {
+    agregar(evento, 'RESPONSABLE_TAREA', '');
+    agregar(evento, 'RESPONSABLE_OPERATIVO', '');
+  });
   ['ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS'].forEach(evento => { if (ids.IT) agregar(evento, 'AUDIENCIA', ids.IT); });
+  agregar('ALTA_PROXIMA_ACCESOS_PENDIENTES', 'RESPONSABLE_ACCESOS', '');
+  agregar('BAJA_PROXIMA_ACCESOS_ACTIVOS', 'RESPONSABLE_DESACTIVACION', '');
   if (semillas.length) sh.getRange(ultimaReglaLogica + 1, 1, semillas.length, DB.ReglasNotificacion.length).setValues(semillas);
+}
+
+function asegurarConfiguracionAlertasV19_(ss) {
+  const sh = ss.getSheetByName('Configuracion');
+  const ultima = dbV19UltimaFilaLogicaHoja_(sh, [1]);
+  const filas = ultima > 1 ? sh.getRange(2, 1, ultima - 1, DB.Configuracion.length).getValues() : [];
+  const existentes = new Set(filas.map(f => String(f[0] || '')));
+  const defaults = [
+    ['ALERTAS_V19_ACTIVAS', 'NO', 'Habilitar evaluación manual de alertas temporales'],
+    ['ALERTA_ALTA_ACCESOS_DIAS_HABILES', 2, 'Días hábiles antes de fecha efectiva para alerta de alta'],
+    ['ALERTA_BAJA_ACCESOS_DIAS_HABILES', 1, 'Días hábiles antes de fecha efectiva para alerta de baja']
+  ];
+  const nuevas = defaults.filter(f => !existentes.has(f[0]));
+  if (nuevas.length) sh.getRange(ultima + 1, 1, nuevas.length, DB.Configuracion.length).setValues(nuevas);
 }
 
 function asegurarConfiguracionNotificacionV19_(ss) {
@@ -1761,6 +1784,8 @@ function aplicarValidaciones_(ss) {
   lista('ReglasNotificacion', 'canal', ['EMAIL']);
   lista('EventosNotificacion', 'evento_codigo', NOTIFICACION_V19_EVENTOS);
   lista('EventosNotificacion', 'estado', NOTIFICACION_V19_ESTADOS_EVENTO);
+  lista('Alertas', 'estado', ['ABIERTA', 'RESUELTA']);
+  lista('Alertas', 'tipo_alerta', ALERTA_V19_TIPOS);
 
   lista('Personas', 'estado_laboral', [
     'PREINGRESO',
@@ -1796,7 +1821,8 @@ function aplicarValidaciones_(ss) {
     ['Tareas', 'critica_preingreso'],
     ['Audiencias', 'activo'],
     ['MiembrosAudiencia', 'activo'],
-    ['ReglasNotificacion', 'activo']
+    ['ReglasNotificacion', 'activo'],
+    ['DiasNoLaborales', 'activo']
 
   ];
 
@@ -1836,6 +1862,13 @@ function aplicarValidaciones_(ss) {
     ['Notificaciones', 'creado_at', true],
     ['Notificaciones', 'procesando_at', true],
     ['Notificaciones', 'enviado_at', true],
+    ['DiasNoLaborales', 'fecha', false],
+    ['DiasNoLaborales', 'creado_en', true],
+    ['DiasNoLaborales', 'actualizado_en', true],
+    ['Alertas', 'fecha_objetivo', false],
+    ['Alertas', 'detectada_en', true],
+    ['Alertas', 'ultima_evaluacion_en', true],
+    ['Alertas', 'resuelta_en', true],
 
     ['Audiencias', 'creado_en', true],
     ['Audiencias', 'actualizado_en', true],

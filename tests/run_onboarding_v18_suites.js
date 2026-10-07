@@ -46,7 +46,9 @@ const files = [
   'PruebasCreacionV18.js',
   'PruebasEquipoV18.js',
   'NotificacionesV19.js',
-  'PruebasNotificacionesV19.js'
+  'CalendarioAlertasV19.js',
+  'PruebasNotificacionesV19.js',
+  'PruebasCalendarioAlertasV19.js'
 ];
 
 for (const file of files) {
@@ -64,7 +66,8 @@ const suites = [
   'pruebaCreacionOnboardingV18Pura',
   'pruebaRegistroEquipoV18Pura',
   'pruebaNotificacionesV19Pura',
-  'pruebaNotificacionesV19BPura'
+  'pruebaNotificacionesV19BPura',
+  'pruebaCalendarioAlertasV19Pura'
 ];
 for (const suite of suites) {
   if (typeof context[suite] !== 'function') throw new Error('Missing suite: ' + suite);
