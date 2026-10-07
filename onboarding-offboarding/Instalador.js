@@ -237,8 +237,15 @@ function instalarBaseDatos() {
       );
     }
 
-    // Verificar antes de realizar modificaciones.
-    verificarDestino_(ss);
+    // Preflight completo: clasifica todas las hojas sin escribir. Las únicas
+    // diferencias legacy admitidas son las migraciones explícitas y seguras.
+    const planMigraciones = verificarDestino_(ss);
+
+    // Aplicar migraciones reconocidas solo después de validar el destino entero.
+    planMigraciones.forEach(migracion => migracion());
+
+    // La validación estricta final confirma el esquema actual antes de preparar.
+    verificarDestinoEstrictamente_(ss);
 
     // Crear estructura.
     Object.entries(DB).forEach(([nombre, columnas]) => {
@@ -330,41 +337,95 @@ function verificarDestino_(ss) {
 
   });
 
-  // Verificar todas las estructuras existentes ANTES
-  // de escribir información.
+  const migraciones = [];
+
+  // Clasificar todas las estructuras antes de escribir. No se acepta una
+  // diferencia genérica de columnas: cada schema legacy debe estar enumerado.
   Object.entries(DB).forEach(([nombre, columnas]) => {
 
     const sh = ss.getSheetByName(nombre);
 
     if (!sh || sh.getLastRow() === 0) return;
 
-    if (sh.getMaxColumns() < columnas.length) {
+    if (sh.getMaxColumns() < columnas.length && nombre !== 'Notificaciones') {
       throw new Error(
         'La hoja "' + nombre +
         '" tiene menos columnas de las esperadas.'
       );
     }
 
-    const actuales = sh.getRange(
-      1, 1, 1, columnas.length
-    ).getValues()[0];
+    const actuales = instaladorLeerEncabezados_(sh);
+    if (JSON.stringify(actuales) === JSON.stringify(columnas)) return;
 
-    if (
-      JSON.stringify(actuales) !==
-      JSON.stringify(columnas)
-    ) {
-
-      throw new Error(
-        'La estructura de "' + nombre +
-        '" no coincide con la versión ' +
-        DB_VERSION +
-        '. No se realizará ninguna modificación.'
-      );
-
+    if (nombre === 'Notificaciones' &&
+        JSON.stringify(actuales) === JSON.stringify(INSTALADOR_NOTIFICACIONES_V19_A_)) {
+      const registros = instaladorContarFilasLogicas_(sh, 'notificacion_id');
+      if (registros > 0) {
+        throw new Error('Notificaciones conserva ' + registros +
+          ' entrega(s) legacy con schema V1.9-A. No se modificará; requiere migración explícita.');
+      }
+      migraciones.push(() => instaladorMigrarNotificacionesV19A_(sh, columnas));
+      return;
     }
+
+    throw new Error(
+      'La estructura de "' + nombre +
+      '" no coincide con la versión ' +
+      DB_VERSION +
+      '. No se realizará ninguna modificación.'
+    );
 
   });
 
+  return migraciones;
+
+}
+
+const INSTALADOR_NOTIFICACIONES_V19_A_ = [
+  'notificacion_id', 'movimiento_id', 'tipo', 'destinatario', 'estado',
+  'intentos', 'creado_at', 'enviado_at', 'clave_deduplicacion', 'error'
+];
+
+function instaladorLeerEncabezados_(sh) {
+  const ancho = sh.getMaxColumns();
+  const values = sh.getRange(1, 1, 1, ancho).getValues()[0];
+  while (values.length && (values[values.length - 1] === '' || values[values.length - 1] == null)) values.pop();
+  return values;
+}
+
+function instaladorContarFilasLogicas_(sh, clave) {
+  const headers = instaladorLeerEncabezados_(sh);
+  const indice = headers.indexOf(clave);
+  if (indice < 0 || sh.getLastRow() < 2) return 0;
+  const valores = sh.getRange(2, indice + 1, sh.getLastRow() - 1, 1).getValues();
+  return valores.filter(fila => fila[0] !== '' && fila[0] != null).length;
+}
+
+function instaladorMigrarNotificacionesV19A_(sh, columnasActuales) {
+  const actuales = instaladorLeerEncabezados_(sh);
+  if (JSON.stringify(actuales) === JSON.stringify(columnasActuales)) return;
+  if (JSON.stringify(actuales) !== JSON.stringify(INSTALADOR_NOTIFICACIONES_V19_A_)) {
+    throw new Error('El schema de Notificaciones cambió después del preflight; no se migrará.');
+  }
+  if (instaladorContarFilasLogicas_(sh, 'notificacion_id') > 0) {
+    throw new Error('Notificaciones contiene entregas legacy; no se migrará automáticamente.');
+  }
+  if (sh.getMaxColumns() < columnasActuales.length) {
+    sh.insertColumnsAfter(sh.getMaxColumns(), columnasActuales.length - sh.getMaxColumns());
+  }
+  sh.getRange(1, 1, 1, columnasActuales.length).setValues([columnasActuales]);
+  sh.getRange(2, 1, sh.getMaxRows() - 1, columnasActuales.length).clearDataValidations();
+}
+
+function verificarDestinoEstrictamente_(ss) {
+  Object.entries(DB).forEach(([nombre, columnas]) => {
+    const sh = ss.getSheetByName(nombre);
+    if (!sh || sh.getLastRow() === 0) return;
+    const actuales = instaladorLeerEncabezados_(sh);
+    if (JSON.stringify(actuales) !== JSON.stringify(columnas)) {
+      throw new Error('La estructura final de "' + nombre + '" no coincide con la versión ' + DB_VERSION + '.');
+    }
+  });
 }
 
 
@@ -423,14 +484,8 @@ function prepararHoja_(ss, nombre, columnas) {
   }
 
   if (nombre === 'Notificaciones') {
-    const anterior = sh.getRange(1, 1, 1, sh.getMaxColumns()).getValues()[0];
-    const actual = anterior.slice(0, columnas.length);
-    if (JSON.stringify(actual) !== JSON.stringify(columnas)) {
-      const claveIdx = anterior.indexOf('notificacion_id');
-      const ultimaLogica = claveIdx < 0 ? 1 : dbV19UltimaFilaLogicaHoja_(sh, [claveIdx + 1]);
-      if (ultimaLogica > 1) throw new Error('Notificaciones contiene entregas antiguas; se requiere revisar su schema antes de adaptarla.');
-      sh.getRange(1, 1, 1, columnas.length).setValues([columnas]);
-      sh.getRange(2, 1, sh.getMaxRows() - 1, columnas.length).clearDataValidations();
+    if (JSON.stringify(instaladorLeerEncabezados_(sh)) !== JSON.stringify(columnas)) {
+      throw new Error('Notificaciones debe migrarse mediante el preflight reconocido del instalador.');
     }
   }
 

@@ -73,7 +73,100 @@ function pruebaNotificacionesV19Pura() {
   pruebaFilasLogicasNotificacionesV19_(afirmar);
   pruebaVerificacionInstalacionV19_(afirmar);
   pruebaInstaladorNotificacionesV19_(afirmar);
+  pruebaMigracionSchemaNotificacionesV19_(afirmar);
   return { ok: true };
+}
+
+function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
+  const legacy = ['notificacion_id', 'movimiento_id', 'tipo', 'destinatario', 'estado', 'intentos', 'creado_at', 'enviado_at', 'clave_deduplicacion', 'error'];
+  const makeSheet = (name, headers, physicalRows) => {
+    let cells = [headers.slice()];
+    if (physicalRows) cells = cells.concat(physicalRows);
+    let maxColumns = Math.max(26, headers.length);
+    const sheet = {
+      name, maxRows: 1000, filter: null, writes: 0,
+      getName() { return this.name; }, setName(value) { this.name = value; },
+      getLastRow() { for (let i = cells.length - 1; i >= 0; i--) if (cells[i].some(v => v !== '' && v != null)) return i + 1; return 0; },
+      getMaxRows() { return this.maxRows; }, getMaxColumns() { return maxColumns; },
+      insertColumnsAfter(_after, count) { maxColumns += count; }, insertRowsAfter(_after, count) { this.maxRows += count; },
+      setFrozenRows() {}, setRowHeight() {}, setColumnWidth() {}, getFilter() { return this.filter; },
+      getDataRange() { return range(1, 1, Math.max(1, this.getLastRow()), maxColumns); },
+      getRange: range
+    };
+    function range(row, col, rows, cols) {
+      return {
+        getValues() { return Array.from({ length: rows }, (_, y) => Array.from({ length: cols }, (_, x) => (cells[row - 1 + y] || [])[col - 1 + x] ?? '')); },
+        setValues(values) { sheet.writes++; values.forEach((line, y) => { while (cells.length <= row - 1 + y) cells.push([]); line.forEach((value, x) => { cells[row - 1 + y][col - 1 + x] = value; }); }); },
+        clearDataValidations() {}, setDataValidation() {}, setNumberFormat() {}, createFilter() { sheet.filter = {}; },
+        setBackground() { return this; }, setFontColor() { return this; }, setFontWeight() { return this; },
+        setVerticalAlignment() { return this; }, setWrap() { return this; }, setFontFamily() { return this; }
+      };
+    }
+    sheet.snapshot = () => JSON.stringify(cells);
+    return sheet;
+  };
+  const makeSpreadsheet = (overrideName, overrideHeaders, physicalRows) => {
+    const sheets = Object.entries(DB).map(([name, headers]) => makeSheet(name,
+      name === overrideName ? overrideHeaders : headers,
+      name === overrideName ? physicalRows : null));
+    const byName = name => sheets.find(sh => sh.getName() === name) || null;
+    return { sheets, getSheets: () => sheets, getSheetByName: byName, insertSheet(name) { const sh = makeSheet(name, []); sheets.push(sh); return sh; }, getUrl: () => 'fixture', toast() {} };
+  };
+  const oldSpreadsheet = SpreadsheetApp.getActiveSpreadsheet;
+  const oldValidation = SpreadsheetApp.newDataValidation;
+  const oldActive = SpreadsheetApp.activeSpreadsheet;
+  const oldFlush = SpreadsheetApp.flush;
+  SpreadsheetApp.newDataValidation = () => ({ requireValueInList() { return this; }, requireCheckbox() { return this; }, setAllowInvalid() { return this; }, build() { return {}; } });
+  SpreadsheetApp.flush = () => {};
+  const runInstall = ss => { SpreadsheetApp.activeSpreadsheet = ss; instalarBaseDatos(); };
+  try {
+    // Reproduce el runtime: hojas V1.8/V1.9-A correctas y Notificaciones legacy vacía.
+    const ss = makeSpreadsheet('Notificaciones', legacy);
+    const config = ss.getSheetByName('Configuracion');
+    config.getRange(2, 1, 1, 3).setValues([['NOTIFICACIONES_V19_ACTIVAS', 'SI', 'valor conservado']]);
+    runInstall(ss);
+    afirmar(JSON.stringify(instaladorLeerEncabezados_(ss.getSheetByName('Notificaciones'))) === JSON.stringify(DB.Notificaciones), 'instalador migra schema V1.9-A vacío al actual');
+    afirmar(instaladorContarFilasLogicas_(ss.getSheetByName('Notificaciones'), 'notificacion_id') === 0, 'migración vacía no crea entregas');
+    afirmar(ss.getSheetByName('Configuracion').getRange(2, 1, 1, 3).getValues()[0][1] === 'SI', 'migración conserva configuración existente');
+    const seedCounts = ['Audiencias', 'ReglasNotificacion', 'Configuracion'].map(n => instaladorContarFilasLogicas_(ss.getSheetByName(n), DB[n][0]));
+    runInstall(ss); runInstall(ss);
+    afirmar(JSON.stringify(seedCounts) === JSON.stringify(['Audiencias', 'ReglasNotificacion', 'Configuracion'].map(n => instaladorContarFilasLogicas_(ss.getSheetByName(n), DB[n][0]))), 'segunda y tercera instalación no duplican semillas');
+    const verifier = verificarDestino_(ss);
+    afirmar(verifier.length === 0 && verificarDestinoEstrictamente_(ss) === undefined, 'schema actualizado pasa verificación estricta');
+    const validacionFinal = verificarInstalacion();
+    afirmar(validacionFinal.every(linea => !linea.includes(': ERROR')), 'verificarInstalacion reconoce la instalación migrada');
+
+    // Filas físicas/validadas con checkbox FALSE no constituyen entregas.
+    const blanks = Array.from({ length: 400 }, () => ['', '', '', '', false, '', '', '', '', '']);
+    const physical = makeSpreadsheet('Notificaciones', legacy, blanks);
+    runInstall(physical);
+    afirmar(JSON.stringify(instaladorLeerEncabezados_(physical.getSheetByName('Notificaciones'))) === JSON.stringify(DB.Notificaciones), 'filas físicas vacías no impiden migración');
+    afirmar(instaladorContarFilasLogicas_(physical.getSheetByName('Notificaciones'), 'notificacion_id') === 0, '400 filas físicas con FALSE equivalen a cero entregas');
+
+    // Entrega lógica legacy: no escribir ni cambiar los headers.
+    const withData = makeSpreadsheet('Notificaciones', legacy, [['N-LEGACY', 'M1', 'ALTA', 'x@example.test', 'PENDIENTE', 0, new Date(), '', 'K', '']]);
+    const beforeData = withData.getSheetByName('Notificaciones').snapshot();
+    let rejectedData = false; try { runInstall(withData); } catch (e) { rejectedData = /entrega\(s\) legacy/.test(e.message); }
+    afirmar(rejectedData && beforeData === withData.getSheetByName('Notificaciones').snapshot(), 'entrega legacy detiene sin modificar datos');
+
+    // Schema desconocido: no se acepta ni modifica.
+    const unknown = makeSpreadsheet('Notificaciones', ['notificacion_id', 'algo_distinto']);
+    const beforeUnknown = unknown.getSheetByName('Notificaciones').snapshot();
+    let rejectedUnknown = false; try { runInstall(unknown); } catch (_) { rejectedUnknown = true; }
+    afirmar(rejectedUnknown && beforeUnknown === unknown.getSheetByName('Notificaciones').snapshot(), 'schema desconocido se rechaza sin cambios');
+
+    // Un error posterior en otra tabla debe bloquear antes de migrar Notificaciones.
+    const global = makeSpreadsheet('Notificaciones', legacy);
+    global.getSheetByName('Operaciones').getRange(1, 1, 1, DB.Operaciones.length).setValues([['schema', 'invalido']]);
+    const beforeGlobal = global.getSheetByName('Notificaciones').snapshot();
+    let rejectedGlobal = false; try { runInstall(global); } catch (_) { rejectedGlobal = true; }
+    afirmar(rejectedGlobal && beforeGlobal === global.getSheetByName('Notificaciones').snapshot(), 'preflight global evita migración parcial');
+  } finally {
+    SpreadsheetApp.getActiveSpreadsheet = oldSpreadsheet;
+    SpreadsheetApp.newDataValidation = oldValidation;
+    SpreadsheetApp.activeSpreadsheet = oldActive;
+    SpreadsheetApp.flush = oldFlush;
+  }
 }
 
 function pruebaNotificacionesV19BPura() {
