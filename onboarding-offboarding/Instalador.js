@@ -200,7 +200,7 @@ const DB = {
   Audiencias: ['audiencia_id', 'codigo', 'nombre', 'descripcion', 'activo', 'creado_en', 'actualizado_en'],
   MiembrosAudiencia: ['miembro_id', 'audiencia_id', 'nombre', 'email', 'alcance_tipo', 'operacion_id', 'activo', 'creado_en', 'actualizado_en'],
   ReglasNotificacion: ['regla_id', 'evento_codigo', 'destinatario_tipo', 'destinatario_ref', 'operacion_id', 'canal', 'activo', 'comentario', 'creado_en', 'actualizado_en'],
-  EventosNotificacion: ['evento_id', 'evento_codigo', 'movimiento_id', 'operacion_id', 'tarea_id', 'alerta_id', 'datos_json', 'dedupe_key', 'estado', 'intentos', 'creado_en', 'procesado_en', 'ultimo_error'],
+  EventosNotificacion: ['evento_id', 'evento_codigo', 'movimiento_id', 'operacion_id', 'tarea_id', 'alerta_id', 'datos_json', 'dedupe_key', 'estado', 'intentos', 'creado_en', 'procesado_en', 'ultimo_error', 'origen'],
 
   DiasNoLaborales: ['dia_no_laboral_id', 'fecha', 'operacion_id', 'descripcion', 'activo', 'creado_en', 'actualizado_en'],
   Alertas: ['alerta_id', 'tipo_alerta', 'movimiento_id', 'tarea_id', 'operacion_id', 'condition_key', 'fecha_objetivo', 'estado', 'detectada_en', 'ultima_evaluacion_en', 'resuelta_en', 'evento_id'],
@@ -351,7 +351,7 @@ function verificarDestino_(ss) {
 
     if (!sh || sh.getLastRow() === 0) return;
 
-    if (sh.getMaxColumns() < columnas.length && nombre !== 'Notificaciones') {
+    if (sh.getMaxColumns() < columnas.length && !['Notificaciones', 'EventosNotificacion'].includes(nombre)) {
       throw new Error(
         'La hoja "' + nombre +
         '" tiene menos columnas de las esperadas.'
@@ -372,6 +372,12 @@ function verificarDestino_(ss) {
       return;
     }
 
+    if (nombre === 'EventosNotificacion' &&
+        JSON.stringify(actuales) === JSON.stringify(INSTALADOR_EVENTOS_V19_C_)) {
+      migraciones.push(() => instaladorMigrarEventosV19C_(sh, columnas));
+      return;
+    }
+
     throw new Error(
       'La estructura de "' + nombre +
       '" no coincide con la versión ' +
@@ -388,6 +394,11 @@ function verificarDestino_(ss) {
 const INSTALADOR_NOTIFICACIONES_V19_A_ = [
   'notificacion_id', 'movimiento_id', 'tipo', 'destinatario', 'estado',
   'intentos', 'creado_at', 'enviado_at', 'clave_deduplicacion', 'error'
+];
+
+const INSTALADOR_EVENTOS_V19_C_ = [
+  'evento_id', 'evento_codigo', 'movimiento_id', 'operacion_id', 'tarea_id', 'alerta_id',
+  'datos_json', 'dedupe_key', 'estado', 'intentos', 'creado_en', 'procesado_en', 'ultimo_error'
 ];
 
 function instaladorLeerEncabezados_(sh) {
@@ -419,6 +430,18 @@ function instaladorMigrarNotificacionesV19A_(sh, columnasActuales) {
   }
   sh.getRange(1, 1, 1, columnasActuales.length).setValues([columnasActuales]);
   sh.getRange(2, 1, sh.getMaxRows() - 1, columnasActuales.length).clearDataValidations();
+}
+
+function instaladorMigrarEventosV19C_(sh, columnasActuales) {
+  const actuales = instaladorLeerEncabezados_(sh);
+  if (JSON.stringify(actuales) === JSON.stringify(columnasActuales)) return;
+  if (JSON.stringify(actuales) !== JSON.stringify(INSTALADOR_EVENTOS_V19_C_)) {
+    throw new Error('El schema de EventosNotificacion cambió después del preflight; no se migrará.');
+  }
+  if (sh.getMaxColumns() < columnasActuales.length) {
+    sh.insertColumnsAfter(sh.getMaxColumns(), columnasActuales.length - sh.getMaxColumns());
+  }
+  sh.getRange(1, 1, 1, columnasActuales.length).setValues([columnasActuales]);
 }
 
 function verificarDestinoEstrictamente_(ss) {
@@ -1508,6 +1531,7 @@ function cargarConfiguracion_(ss) {
     ['NOTIFICACIONES_V19_ACTIVAS', 'NO', 'Habilitar procesamiento futuro de notificaciones V1.9'],
     ['NOTIFICACIONES_V19_MODO', 'PRUEBA', 'Modo de notificaciones V1.9: PRUEBA o PRODUCCION'],
     ['NOTIFICACIONES_V19_EMAIL_PRUEBA', '', 'Dirección única de destino para correos en modo PRUEBA'],
+    ['NOTIFICACIONES_V19_DESDE', '', 'Fecha/hora desde la que se permite procesar eventos; no procesa históricos anteriores'],
 
     [
       'CERRAR_AUTOMATICAMENTE',
@@ -1589,6 +1613,7 @@ function asegurarConfiguracionNotificacionV19_(ss) {
   const nuevas = [];
   if (!existentes.has('NOTIFICACIONES_V19_ACTIVAS')) nuevas.push(['NOTIFICACIONES_V19_ACTIVAS', 'NO', 'Habilitar procesamiento futuro de notificaciones V1.9']);
   if (!existentes.has('NOTIFICACIONES_V19_MODO')) nuevas.push(['NOTIFICACIONES_V19_MODO', 'PRUEBA', 'Modo de notificaciones V1.9: PRUEBA o PRODUCCION']);
+  if (!existentes.has('NOTIFICACIONES_V19_DESDE')) nuevas.push(['NOTIFICACIONES_V19_DESDE', '', 'Fecha/hora desde la que se permite procesar eventos; no procesa históricos anteriores']);
   if (nuevas.length) sh.getRange(ultima + 1, 1, nuevas.length, DB.Configuracion.length).setValues(nuevas);
 }
 

@@ -779,7 +779,12 @@ function apiWebCrearOnboarding(
       }
       const perfil = authPerfilContextoV18_(ctx);
       if (medicion) medicion.detailMs = 0;
-      return apiCrearOnboardingContextoV18_(ctx, entrada, perfil);
+      const resultado = apiCrearOnboardingContextoV18_(ctx, entrada, perfil);
+      if (resultado && resultado.ok && resultado.creado && resultado.creado.movimiento_id) {
+        try { notificacionV19EncolarMovimientoCreadoSeguro_(ctx, resultado.creado.movimiento_id, 'ALTA_CREADA'); }
+        catch (error) { notificacionV19RegistrarFalloEncolado_(error); }
+      }
+      return resultado;
     } finally {
       if (medicion) perfV18AdjuntarMetricasDB_(ctx);
     }
@@ -796,6 +801,11 @@ function apiWebCrearOffboarding(
     apiCrearOffboarding(
       entrada
     );
+
+  if (creado && creado.ok && creado.movimiento_id) {
+    try { notificacionV19EncolarMovimientoCreadoSeguro_(ctxCrearV18_(), creado.movimiento_id, 'BAJA_CREADA'); }
+    catch (error) { notificacionV19RegistrarFalloEncolado_(error); }
+  }
 
   return {
 
@@ -854,7 +864,11 @@ function apiWebCambiarEstadoTareaInternoV18_(
   }
 
   try {
-    return tareaCambiarEstadoContextoV18_(ctx, entrada);
+    const resultado = tareaCambiarEstadoContextoV18_(ctx, entrada);
+    (ctx._notificacionV19DespuesCommit || []).forEach(transicion => {
+      notificacionV19EncolarBloqueoCriticoSeguro_(ctx, transicion);
+    });
+    return resultado;
   } finally {
     perfV18AdjuntarMetricasDB_(ctx);
   }

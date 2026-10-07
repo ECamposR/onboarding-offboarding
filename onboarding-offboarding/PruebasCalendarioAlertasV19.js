@@ -4,7 +4,7 @@ function pruebaCalendarioAlertasV19Pura() {
   const schema = {
     Operaciones: DB.Operaciones, DiasNoLaborales: DB.DiasNoLaborales,
     Configuracion: DB.Configuracion, Movimientos: DB.Movimientos,
-    Tareas: DB.Tareas, Plantillas: DB.Plantillas, Accesos: DB.Accesos, Alertas: DB.Alertas,
+    Tareas: DB.Tareas, Plantillas: DB.Plantillas, Accesos: DB.Accesos, Alertas: DB.Alertas, Notificaciones: DB.Notificaciones,
     EventosNotificacion: DB.EventosNotificacion, ReglasNotificacion: DB.ReglasNotificacion
   };
   const matrix = (name, objects) => [schema[name], ...objects.map(o => schema[name].map(c => o[c] == null ? '' : o[c]))];
@@ -22,7 +22,7 @@ function pruebaCalendarioAlertasV19Pura() {
       { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRUEBA' }
     ]), Movimientos: matrix('Movimientos', []), Tareas: matrix('Tareas', []),
     Plantillas: matrix('Plantillas', []), Accesos: matrix('Accesos', []), Alertas: matrix('Alertas', []),
-    EventosNotificacion: matrix('EventosNotificacion', []), ReglasNotificacion: matrix('ReglasNotificacion', [])
+    EventosNotificacion: matrix('EventosNotificacion', []), ReglasNotificacion: matrix('ReglasNotificacion', []), Notificaciones: matrix('Notificaciones', [])
   };
   const sheets = Object.fromEntries(Object.entries(state).map(([n, rows]) => [n, ctxPruebaHojaDBV18_(rows)]));
   const ctx = ctxCrearV18_({ esquemas: schema, spreadsheetFactory: () => ({ getSheetByName: n => sheets[n] || null }) });

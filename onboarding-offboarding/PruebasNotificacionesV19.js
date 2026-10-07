@@ -3,7 +3,7 @@ function pruebaNotificacionesV19Pura() {
     Operaciones: DB.Operaciones, Audiencias: DB.Audiencias,
     MiembrosAudiencia: DB.MiembrosAudiencia, ReglasNotificacion: DB.ReglasNotificacion,
     EventosNotificacion: DB.EventosNotificacion, Configuracion: DB.Configuracion,
-    Movimientos: DB.Movimientos, Tareas: DB.Tareas, Personas: DB.Personas,
+    Movimientos: DB.Movimientos, Tareas: DB.Tareas, Personas: DB.Personas, Alertas: DB.Alertas,
     Notificaciones: DB.Notificaciones
   };
   const data = {
@@ -22,9 +22,9 @@ function pruebaNotificacionesV19Pura() {
       ['R4', 'ALTA_CREADA', 'AUDIENCIA', 'NOPE', '', 'EMAIL', true, '', '', ''],
       ['R5', 'ALTA_CREADA', 'AUDIENCIA', 'A-IT', 'SV-SA', 'CHAT', true, '', '', ''],
       ['R6', 'ALTA_CREADA', 'AUDIENCIA', 'A-IT', 'SV-SA', 'EMAIL', false, '', '', '']],
-    EventosNotificacion: [schema.EventosNotificacion],
+    EventosNotificacion: [schema.EventosNotificacion], Alertas: [schema.Alertas],
     Notificaciones: [schema.Notificaciones],
-    Configuracion: [schema.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['NOTIFICACIONES_V19_MODO', 'PRUEBA', ''], ['NOTIFICACIONES_V19_EMAIL_PRUEBA', 'qa@example.test', '']],
+    Configuracion: [schema.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['NOTIFICACIONES_V19_MODO', 'PRUEBA', ''], ['NOTIFICACIONES_V19_EMAIL_PRUEBA', 'qa@example.test', ''], ['NOTIFICACIONES_V19_DESDE', '2000-01-01T00:00:00Z', '']],
     Movimientos: [schema.Movimientos, ['MOV1', 'C1', 'P1', 'ONBOARDING', 'SV-SS', '', '', '', 'jefe@example.test', 'rrhh@example.test', 'it@example.test', '', '', '', '', '', '', '']],
     Tareas: [schema.Tareas, ['T1', 'MOV1', '', '', '', '', '', '', 'IT', 'it@example.test', true, false, '', 'PENDIENTE', '', '', '', '', '', '']],
     Personas: [schema.Personas, ['P1', 'Persona Prueba', '', 'PREINGRESO']]
@@ -74,7 +74,137 @@ function pruebaNotificacionesV19Pura() {
   pruebaVerificacionInstalacionV19_(afirmar);
   pruebaInstaladorNotificacionesV19_(afirmar);
   pruebaMigracionSchemaNotificacionesV19_(afirmar);
+  pruebaOrquestacionNotificacionesV19_(afirmar);
   return { ok: true };
+}
+
+function pruebaOrquestacionNotificacionesV19_(afirmar) {
+  const tablas = ['Operaciones', 'Personas', 'Movimientos', 'Tareas', 'Accesos', 'Auditoria', 'Alertas', 'DiasNoLaborales', 'Configuracion', 'Audiencias', 'MiembrosAudiencia', 'ReglasNotificacion', 'EventosNotificacion', 'Notificaciones'];
+  const esquemas = Object.fromEntries(tablas.map(t => [t, DB[t]]));
+  const matrix = (tabla, rows) => [DB[tabla], ...rows.map(o => DB[tabla].map(k => o[k] == null ? '' : o[k]))];
+  const state = {
+    Operaciones: matrix('Operaciones', [{ operacion_id: 'SV-SS', zona_horaria: 'UTC', nombre: 'San Salvador', activa: true }]),
+    Personas: matrix('Personas', [{ persona_id: 'P1', nombre_completo: 'Nombre Seguro', estado_laboral: 'ACTIVO' }]),
+    Movimientos: matrix('Movimientos', [{ movimiento_id: 'M1', codigo: 'C1', persona_id: 'P1', tipo: 'ONBOARDING', operacion_id: 'SV-SS', fecha_efectiva: '2020-01-01', estado: 'ESPERANDO_CREDENCIALES' }]),
+    Tareas: matrix('Tareas', []), Accesos: matrix('Accesos', []), Auditoria: matrix('Auditoria', []),
+    Alertas: matrix('Alertas', []), DiasNoLaborales: matrix('DiasNoLaborales', []),
+    Configuracion: matrix('Configuracion', [
+      { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: 'SI' }, { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRUEBA' },
+      { clave: 'NOTIFICACIONES_V19_EMAIL_PRUEBA', valor: 'qa@example.test' }, { clave: 'NOTIFICACIONES_V19_DESDE', valor: '2000-01-01T00:00:00Z' },
+      { clave: 'ALERTAS_V19_ACTIVAS', valor: 'SI' }, { clave: 'ALERTA_ALTA_ACCESOS_DIAS_HABILES', valor: 2 }, { clave: 'ALERTA_BAJA_ACCESOS_DIAS_HABILES', valor: 1 }
+    ]),
+    Audiencias: matrix('Audiencias', [{ audiencia_id: 'AUD-IT', codigo: 'IT', nombre: 'IT', activo: true }]),
+    MiembrosAudiencia: matrix('MiembrosAudiencia', [{ miembro_id: 'MI-IT', audiencia_id: 'AUD-IT', nombre: 'IT', email: 'real@example.test', alcance_tipo: 'GLOBAL', activo: true }]),
+    ReglasNotificacion: matrix('ReglasNotificacion', [
+      { regla_id: 'R-ALTA', evento_codigo: 'ALTA_CREADA', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'AUD-IT', canal: 'EMAIL', activo: true },
+      { regla_id: 'R-ALERTA', evento_codigo: 'ALTA_PROXIMA_ACCESOS_PENDIENTES', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'AUD-IT', canal: 'EMAIL', activo: true }
+    ]),
+    EventosNotificacion: matrix('EventosNotificacion', []), Notificaciones: matrix('Notificaciones', [])
+  };
+  const sheets = Object.fromEntries(Object.entries(state).map(([n, m]) => [n, ctxPruebaHojaDBV18_(m)]));
+  const ctx = ctxCrearV18_({ esquemas, spreadsheetFactory: () => ({ getSheetByName: n => sheets[n] || null }) });
+  const insert = (t, rows) => notificacionV19InsertarFilasV18_Test_(ctx, t, rows);
+  const oldWorker = procesarNotificacionesPendientesV19_;
+  let workerCalled = 0;
+  procesarNotificacionesPendientesV19_ = opts => { workerCalled++; if (opts.permitir_pruebas !== false) throw new Error('automatic cycle must exclude test origins'); return { enviados: 0 }; };
+  try {
+    const business = notificacionV19CrearEvento_(ctx, { evento_codigo: 'ALTA_CREADA', movimiento_id: 'M1', operacion_id: 'SV-SS', datos_json: {}, dedupe_key: 'NEGOCIO:ALTA:M1', origen: 'NEGOCIO' });
+    insert('EventosNotificacion', [
+      { evento_id: 'EV-LEGACY', evento_codigo: 'ALTA_CREADA', movimiento_id: 'M1', operacion_id: 'SV-SS', datos_json: '{}', dedupe_key: 'LEGACY:ALTA', estado: 'PENDIENTE', intentos: 0, creado_en: new Date(), origen: '' },
+      { evento_id: 'EV-OLD', evento_codigo: 'ALTA_CREADA', movimiento_id: 'M1', operacion_id: 'SV-SS', datos_json: '{}', dedupe_key: 'OLD:ALTA', estado: 'PENDIENTE', intentos: 0, creado_en: new Date('1990-01-01T00:00:00Z'), origen: 'NEGOCIO' }
+    ]);
+    const sintetico = notificacionV19CrearEvento_(ctx, { evento_codigo: 'ALTA_CREADA', movimiento_id: 'M1', operacion_id: 'SV-SS', datos_json: {}, dedupe_key: 'PRUEBA:ALTA', origen: 'PRUEBA' });
+    const ciclo = procesarCicloNotificacionesV19({ ctx });
+    afirmar(ciclo.materializados === 1 && workerCalled === 1 && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', business.evento.evento_id).estado === 'PROCESADO', 'ciclo procesa evento NEGOCIO posterior al corte');
+    afirmar(notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', 'EV-LEGACY').estado === 'PENDIENTE' && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', 'EV-OLD').estado === 'PENDIENTE' && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', sintetico.evento.evento_id).estado === 'PENDIENTE', 'legacy, anteriores al corte y PRUEBA quedan excluidos sin borrarse');
+    afirmar(ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === business.evento.evento_id).length === 1 && ctxLeerTablaV18_(ctx, 'Notificaciones').every(n => n.destinatario === 'qa@example.test'), 'modo PRUEBA crea únicamente una entrega controlada');
+    const manualEvent = notificacionV19CrearEvento_(ctx, { evento_codigo: 'ALTA_CREADA', movimiento_id: 'M1', operacion_id: 'SV-SS', datos_json: {}, dedupe_key: 'NEGOCIO:ALTA:MANUAL', origen: 'NEGOCIO' });
+    const manualMaterializado = materializarEventosPendientesManualV19({ ctx });
+    afirmar(manualMaterializado.materializados === 1 && !manualMaterializado.worker_ejecutado && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', manualEvent.evento.evento_id).estado === 'PROCESADO', 'entrypoint manual materializa sin invocar worker');
+    afirmar(ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === manualEvent.evento.evento_id).every(n => n.destinatario === 'qa@example.test'), 'materialización manual en PRUEBA solo crea entrega al email controlado');
+    ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === manualEvent.evento.evento_id).forEach(n => notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', n.notificacion_id, { estado: 'ENVIADA' }));
+
+    const originals = { ctxCrearV18_, perf: perfV18Ejecutar_, attach: perfV18AdjuntarMetricasDB_, profile: authPerfilContextoV18_, createOnboarding: apiCrearOnboardingContextoV18_, createOffboarding: apiCrearOffboarding, detailOffboarding: apiDetalleOffboarding, taskChange: tareaCambiarEstadoContextoV18_, createEvent: notificacionV19CrearEvento_ };
+    ctxCrearV18_ = () => ctx;
+    perfV18Ejecutar_ = (_name, fn) => fn(null);
+    perfV18AdjuntarMetricasDB_ = () => {};
+    authPerfilContextoV18_ = () => ({ email: 'operator@example.test' });
+    apiCrearOnboardingContextoV18_ = (_ctx, _input) => {
+      insert('Movimientos', [{ movimiento_id: 'M-WEB-ON', codigo: 'C-WEB-ON', persona_id: 'P1', tipo: 'ONBOARDING', operacion_id: 'SV-SS', fecha_efectiva: '2020-01-01', estado: 'NUEVO' }]);
+      return { ok: true, creado: { movimiento_id: 'M-WEB-ON', codigo: 'C-WEB-ON' }, detalle: {}, dashboard_patch: {} };
+    };
+    apiCrearOffboarding = () => {
+      insert('Movimientos', [{ movimiento_id: 'M-WEB-OFF', codigo: 'C-WEB-OFF', persona_id: 'P1', tipo: 'OFFBOARDING', operacion_id: 'SV-SS', fecha_efectiva: '2020-01-01', estado: 'EN_BAJA' }]);
+      return { ok: true, movimiento_id: 'M-WEB-OFF' };
+    };
+    apiDetalleOffboarding = id => ({ movimiento_id: id });
+    tareaCambiarEstadoContextoV18_ = (_ctx, _input) => {
+      ctx._notificacionV19DespuesCommit = [{ movimiento_id: 'M-WEB-ON', tarea_id: 'T-CRIT', tarea_codigo: 'ON-014', transicion_id: 'AUD-CRIT-1' }];
+      return { ok: true, delta: { tarea: { tarea_id: 'T-CRIT', estado: 'BLOQUEADA' } } };
+    };
+    try {
+      const altaWeb = apiWebCrearOnboarding({ operacion_id: 'SV-SS' });
+      const bajaWeb = apiWebCrearOffboarding({ operacion_id: 'SV-SS' });
+      const bloqueadaWeb = apiWebCambiarEstadoTarea({ tarea_id: 'T-CRIT', estado: 'BLOQUEADA' });
+      afirmar(altaWeb.ok && bajaWeb.ok && bloqueadaWeb.ok, 'endpoints conservan su respuesta de negocio al encolar');
+      afirmar(ctxLeerTablaV18_(ctx, 'EventosNotificacion').some(e => e.dedupe_key === 'NEGOCIO:ALTA:M-WEB-ON' && e.origen === 'NEGOCIO') && ctxLeerTablaV18_(ctx, 'EventosNotificacion').some(e => e.dedupe_key === 'NEGOCIO:BAJA:M-WEB-OFF' && e.origen === 'NEGOCIO') && ctxLeerTablaV18_(ctx, 'EventosNotificacion').some(e => e.dedupe_key === 'NEGOCIO:BLOQUEO:AUD-CRIT-1' && e.evento_codigo === 'MOVIMIENTO_BLOQUEADO_CRITICO'), 'alta, baja y transición crítica encolan después del commit');
+      notificacionV19CrearEvento_ = () => { throw new Error('mock enqueue failure'); };
+      const altaConFalloOutbox = apiWebCrearOnboarding({ operacion_id: 'SV-SS' });
+      afirmar(altaConFalloOutbox.ok, 'fallo al encolar después del commit no cambia éxito de negocio');
+    } finally {
+      ctxCrearV18_ = originals.ctxCrearV18_; perfV18Ejecutar_ = originals.perf; perfV18AdjuntarMetricasDB_ = originals.attach; authPerfilContextoV18_ = originals.profile; apiCrearOnboardingContextoV18_ = originals.createOnboarding; apiCrearOffboarding = originals.createOffboarding; apiDetalleOffboarding = originals.detailOffboarding; tareaCambiarEstadoContextoV18_ = originals.taskChange; notificacionV19CrearEvento_ = originals.createEvent;
+    }
+
+    insert('Movimientos', [{ movimiento_id: 'M-REC', codigo: 'C-REC', persona_id: 'P1', tipo: 'ONBOARDING', operacion_id: 'SV-SS', fecha_efectiva: '2020-01-01', estado: 'NUEVO' }]);
+    insert('Auditoria', [{ evento_id: 'AUD-REC', fecha_hora: new Date(), usuario: 'operator', entidad: 'MOVIMIENTO', entidad_id: 'M-REC', accion: 'CREAR_ONBOARDING', valor_anterior: '', valor_nuevo: '', motivo: '' }]);
+    afirmar(reconciliarEventosNegocioV19_({ ctx }).faltantes === 1, 'reconciliación detecta evento de alta faltante desde Auditoria');
+    afirmar(reconciliarEventosNegocioV19_({ ctx, aplicar: true }).encolados === 1, 'reconciliación aplica solo la transición auditada');
+    afirmar(reconciliarEventosNegocioV19_({ ctx }).faltantes === 0 && ctxLeerTablaV18_(ctx, 'EventosNotificacion').filter(e => e.dedupe_key === 'NEGOCIO:ALTA:M-REC').length === 1, 'reconciliación es idempotente');
+
+    const alertaResuelta = { alerta_id: 'A-RES', tipo_alerta: 'ALTA_PROXIMA_ACCESOS_PENDIENTES', movimiento_id: 'M1', operacion_id: 'SV-SS', condition_key: 'ALTA_PROXIMA_ACCESOS_PENDIENTES:M1:2020-01-01', estado: 'RESUELTA', evento_id: 'EV-RES' };
+    insert('Alertas', [alertaResuelta]);
+    const eventResolved = notificacionV19CrearEvento_(ctx, { evento_codigo: alertaResuelta.tipo_alerta, movimiento_id: 'M1', operacion_id: 'SV-SS', alerta_id: alertaResuelta.alerta_id, datos_json: { accesos_pendientes_count: 1 }, dedupe_key: 'ALERTA:A-RES', origen: 'ALERTA' });
+    const discardResolved = notificacionV19MaterializarEvento_(ctx, eventResolved.evento.evento_id);
+    afirmar(discardResolved.descartado && ctxLeerTablaV18_(ctx, 'Notificaciones').every(n => n.evento_id !== eventResolved.evento.evento_id) && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventResolved.evento.evento_id).estado === 'DESCARTADO', 'evento de alerta RESUELTA se descarta sin entregas');
+
+    const movement = { movimiento_id: 'M-DELIVERY', codigo: 'C-DEL', persona_id: 'P1', tipo: 'ONBOARDING', operacion_id: 'SV-SS', fecha_efectiva: '2020-01-01', estado: 'ESPERANDO_CREDENCIALES' };
+    const task = { tarea_id: 'T-DEL', movimiento_id: 'M-DELIVERY', codigo_catalogo: 'ON-005-CORREO', categoria: 'CREDENCIALES', obligatoria: true, estado: 'PENDIENTE', fecha_limite: '2020-01-01' };
+    insert('Movimientos', [movement]); insert('Tareas', [task]);
+    const openAlert = { alerta_id: 'A-DEL', tipo_alerta: 'ALTA_PROXIMA_ACCESOS_PENDIENTES', movimiento_id: 'M-DELIVERY', operacion_id: 'SV-SS', condition_key: 'ALTA_PROXIMA_ACCESOS_PENDIENTES:M-DELIVERY:2020-01-01', fecha_objetivo: '2020-01-01', estado: 'ABIERTA', evento_id: '' };
+    insert('Alertas', [openAlert]);
+    const eventOpen = notificacionV19CrearEvento_(ctx, { evento_codigo: openAlert.tipo_alerta, movimiento_id: 'M-DELIVERY', operacion_id: 'SV-SS', alerta_id: 'A-DEL', datos_json: { accesos_pendientes_count: 1 }, dedupe_key: 'ALERTA:A-DEL', origen: 'ALERTA' });
+    notificacionV19ActualizarFila_(ctx, 'Alertas', 'alerta_id', 'A-DEL', { evento_id: eventOpen.evento.evento_id });
+    afirmar(notificacionV19MaterializarEvento_(ctx, eventOpen.evento.evento_id).creadas === 1, 'alerta vigente materializa entrega controlada');
+    notificacionV19ActualizarFila_(ctx, 'Tareas', 'tarea_id', 'T-DEL', { estado: 'COMPLETADA' });
+    ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === business.evento.evento_id).forEach(n => notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', n.notificacion_id, { estado: 'ENVIADA' }));
+    let sends = 0;
+    procesarNotificacionesPendientesV19_ = oldWorker;
+    const worker = procesarNotificacionesPendientesV19_({ ctx, enviarEmail: () => { sends++; } });
+    afirmar(worker.enviados === 0 && sends === 0 && ctxLeerTablaV18_(ctx, 'Notificaciones').find(n => n.evento_id === eventOpen.evento.evento_id).estado === 'DESCARTADA', 'condición resuelta tras materializar descarta entrega antes del envío ' + JSON.stringify({ worker, estado: ctxLeerTablaV18_(ctx, 'Notificaciones').find(n => n.evento_id === eventOpen.evento.evento_id).estado, alerta: notificacionV19PorId_(ctx, 'Alertas', 'alerta_id', 'A-DEL').estado }));
+    afirmar(notificacionV19PorId_(ctx, 'Alertas', 'alerta_id', 'A-DEL').estado === 'RESUELTA' && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventOpen.evento.evento_id).estado === 'DESCARTADO', 'worker reconcilia alerta y conserva descarte auditable');
+  } finally { procesarNotificacionesPendientesV19_ = oldWorker; }
+
+  const originalScriptApp = typeof ScriptApp === 'undefined' ? null : ScriptApp;
+  const triggers = [{ getHandlerFunction: () => 'handlerAjeno' }];
+  const mockScriptApp = {
+    getProjectTriggers: () => triggers.slice(),
+    deleteTrigger: t => { const i = triggers.indexOf(t); if (i >= 0) triggers.splice(i, 1); },
+    newTrigger: handler => {
+      const spec = { handler, every: null, hour: null, timezone: null };
+      const builder = { timeBased() { return this; }, everyMinutes(n) { spec.every = n; return this; }, atHour(h) { spec.hour = h; return this; }, everyDays(n) { spec.days = n; return this; }, inTimezone(z) { spec.timezone = z; return this; }, create() { const t = { spec, getHandlerFunction: () => spec.handler }; triggers.push(t); return t; } };
+      return builder;
+    }
+  };
+  globalThis.ScriptApp = mockScriptApp;
+  try {
+    afirmar(instalarTriggersNotificacionesV19().completo && instalarTriggersNotificacionesV19().completo && triggers.length === 3, 'instalación de triggers idempotente y preserva ajenos');
+    afirmar(verificarTriggersNotificacionesV19().por_handler[NOTIFICACION_V19_TRIGGER_CICLO] === 1 && triggers.find(t => t.spec && t.spec.handler === NOTIFICACION_V19_TRIGGER_CICLO).spec.every === 5 && triggers.find(t => t.spec && t.spec.handler === NOTIFICACION_V19_TRIGGER_ALERTAS).spec.timezone === 'America/El_Salvador', 'verificación reconoce calendario de 5 minutos y 7 a. m.');
+    afirmar(desinstalarTriggersNotificacionesV19().eliminados === 2 && triggers.length === 1 && triggers[0].getHandlerFunction() === 'handlerAjeno', 'desinstalación elimina solo triggers V1.9');
+  } finally { if (originalScriptApp == null) delete globalThis.ScriptApp; else globalThis.ScriptApp = originalScriptApp; }
+}
+
+function notificacionV19InsertarFilasV18_Test_(ctx, tabla, filas) {
+  notificacionV19InsertarFilasLogicas_(ctx, tabla, filas);
 }
 
 function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
@@ -146,6 +276,15 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     afirmar(verifier.length === 0 && verificarDestinoEstrictamente_(ss) === undefined, 'schema actualizado pasa verificación estricta');
     const validacionFinal = verificarInstalacion();
     afirmar(validacionFinal.every(linea => !linea.includes(': ERROR')), 'verificarInstalacion reconoce la instalación migrada');
+
+    const eventoLegacy = makeSpreadsheet('EventosNotificacion', INSTALADOR_EVENTOS_V19_C_, [[
+      'EV-OLD', 'ALTA_CREADA', 'MOV-OLD', 'SV-SS', '', '', '{}', 'OLD-DEDUP', 'PENDIENTE', 0, new Date('2020-01-01T00:00:00Z'), '', ''
+    ]]);
+    runInstall(eventoLegacy);
+    afirmar(JSON.stringify(instaladorLeerEncabezados_(eventoLegacy.getSheetByName('EventosNotificacion'))) === JSON.stringify(DB.EventosNotificacion), 'instalador migra schema V1.9-C conocido agregando origen');
+    afirmar(eventoLegacy.getSheetByName('EventosNotificacion').getRange(2, 1, 1, DB.EventosNotificacion.length).getValues()[0][0] === 'EV-OLD' && eventoLegacy.getSheetByName('EventosNotificacion').getRange(2, DB.EventosNotificacion.length, 1, 1).getValues()[0][0] === '', 'migración conserva eventos legacy con origen vacío no elegible');
+    runInstall(eventoLegacy);
+    afirmar(verificarDestinoEstrictamente_(eventoLegacy) === undefined, 'segunda instalación reconoce schema de eventos actual');
 
     // Filas físicas/validadas con checkbox FALSE no constituyen entregas.
     const blanks = Array.from({ length: 400 }, () => ['', '', '', '', false, '', '', '', '', '']);
@@ -245,10 +384,12 @@ function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
   const config = (clave, valor) => notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', clave, { valor });
   const crear = (codigo, suffix, datos) => notificacionV19CrearEvento_(ctx, {
     evento_codigo: codigo, movimiento_id: 'MOV1', operacion_id: 'SV-SS',
-    tarea_id: '', dedupe_key: codigo + ':' + suffix, datos_json: datos || {}
+    tarea_id: '', dedupe_key: codigo + ':' + suffix, datos_json: datos || {},
+    origen: ctxLeerTablaV18_(ctx, 'Configuracion').find(r => r.clave === 'NOTIFICACIONES_V19_MODO')?.valor === 'PRUEBA' ? 'PRUEBA' : 'NEGOCIO'
   });
   config('NOTIFICACIONES_V19_ACTIVAS', 'SI');
   config('NOTIFICACIONES_V19_MODO', 'PRODUCCION');
+  config('NOTIFICACIONES_V19_DESDE', '2000-01-01T00:00:00Z');
   const eventResult = crear('ALTA_CREADA', 'PIPE');
   const materializado = notificacionV19MaterializarEvento_(ctx, eventResult.evento);
   afirmar(materializado.ok && materializado.creadas === 8 && materializado.destinatarios_resueltos === 8, 'producción materializa ocho entregas deduplicadas');
@@ -266,7 +407,7 @@ function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
 
   config('NOTIFICACIONES_V19_MODO', 'PRUEBA');
   const testEvent = crear('MOVIMIENTO_CANCELADO', 'TEST');
-  const testMaterializado = notificacionV19MaterializarEvento_(ctx, testEvent.evento);
+  const testMaterializado = notificacionV19MaterializarEvento_(ctx, testEvent.evento, { permitir_prueba_manual: true });
   const testDelivery = ctxLeerTablaV18_(ctx, 'Notificaciones').find(n => n.evento_id === testEvent.evento.evento_id);
   afirmar(testMaterializado.ok && testMaterializado.destinatarios_resueltos === 8 && ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === testEvent.evento.evento_id).length === 1 && testDelivery.destinatario === 'qa@example.test', 'PRUEBA reduce ocho destinatarios a una entrega controlada');
   const realHold = notificacionV19CrearEntregaObjeto_(testEvent.evento, 'real@example.test', 'PRODUCCION');
@@ -279,12 +420,12 @@ function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
   afirmar(manual.modo === 'PRUEBA' && manual.entregas_creadas === 1 && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', manual.evento_id).movimiento_id.startsWith('PRUEBA-V19-'), 'función manual solo materializa evento sintético de prueba');
 
   const eventNoRecipient = crear('BAJA_CREADA', 'SIN_DEST');
-  const sinDest = notificacionV19MaterializarEvento_(ctx, eventNoRecipient.evento);
+  const sinDest = notificacionV19MaterializarEvento_(ctx, eventNoRecipient.evento, { permitir_prueba_manual: true });
   afirmar(sinDest.ok && sinDest.creadas === 0 && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventNoRecipient.evento.evento_id).estado === 'PROCESADO', 'evento sin destinatarios se procesa sin entrega');
 
   config('NOTIFICACIONES_V19_EMAIL_PRUEBA', '');
   const eventBadConfig = crear('ALTA_CREADA', 'CFG_BAD');
-  const badConfig = notificacionV19MaterializarEvento_(ctx, eventBadConfig.evento);
+  const badConfig = notificacionV19MaterializarEvento_(ctx, eventBadConfig.evento, { permitir_prueba_manual: true });
   afirmar(!badConfig.ok && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventBadConfig.evento.evento_id).estado === 'ERROR', 'configuración PRUEBA sin email deja evento ERROR');
   config('NOTIFICACIONES_V19_EMAIL_PRUEBA', 'qa@example.test');
   config('NOTIFICACIONES_V19_MODO', 'PRODUCCION');
@@ -359,11 +500,11 @@ function pruebaFilasLogicasNotificacionesV19_(afirmar) {
 
   const schema = { Notificaciones: DB.Notificaciones, EventosNotificacion: DB.EventosNotificacion, Configuracion: DB.Configuracion, Operaciones: DB.Operaciones, Movimientos: DB.Movimientos, Personas: DB.Personas };
   const notifMatrix = [schema.Notificaciones, ['N1', 'E1', 'MOV1', 'ALTA_CREADA', 'qa@example.test', 'EMAIL', 'PRODUCCION', 'PENDIENTE', 0, new Date(), '', '', 'K', ''], ...Array.from({ length: 997 }, () => ['', '', '', '', '', '', '', false, '', '', '', '', '', ''])];
-  const eventMatrix = [schema.EventosNotificacion, ['E1', 'ALTA_CREADA', 'MOV1', 'SV-SS', '', '', '{}', 'D1', 'PENDIENTE', 0, new Date(), '', ''], ...Array.from({ length: 997 }, () => ['', '', '', '', '', '', '', '', '', false, '', '', ''])];
+  const eventMatrix = [schema.EventosNotificacion, ['E1', 'ALTA_CREADA', 'MOV1', 'SV-SS', '', '', '{}', 'D1', 'PROCESADO', 0, new Date(), new Date(), '', 'NEGOCIO'], ...Array.from({ length: 997 }, () => ['', '', '', '', '', '', '', '', '', false, '', '', '', ''])];
   const matrices = {
     Notificaciones: notifMatrix,
     EventosNotificacion: eventMatrix,
-    Configuracion: [schema.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'SI', ''], ['NOTIFICACIONES_V19_MODO', 'PRODUCCION', ''], ['NOTIFICACIONES_V19_EMAIL_PRUEBA', '', '']],
+    Configuracion: [schema.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'SI', ''], ['NOTIFICACIONES_V19_MODO', 'PRODUCCION', ''], ['NOTIFICACIONES_V19_EMAIL_PRUEBA', '', ''], ['NOTIFICACIONES_V19_DESDE', '2000-01-01T00:00:00Z', '']],
     Operaciones: [schema.Operaciones, ['SV-SS', 'SV', 'San Salvador', 'UTC', true]],
     Movimientos: [schema.Movimientos, ['MOV1', 'C1', 'P1', 'ONBOARDING', 'SV-SS', '', '', '', '', '', '', '', '', '', '', '', '', '']],
     Personas: [schema.Personas, ['P1', 'Test', '', 'ACTIVO']]

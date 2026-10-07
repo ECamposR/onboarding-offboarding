@@ -316,6 +316,7 @@ function alertasV19Evaluar_(ctx, opciones) {
         evento_codigo: actual.tipo_alerta, movimiento_id: actual.movimiento_id,
         operacion_id: actual.operacion_id, tarea_id: actual.tarea_id,
         alerta_id: actual.alerta_id, dedupe_key: 'ALERTA:' + actual.alerta_id,
+        origen: opts.origen_evento === 'ALERTA' ? 'ALERTA' : 'PRUEBA',
         datos_json: condicion.data
       });
       notificacionV19ActualizarFila_(ctx, 'Alertas', 'alerta_id', actual.alerta_id, { evento_id: result.evento.evento_id });
@@ -329,7 +330,7 @@ function alertasV19Evaluar_(ctx, opciones) {
 }
 
 function evaluarAlertasManualV19() {
-  return alertasV19Evaluar_(ctxCrearV18_());
+  return alertasV19Evaluar_(ctxCrearV18_(), { origen_evento: 'PRUEBA' });
 }
 
 function alertasV19MovimientoPrueba_(ctx) {
@@ -356,9 +357,13 @@ function evaluarAlertasMovimientoPruebaV19() {
   if (config.ALERTAS_V19_ACTIVAS !== 'SI') throw new Error('Para evaluar alertas reales, ALERTAS_V19_ACTIVAS debe ser SI.');
   if (config.NOTIFICACIONES_V19_ACTIVAS !== 'NO') throw new Error('Por seguridad, NOTIFICACIONES_V19_ACTIVAS debe permanecer en NO.');
   if (config.NOTIFICACIONES_V19_MODO !== 'PRUEBA') throw new Error('Por seguridad, NOTIFICACIONES_V19_MODO debe ser PRUEBA.');
-  const resultado = alertasV19Evaluar_(ctx, { movimiento_id: movimientoId });
+  const resultado = alertasV19Evaluar_(ctx, { movimiento_id: movimientoId, origen_evento: 'PRUEBA' });
   Logger.log(JSON.stringify(resultado, null, 2));
   return resultado;
+}
+
+function evaluarAlertasProgramadasV19() {
+  return alertasV19Evaluar_(ctxCrearV18_(), { origen_evento: 'ALERTA' });
 }
 
 function diagnosticarCalendarioManualV19() {
@@ -401,6 +406,8 @@ function diagnosticarCalendarioV19_(ctx) {
 function diagnosticarAlertasV19_(ctx) {
   const config = alertaV19Configuracion_(ctx);
   const rows = ctxLeerTablaV18_(ctx, 'Alertas');
+  const eventos = ctxLeerTablaV18_(ctx, 'EventosNotificacion');
+  const entregas = ctxLeerTablaV18_(ctx, 'Notificaciones');
   const porTipo = Object.fromEntries(ALERTA_V19_TIPOS.map(t => [t, { abiertas: 0, resueltas: 0 }]));
   let sinEvento = 0;
   const problemas = config.problemas.slice();
@@ -412,5 +419,9 @@ function diagnosticarAlertasV19_(ctx) {
     if (a.estado === 'ABIERTA' && openKeys.has(a.condition_key)) problemas.push('más de una alerta ABIERTA para condition_key');
     if (a.estado === 'ABIERTA') openKeys.add(a.condition_key);
   });
-  return { activas: config.activas, umbrales: { alta_accesos: config.alta, baja_accesos: config.baja }, alertas: { abiertas: rows.filter(a => a.estado === 'ABIERTA').length, resueltas: rows.filter(a => a.estado === 'RESUELTA').length, sin_evento: sinEvento }, por_tipo: porTipo, problemas };
+  const resueltasPendientes = rows.filter(a => a.estado === 'RESUELTA' && a.evento_id && (
+    eventos.some(e => e.evento_id === a.evento_id && e.estado === 'PENDIENTE') ||
+    entregas.some(n => n.evento_id === a.evento_id && ['PENDIENTE', 'ERROR'].includes(n.estado))
+  )).length;
+  return { activas: config.activas, umbrales: { alta_accesos: config.alta, baja_accesos: config.baja }, alertas: { abiertas: rows.filter(a => a.estado === 'ABIERTA').length, resueltas: rows.filter(a => a.estado === 'RESUELTA').length, sin_evento: sinEvento, resueltas_pendientes: resueltasPendientes }, por_tipo: porTipo, problemas };
 }

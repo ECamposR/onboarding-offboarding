@@ -9,7 +9,8 @@ const NOTIFICACION_V19_DESTINATARIOS = Object.freeze([
   'AUDIENCIA', 'RESPONSABLE_MOVIMIENTO', 'RESPONSABLE_OPERATIVO',
   'RESPONSABLE_TAREA', 'RESPONSABLE_ACCESOS', 'RESPONSABLE_DESACTIVACION'
 ]);
-const NOTIFICACION_V19_ESTADOS_EVENTO = Object.freeze(['PENDIENTE', 'PROCESANDO', 'PROCESADO', 'ERROR']);
+const NOTIFICACION_V19_ESTADOS_EVENTO = Object.freeze(['PENDIENTE', 'PROCESANDO', 'PROCESADO', 'ERROR', 'DESCARTADO']);
+const NOTIFICACION_V19_ORIGENES = Object.freeze(['NEGOCIO', 'ALERTA', 'PRUEBA']);
 const NOTIFICACION_V19_ESTADOS = Object.freeze(['PENDIENTE', 'ENVIANDO', 'ENVIADA', 'ERROR', 'INCIERTA', 'DESCARTADA']);
 const NOTIFICACION_V19_MAX_INTENTOS = 3;
 const NOTIFICACION_V19_MAX_LOTE = 20;
@@ -98,8 +99,10 @@ function notificacionV19ValidarEvento_(ctx, entrada) {
   });
   const dedupe = notificacionV19Texto_(entrada.dedupe_key);
   if (!dedupe) notificacionV19Error_('dedupe_key es obligatorio.');
+  const origen = notificacionV19Texto_(entrada.origen || 'PRUEBA').toUpperCase();
+  if (!NOTIFICACION_V19_ORIGENES.includes(origen)) notificacionV19Error_('origen de evento inválido.');
   if (entrada.estado && entrada.estado !== 'PENDIENTE') notificacionV19Error_('los eventos nuevos deben iniciar PENDIENTE.');
-  return { ...entrada, evento_codigo: codigo, movimiento_id: movimiento, operacion_id: operacion, tarea_id: notificacionV19Texto_(entrada.tarea_id), alerta_id: alerta, datos_json: JSON.stringify(datos), dedupe_key: dedupe, estado: 'PENDIENTE', intentos: 0 };
+  return { ...entrada, evento_codigo: codigo, movimiento_id: movimiento, operacion_id: operacion, tarea_id: notificacionV19Texto_(entrada.tarea_id), alerta_id: alerta, datos_json: JSON.stringify(datos), dedupe_key: dedupe, origen, estado: 'PENDIENTE', intentos: 0 };
 }
 
 function notificacionV19CrearEvento_(ctx, entrada) {
@@ -117,6 +120,46 @@ function notificacionV19CrearEvento_(ctx, entrada) {
     notificacionV19InsertarFilasLogicas_(ctx, 'EventosNotificacion', [evento]);
     return { creado: true, evento };
   } finally { lock.releaseLock(); }
+}
+
+function notificacionV19EncolarNegocioSeguro_(ctx, entrada) {
+  try {
+    const resultado = notificacionV19CrearEvento_(ctx, { ...entrada, origen: 'NEGOCIO' });
+    return { ok: true, creado: resultado.creado, evento_id: resultado.evento.evento_id };
+  } catch (error) {
+    Logger.log('Notificaciones V1.9: evento de negocio no encolado (' + notificacionV19SanitizarError_(error) + ').');
+    return { ok: false, error: notificacionV19SanitizarError_(error) };
+  }
+}
+
+function notificacionV19RegistrarFalloEncolado_(error) {
+  try { Logger.log('Notificaciones V1.9: evento no encolado tras commit (' + notificacionV19SanitizarError_(error) + ').'); } catch (_) {}
+}
+
+function notificacionV19EncolarMovimientoCreadoSeguro_(ctx, movimientoId, eventoCodigo) {
+  try {
+    ctxInvalidarTablaV18_(ctx, 'Movimientos');
+    const movimiento = notificacionV19PorId_(ctx, 'Movimientos', 'movimiento_id', movimientoId);
+    if (!movimiento) throw new Error('Movimiento no disponible para encolar evento.');
+    const dedupe = eventoCodigo === 'ALTA_CREADA' ? 'NEGOCIO:ALTA:' : 'NEGOCIO:BAJA:';
+    return notificacionV19EncolarNegocioSeguro_(ctx, {
+      evento_codigo: eventoCodigo, movimiento_id: movimiento.movimiento_id,
+      operacion_id: movimiento.operacion_id, datos_json: {}, dedupe_key: dedupe + movimiento.movimiento_id
+    });
+  } catch (error) { notificacionV19RegistrarFalloEncolado_(error); return { ok: false, error: notificacionV19SanitizarError_(error) }; }
+}
+
+function notificacionV19EncolarBloqueoCriticoSeguro_(ctx, transicion) {
+  try {
+    const movimiento = notificacionV19PorId_(ctx, 'Movimientos', 'movimiento_id', transicion.movimiento_id);
+    if (!movimiento || !transicion.tarea_id || !transicion.transicion_id) throw new Error('Transición crítica incompleta.');
+    return notificacionV19EncolarNegocioSeguro_(ctx, {
+      evento_codigo: 'MOVIMIENTO_BLOQUEADO_CRITICO', movimiento_id: movimiento.movimiento_id,
+      operacion_id: movimiento.operacion_id, tarea_id: transicion.tarea_id,
+      datos_json: { tarea_id: transicion.tarea_id, tarea_codigo: transicion.tarea_codigo || '' },
+      dedupe_key: 'NEGOCIO:BLOQUEO:' + transicion.transicion_id
+    });
+  } catch (error) { notificacionV19RegistrarFalloEncolado_(error); return { ok: false, error: notificacionV19SanitizarError_(error) }; }
 }
 
 function notificacionV19ResolverReglas_(ctx, evento) {
@@ -198,6 +241,7 @@ function diagnosticarNotificacionesV19_(ctx) {
   const config = ctxLeerTablaV18_(ctx, 'Configuracion');
   const valor = clave => config.find(r => r.clave === clave)?.valor;
   const modo = String(valor('NOTIFICACIONES_V19_MODO') || '').toUpperCase();
+  const corte = notificacionV19FechaDesde_(valor('NOTIFICACIONES_V19_DESDE'));
   const emailPrueba = notificacionV19Email_(String(valor('NOTIFICACIONES_V19_EMAIL_PRUEBA') || ''));
   const audiencias = ctxLeerTablaV18_(ctx, 'Audiencias');
   const miembros = ctxLeerTablaV18_(ctx, 'MiembrosAudiencia');
@@ -209,16 +253,22 @@ function diagnosticarNotificacionesV19_(ctx) {
   if (!['PRUEBA', 'PRODUCCION'].includes(modo)) problemas.push({ tipo: 'modo_invalido' });
   if (modo === 'PRUEBA' && !emailPrueba) problemas.push({ tipo: 'email_prueba_invalido_o_ausente' });
   const notificaciones = ctxLeerTablaV18_(ctx, 'Notificaciones');
+  const alertas = ctxLeerTablaV18_(ctx, 'Alertas');
+  const porOrigen = { NEGOCIO: 0, ALERTA: 0, PRUEBA: 0, LEGACY_SIN_ORIGEN: 0 };
+  eventos.forEach(e => { if (porOrigen[e.origen] !== undefined) porOrigen[e.origen]++; else porOrigen.LEGACY_SIN_ORIGEN++; });
+  const elegibles = eventos.filter(e => ['NEGOCIO', 'ALERTA'].includes(e.origen) && e.estado === 'PENDIENTE' && notificacionV19EventoDentroCorte_(e, valor('NOTIFICACIONES_V19_DESDE')));
   const ahora = Date.now();
   const enviandoAntiguas = notificaciones.filter(n => n.estado === 'ENVIANDO' && n.procesando_at && ahora - new Date(n.procesando_at).getTime() >= NOTIFICACION_V19_UMBRAL_INCIERTA_MS).length;
   const cuenta = estado => notificaciones.filter(n => n.estado === estado).length;
   return {
-    configuracion: { activas: String(valor('NOTIFICACIONES_V19_ACTIVAS') || 'NO').toUpperCase() === 'SI', modo, email_prueba_configurado: !!emailPrueba },
+    configuracion: { activas: String(valor('NOTIFICACIONES_V19_ACTIVAS') || 'NO').toUpperCase() === 'SI', modo, email_prueba_configurado: !!emailPrueba, corte_configurado: !!corte },
     audiencias: { total: audiencias.length, activas: audiencias.filter(a => notificacionV19Activo_(a.activo)).length },
     miembros: { total: miembros.length, activos: miembros.filter(m => notificacionV19Activo_(m.activo)).length, invalidos: problemas.filter(p => p.tipo === 'miembro_invalido').length },
     reglas: { total: reglas.length, activas: reglas.filter(r => notificacionV19Activo_(r.activo)).length, invalidas: problemas.filter(p => p.tipo === 'regla_invalida').length },
-    eventos: { pendientes: eventos.filter(e => e.estado === 'PENDIENTE').length, procesados: eventos.filter(e => e.estado === 'PROCESADO').length, error: eventos.filter(e => e.estado === 'ERROR').length },
+    eventos: { pendientes: eventos.filter(e => e.estado === 'PENDIENTE').length, pendientes_elegibles: elegibles.length, procesando: eventos.filter(e => e.estado === 'PROCESANDO').length, procesados: eventos.filter(e => e.estado === 'PROCESADO').length, descartados: eventos.filter(e => e.estado === 'DESCARTADO').length, error: eventos.filter(e => e.estado === 'ERROR').length, por_origen: porOrigen, historicos_excluidos: eventos.filter(e => e.estado === 'PENDIENTE' && (!['NEGOCIO', 'ALERTA'].includes(e.origen) || !notificacionV19EventoDentroCorte_(e, valor('NOTIFICACIONES_V19_DESDE')))).length },
+    alertas: { abiertas: alertas.filter(a => a.estado === 'ABIERTA').length, resueltas: alertas.filter(a => a.estado === 'RESUELTA').length, sin_evento: alertas.filter(a => a.estado === 'ABIERTA' && !a.evento_id).length, abiertas_evento_pendiente: alertas.filter(a => a.estado === 'ABIERTA' && a.evento_id && eventos.some(e => e.evento_id === a.evento_id && e.estado === 'PENDIENTE')).length, resueltas_pendientes: alertas.filter(a => a.estado === 'RESUELTA' && a.evento_id && (eventos.some(e => e.evento_id === a.evento_id && e.estado === 'PENDIENTE') || notificaciones.some(n => n.evento_id === a.evento_id && ['PENDIENTE', 'ERROR'].includes(n.estado)))).length },
     notificaciones: { pendientes: cuenta('PENDIENTE'), enviando: cuenta('ENVIANDO'), enviadas: cuenta('ENVIADA'), error: cuenta('ERROR'), inciertas: cuenta('INCIERTA'), descartadas: cuenta('DESCARTADA'), enviando_antiguas: enviandoAntiguas },
+    triggers: verificarTriggersNotificacionesV19(),
     problemas
   };
 }
@@ -245,8 +295,36 @@ function notificacionV19Config_(ctx) {
     activas: valor('NOTIFICACIONES_V19_ACTIVAS').toUpperCase() === 'SI',
     modo,
     emailPrueba,
+    desde: valor('NOTIFICACIONES_V19_DESDE'),
     problemas
   };
+}
+
+function notificacionV19FechaDesde_(valor) {
+  if (valor instanceof Date && !isNaN(valor.getTime())) return valor;
+  const texto = notificacionV19Texto_(valor);
+  if (!texto) return null;
+  const d = new Date(texto);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function notificacionV19EventoDentroCorte_(evento, desde) {
+  const corte = notificacionV19FechaDesde_(desde);
+  const creado = evento && (evento.creado_en instanceof Date ? evento.creado_en : new Date(evento && evento.creado_en));
+  return !!(corte && creado && !isNaN(creado.getTime()) && creado.getTime() >= corte.getTime());
+}
+
+function notificacionV19DescartarEvento_(ctx, eventoId, motivo) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return false;
+  try {
+    ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
+    const evento = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventoId);
+    if (!evento || evento.estado === 'DESCARTADO') return false;
+    return notificacionV19ActualizarFila_(ctx, 'EventosNotificacion', 'evento_id', eventoId, {
+      estado: 'DESCARTADO', ultimo_error: notificacionV19SanitizarError_(motivo || 'Evento no elegible para procesamiento.')
+    });
+  } finally { lock.releaseLock(); }
 }
 
 function notificacionV19ActualizarFila_(ctx, tabla, idColumna, id, cambios) {
@@ -258,6 +336,7 @@ function notificacionV19ActualizarFila_(ctx, tabla, idColumna, id, cambios) {
   const nueva = { ...filaActual, ...cambios };
   const valores = ctxCabecerasV18_(ctx, tabla).map(c => nueva[c] === undefined || nueva[c] === null ? '' : nueva[c]);
   ctxEscribirRangoV18_(ctx, tabla, registros[indice].rowNumber, 1, [valores]);
+  ctxInvalidarTablaV18_(ctx, tabla);
   return true;
 }
 
@@ -273,15 +352,38 @@ function notificacionV19InsertarFilasLogicas_(ctx, tabla, objetos) {
   const ultima = primera + valores.length - 1;
   ctxAsegurarFilasV18_(ctx, tabla, ultima);
   ctxEscribirRangoV18_(ctx, tabla, primera, 1, valores);
+  ctxInvalidarTablaV18_(ctx, tabla);
   return { firstRow: primera, lastRow: ultima };
 }
 
 function notificacionV19MaterializarEvento_(ctx, eventoEntrada, opciones) {
   notificacionV19RequerirContexto_(ctx);
-  const evento = typeof eventoEntrada === 'string'
+  let evento = typeof eventoEntrada === 'string'
     ? notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventoEntrada)
     : eventoEntrada;
   if (!evento || !evento.evento_id) return { ok: false, error: 'evento_inexistente', entregas: 0 };
+  ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
+  evento = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', evento.evento_id) || evento;
+  if (evento.estado === 'PROCESADO') return { ok: true, ya_materializado: true, entregas: ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === evento.evento_id).length };
+  const configInicial = notificacionV19Config_(ctx);
+  if (!evento.origen || !NOTIFICACION_V19_ORIGENES.includes(evento.origen)) {
+    notificacionV19DescartarEvento_(ctx, evento.evento_id, 'Evento legacy sin origen autorizado.');
+    return { ok: false, descartado: true, error: 'origen_legacy_no_elegible', entregas: 0 };
+  }
+  if (evento.origen === 'PRUEBA' && (configInicial.modo !== 'PRUEBA' || !(opciones && opciones.permitir_prueba_manual === true))) {
+    notificacionV19DescartarEvento_(ctx, evento.evento_id, 'Evento sintético requiere la ruta manual explícita en modo PRUEBA.');
+    return { ok: false, descartado: true, error: 'evento_prueba_no_elegible', entregas: 0 };
+  }
+  if (!notificacionV19EventoDentroCorte_(evento, configInicial.desde) && !(opciones && opciones.omitirCorte === true && evento.origen === 'PRUEBA' && configInicial.modo === 'PRUEBA')) {
+    notificacionV19DescartarEvento_(ctx, evento.evento_id, 'Evento anterior al corte de procesamiento o corte no configurado.');
+    return { ok: false, descartado: true, error: 'fuera_del_corte', entregas: 0 };
+  }
+  const vigenciaAlerta = notificacionV19RevalidarAlertaEvento_(ctx, evento);
+  if (!vigenciaAlerta.vigente) {
+    notificacionV19ResolverAlertaObsoleta_(ctx, evento);
+    notificacionV19DescartarEvento_(ctx, evento.evento_id, vigenciaAlerta.motivo);
+    return { ok: false, descartado: true, error: 'alerta_no_vigente', entregas: 0 };
+  }
   const bloqueo = LockService.getScriptLock();
   if (!bloqueo.tryLock(30000)) return { ok: false, error: 'lock_no_disponible', entregas: 0 };
   try {
@@ -323,6 +425,27 @@ function notificacionV19MaterializarEvento_(ctx, eventoEntrada, opciones) {
     if (actual) notificacionV19ActualizarFila_(ctx, 'EventosNotificacion', 'evento_id', evento.evento_id, { estado: 'ERROR', ultimo_error: notificacionV19SanitizarError_(error) });
     return { ok: false, error: notificacionV19SanitizarError_(error), entregas: 0 };
   } finally { bloqueo.releaseLock(); }
+}
+
+function notificacionV19RevalidarAlertaEvento_(ctx, evento) {
+  if (!evento.alerta_id) return { vigente: true };
+  const alerta = notificacionV19PorId_(ctx, 'Alertas', 'alerta_id', evento.alerta_id);
+  if (!alerta || alerta.estado !== 'ABIERTA') return { vigente: false, motivo: 'La alerta asociada no está ABIERTA.' };
+  const plan = alertasV19Evaluar_(ctx, { movimiento_id: alerta.movimiento_id, dryRun: true });
+  if (!plan || plan.configuracion_invalida) return { vigente: false, motivo: 'No fue posible validar la condición actual de la alerta.' };
+  const decision = (plan.detalle || []).find(d => d.condition_key === alerta.condition_key);
+  if (!decision || ['RESOLVER', 'SIN_CAMBIO'].includes(decision.accion_prevista)) return { vigente: false, motivo: 'La condición de la alerta ya no existe.' };
+  return { vigente: true, alerta };
+}
+
+function notificacionV19ResolverAlertaObsoleta_(ctx, evento) {
+  if (!evento.alerta_id) return;
+  const alerta = notificacionV19PorId_(ctx, 'Alertas', 'alerta_id', evento.alerta_id);
+  if (!alerta || alerta.estado !== 'ABIERTA') return;
+  const filas = ctxLeerTablaV18_(ctx, 'Configuracion');
+  if (String(filas.find(r => r.clave === 'ALERTAS_V19_ACTIVAS')?.valor || '').trim().toUpperCase() !== 'SI') return;
+  try { alertasV19Evaluar_(ctx, { movimiento_id: alerta.movimiento_id, origen_evento: 'ALERTA' }); }
+  catch (_) { Logger.log('Notificaciones V1.9: no se pudo reconciliar una alerta obsoleta.'); }
 }
 
 function notificacionV19CrearEntregaObjeto_(evento, destinatario, modo) {
@@ -442,16 +565,31 @@ function procesarNotificacionesPendientesV19_(opciones) {
   if (config.problemas.length) return { disabled: false, configuracion_invalida: true, enviados: 0, problemas: config.problemas };
   const limiteSolicitado = Number(opts.limite || NOTIFICACION_V19_MAX_LOTE);
   const limite = Math.max(1, Math.min(NOTIFICACION_V19_MAX_LOTE, isFinite(limiteSolicitado) ? Math.floor(limiteSolicitado) : NOTIFICACION_V19_MAX_LOTE));
+  const permitirPruebas = opts.permitir_pruebas !== false && config.modo === 'PRUEBA';
   const recuperar = notificacionV19ResolverEnviosAntiguos_(ctx, new Date());
   let enviados = 0, errores = 0, descartadas = 0;
   const enviar = typeof opts.enviarEmail === 'function' ? opts.enviarEmail : notificacionV19EnviarEmail_;
   for (let i = 0; i < limite; i++) {
-    const reserva = notificacionV19ReservarEntrega_(ctx, new Date(), config.modo);
+    const reserva = notificacionV19ReservarEntrega_(ctx, new Date(), config.modo, permitirPruebas);
     if (!reserva) break;
     let contenido;
     try {
       const evento = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', reserva.evento_id);
       if (!evento) throw new Error('Evento asociado inexistente.');
+      const elegibleOrigen = ['NEGOCIO', 'ALERTA'].includes(evento.origen) || (permitirPruebas && evento.origen === 'PRUEBA');
+      if (!elegibleOrigen || !notificacionV19EventoDentroCorte_(evento, config.desde)) {
+        if (evento.alerta_id) notificacionV19DescartarEntregasAlerta_(ctx, evento, 'Evento no elegible al llegar al worker.', reserva);
+        else notificacionV19FinalizarEntrega_(ctx, reserva, 'DESCARTADA', 'Evento anterior al corte o de origen no elegible.', new Date());
+        descartadas++;
+        continue;
+      }
+      const vigencia = notificacionV19RevalidarAlertaEvento_(ctx, evento);
+      if (!vigencia.vigente) {
+        notificacionV19ResolverAlertaObsoleta_(ctx, evento);
+        notificacionV19DescartarEntregasAlerta_(ctx, evento, vigencia.motivo, reserva);
+        descartadas++;
+        continue;
+      }
       contenido = notificacionV19ConstruirEmail_(ctx, evento, reserva);
     } catch (error) {
       const resultado = notificacionV19FinalizarFallo_(ctx, reserva, error, new Date(), true);
@@ -483,13 +621,21 @@ function procesarNotificacionesPendientesV19_(opciones) {
   return { disabled: false, limite, enviados, errores, descartadas, enviando_antiguas_resueltas: recuperar.resueltos || 0 };
 }
 
-function notificacionV19ReservarEntrega_(ctx, ahora, modo) {
+function notificacionV19ReservarEntrega_(ctx, ahora, modo, permitirPruebas) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return null;
   try {
     ctxInvalidarTablaV18_(ctx, 'Notificaciones');
     const filas = ctxLeerTablaV18_(ctx, 'Notificaciones');
-    const elegible = filas.find(n => n.modo === modo && ['PENDIENTE', 'ERROR'].includes(n.estado) && Number(n.intentos || 0) < NOTIFICACION_V19_MAX_INTENTOS);
+    const eventos = new Map(ctxLeerTablaV18_(ctx, 'EventosNotificacion').map(e => [e.evento_id, e]));
+    const config = notificacionV19Config_(ctx);
+    const elegible = filas.find(n => {
+      if (n.modo !== modo || !['PENDIENTE', 'ERROR'].includes(n.estado) || Number(n.intentos || 0) >= NOTIFICACION_V19_MAX_INTENTOS) return false;
+      const e = eventos.get(n.evento_id);
+      if (!e || e.estado !== 'PROCESADO') return false;
+      const origenOk = e && (['NEGOCIO', 'ALERTA'].includes(e.origen) || (permitirPruebas === true && e.origen === 'PRUEBA' && modo === 'PRUEBA'));
+      return origenOk && notificacionV19EventoDentroCorte_(e, config.desde);
+    });
     if (!elegible) return null;
     const cambios = { estado: 'ENVIANDO', intentos: Number(elegible.intentos || 0) + 1, procesando_at: ahora, error: '' };
     notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', elegible.notificacion_id, cambios);
@@ -507,6 +653,25 @@ function notificacionV19FinalizarEntrega_(ctx, reserva, estado, error, ahora) {
     const cambios = { estado, error: error || '' };
     if (estado === 'ENVIADA') cambios.enviado_at = ahora;
     return notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', actual.notificacion_id, cambios);
+  } finally { lock.releaseLock(); }
+}
+
+function notificacionV19DescartarEntregasAlerta_(ctx, evento, motivo, reservaActual) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return false;
+  try {
+    ctxInvalidarTablaV18_(ctx, 'Notificaciones');
+    ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
+    const entregas = ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === evento.evento_id);
+    entregas.forEach(n => {
+      const propia = reservaActual && n.notificacion_id === reservaActual.notificacion_id && n.estado === 'ENVIANDO' && Number(n.intentos) === Number(reservaActual.intentos);
+      if (propia || ['PENDIENTE', 'ERROR'].includes(n.estado)) {
+        notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', n.notificacion_id, { estado: 'DESCARTADA', error: notificacionV19SanitizarError_(motivo) });
+      }
+    });
+    const actual = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', evento.evento_id);
+    if (actual && actual.estado !== 'DESCARTADO') notificacionV19ActualizarFila_(ctx, 'EventosNotificacion', 'evento_id', evento.evento_id, { estado: 'DESCARTADO', ultimo_error: notificacionV19SanitizarError_(motivo) });
+    return true;
   } finally { lock.releaseLock(); }
 }
 
@@ -528,7 +693,15 @@ function notificacionV19EsFalloConocido_(error) {
 
 /** Punto manual visible en el editor; el worker interno sigue protegido por el feature flag. */
 function procesarNotificacionesManualV19() {
-  return procesarNotificacionesPendientesV19_();
+  const ctx = ctxCrearV18_();
+  const config = notificacionV19Config_(ctx);
+  return procesarNotificacionesPendientesV19_({ ctx, permitir_pruebas: config.modo === 'PRUEBA' });
+}
+
+function diagnosticarNotificacionesManualV19() {
+  const resultado = diagnosticarNotificacionesV19_(ctxCrearV18_());
+  Logger.log(JSON.stringify(resultado, null, 2));
+  return resultado;
 }
 
 /** Crea solo un evento sintético en modo PRUEBA; nunca acepta una dirección como argumento ni envía. */
@@ -548,6 +721,170 @@ function notificacionV19CrearPruebaManual_(ctx) {
     operacion_id: operacion.operacion_id, datos_json: {},
     dedupe_key: 'PRUEBA_MANUAL:' + token
   });
-  const materializado = notificacionV19MaterializarEvento_(ctx, creado.evento);
+  const materializado = notificacionV19MaterializarEvento_(ctx, creado.evento, { omitirCorte: true, permitir_prueba_manual: true });
   return { evento_id: creado.evento.evento_id, entregas_creadas: materializado.creadas || 0, modo: 'PRUEBA' };
+}
+
+const NOTIFICACION_V19_TRIGGER_CICLO = 'procesarCicloNotificacionesV19';
+const NOTIFICACION_V19_TRIGGER_ALERTAS = 'evaluarAlertasProgramadasV19';
+const NOTIFICACION_V19_TZ_TRIGGER = 'America/El_Salvador';
+
+function procesarCicloNotificacionesV19(opciones) {
+  const ctx = opciones && opciones.ctx || ctxCrearV18_();
+  const config = notificacionV19Config_(ctx);
+  if (!config.activas) return { disabled: true, eventos: 0, entregas: 0 };
+  if (config.problemas.length) return { disabled: false, configuracion_invalida: true, problemas: config.problemas, eventos: 0, entregas: 0 };
+  if (!notificacionV19FechaDesde_(config.desde)) return { disabled: false, configuracion_invalida: true, problemas: ['NOTIFICACIONES_V19_DESDE debe contener fecha/hora de corte.'], eventos: 0, entregas: 0 };
+  const pendientes = ctxLeerTablaV18_(ctx, 'EventosNotificacion')
+    .filter(e => e.estado === 'PENDIENTE' && ['NEGOCIO', 'ALERTA'].includes(e.origen) && notificacionV19EventoDentroCorte_(e, config.desde))
+    .slice(0, NOTIFICACION_V19_MAX_LOTE);
+  const resumen = { disabled: false, eventos_seleccionados: pendientes.length, materializados: 0, descartados: 0, errores: 0, sin_destinatarios: 0, entregas: null, problemas: [] };
+  pendientes.forEach(e => {
+    try {
+      const r = notificacionV19MaterializarEvento_(ctx, e.evento_id);
+      if (r.ok) {
+        resumen.materializados++;
+        if (r.destinatarios_resueltos === 0) resumen.sin_destinatarios++;
+        (r.diagnosticos || []).forEach(d => resumen.problemas.push({ evento_id: e.evento_id, tipo: d.tipo }));
+      } else if (r.descartado) resumen.descartados++;
+      else resumen.errores++;
+    } catch (error) {
+      resumen.errores++;
+      Logger.log('Notificaciones V1.9: ciclo no pudo materializar un evento (' + notificacionV19SanitizarError_(error) + ').');
+    }
+  });
+  resumen.entregas = procesarNotificacionesPendientesV19_({ ctx, limite: NOTIFICACION_V19_MAX_LOTE, permitir_pruebas: false });
+  return resumen;
+}
+
+/** Materializa eventos recientes elegibles en modo PRUEBA, sin ejecutar el worker. */
+function materializarEventosPendientesManualV19(opciones) {
+  const ctx = opciones && opciones.ctx || ctxCrearV18_();
+  const config = notificacionV19Config_(ctx);
+  if (!config.activas) throw new Error('Active NOTIFICACIONES_V19_ACTIVAS=SI deliberadamente para esta prueba.');
+  if (config.modo !== 'PRUEBA' || config.problemas.length) throw new Error('La materialización manual requiere configuración válida en modo PRUEBA.');
+  if (!config.emailPrueba || !notificacionV19Email_(config.emailPrueba)) throw new Error('Configure NOTIFICACIONES_V19_EMAIL_PRUEBA con un email válido.');
+  const corte = notificacionV19FechaDesde_(config.desde);
+  if (!corte) throw new Error('Configure NOTIFICACIONES_V19_DESDE antes de materializar.');
+  const pendientes = ctxLeerTablaV18_(ctx, 'EventosNotificacion')
+    .filter(e => e.estado === 'PENDIENTE' && ['NEGOCIO', 'ALERTA'].includes(e.origen) && notificacionV19EventoDentroCorte_(e, config.desde))
+    .slice(0, NOTIFICACION_V19_MAX_LOTE);
+  const resultado = { modo: 'PRUEBA', eventos_seleccionados: pendientes.length, materializados: 0, descartados: 0, errores: 0, entregas_creadas: 0, worker_ejecutado: false };
+  pendientes.forEach(e => {
+    try {
+      const r = notificacionV19MaterializarEvento_(ctx, e.evento_id);
+      if (r.ok) { resultado.materializados++; resultado.entregas_creadas += r.creadas || 0; }
+      else if (r.descartado) resultado.descartados++;
+      else resultado.errores++;
+    } catch (error) {
+      resultado.errores++;
+      Logger.log('Notificaciones V1.9: materialización manual fallida (' + notificacionV19SanitizarError_(error) + ').');
+    }
+  });
+  Logger.log(JSON.stringify(resultado, null, 2));
+  return resultado;
+}
+
+function notificacionV19EventoValidarAlerta_(ctx, eventoId) {
+  const evento = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventoId);
+  if (!evento || !evento.alerta_id) return { vigente: true };
+  return notificacionV19RevalidarAlertaEvento_(ctx, evento);
+}
+
+function verificarTriggersNotificacionesV19() {
+  const triggers = typeof ScriptApp === 'undefined' ? [] : ScriptApp.getProjectTriggers();
+  const propios = triggers.filter(t => [NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_ALERTAS].includes(t.getHandlerFunction()));
+  const porHandler = Object.fromEntries([NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_ALERTAS].map(h => [h, propios.filter(t => t.getHandlerFunction() === h).length]));
+  return { instalados: propios.length, esperados: 2, por_handler: porHandler, completo: Object.values(porHandler).every(n => n === 1) };
+}
+
+function instalarTriggersNotificacionesV19() {
+  if (typeof ScriptApp === 'undefined') throw new Error('ScriptApp no está disponible.');
+  const antes = verificarTriggersNotificacionesV19();
+  const handlers = [NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_ALERTAS];
+  handlers.forEach(handler => {
+    const existentes = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === handler);
+    existentes.slice(1).forEach(t => ScriptApp.deleteTrigger(t));
+    if (existentes.length) return;
+    const builder = ScriptApp.newTrigger(handler).timeBased();
+    if (handler === NOTIFICACION_V19_TRIGGER_CICLO) builder.everyMinutes(5).create();
+    else builder.atHour(7).everyDays(1).inTimezone(NOTIFICACION_V19_TZ_TRIGGER).create();
+  });
+  const despues = verificarTriggersNotificacionesV19();
+  Logger.log(JSON.stringify({ antes, despues }, null, 2));
+  return despues;
+}
+
+function desinstalarTriggersNotificacionesV19() {
+  if (typeof ScriptApp === 'undefined') throw new Error('ScriptApp no está disponible.');
+  let eliminados = 0;
+  ScriptApp.getProjectTriggers().forEach(t => {
+    if ([NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_ALERTAS].includes(t.getHandlerFunction())) {
+      ScriptApp.deleteTrigger(t);
+      eliminados++;
+    }
+  });
+  return { eliminados, estado: verificarTriggersNotificacionesV19() };
+}
+
+function diagnosticarActivacionNotificacionesV19(opciones) {
+  const ctx = opciones && opciones.ctx || ctxCrearV18_();
+  const notif = diagnosticarNotificacionesV19_(ctx);
+  const alertas = diagnosticarAlertasV19_(ctx);
+  const configRows = ctxLeerTablaV18_(ctx, 'Configuracion');
+  const valor = k => String(configRows.find(r => r.clave === k)?.valor || '').trim();
+  const eventos = ctxLeerTablaV18_(ctx, 'EventosNotificacion');
+  const bloqueos = [];
+  const advertencias = [];
+  Object.keys(DB).forEach(tabla => { try { ctxCabecerasV18_(ctx, tabla); } catch (_) { bloqueos.push('estructura inválida: ' + tabla); } });
+  if (notif.configuracion.modo === 'PRUEBA' && !notif.configuracion.email_prueba_configurado) bloqueos.push('falta EMAIL_PRUEBA válido');
+  if (!notificacionV19FechaDesde_(valor('NOTIFICACIONES_V19_DESDE'))) bloqueos.push('falta corte NOTIFICACIONES_V19_DESDE');
+  if (notif.reglas.activas > 0) advertencias.push('hay reglas activas; revisar destinatarios y alcance');
+  if (eventos.some(e => !e.origen)) advertencias.push('hay eventos legacy sin origen, excluidos de automatización');
+  if (eventos.some(e => e.origen === 'PRUEBA')) advertencias.push('hay eventos sintéticos, excluidos del ciclo automático');
+  if (notif.notificaciones.inciertas) advertencias.push('hay entregas INCIERTA que requieren revisión');
+  if (ctxLeerTablaV18_(ctx, 'Alertas').some(a => a.estado === 'RESUELTA' && a.evento_id && eventos.some(e => e.evento_id === a.evento_id && e.estado === 'PENDIENTE'))) advertencias.push('hay eventos pendientes vinculados a alertas resueltas');
+  if (!verificarTriggersNotificacionesV19().completo) advertencias.push('los dos triggers V1.9 no están instalados');
+  let eventosFaltantes = 0;
+  try { eventosFaltantes = reconciliarEventosNegocioV19_({ ctx, aplicar: false }).faltantes; } catch (_) { advertencias.push('no se pudo revisar reconciliación de Auditoria'); }
+  if (eventosFaltantes) advertencias.push('hay transiciones de negocio auditadas sin evento; revisar reconciliación manual');
+  const resultado = { seguro_para_activar: !bloqueos.length, configuracion: notif.configuracion, reglas_activas: notif.reglas.activas, eventos_historicos_excluidos: notif.eventos.historicos_excluidos, eventos_faltantes_reconciliables: eventosFaltantes, alertas_resueltas_pendientes: alertas.alertas.resueltas_pendientes || 0, triggers: verificarTriggersNotificacionesV19(), bloqueos, advertencias };
+  Logger.log(JSON.stringify(resultado, null, 2));
+  return resultado;
+}
+
+function reconciliarEventosNegocioV19_(opciones) {
+  const opts = opciones || {};
+  const ctx = opts.ctx || ctxCrearV18_();
+  const config = notificacionV19Config_(ctx);
+  const corte = notificacionV19FechaDesde_(config.desde);
+  const eventos = ctxLeerTablaV18_(ctx, 'EventosNotificacion');
+  const auditoria = ctxLeerTablaV18_(ctx, 'Auditoria');
+  const movimientos = ctxLeerTablaV18_(ctx, 'Movimientos');
+  const tareas = ctxLeerTablaV18_(ctx, 'Tareas');
+  const movPorId = new Map(movimientos.map(m => [m.movimiento_id, m]));
+  const taskById = new Map(tareas.map(t => [t.tarea_id, t]));
+  const propuestas = [];
+  auditoria.forEach(a => {
+    if (!corte || !(a.fecha_hora instanceof Date) || a.fecha_hora < corte) return;
+    const codigo = a.accion === 'CREAR_ONBOARDING' ? 'ALTA_CREADA' : a.accion === 'CREAR_OFFBOARDING' ? 'BAJA_CREADA' : '';
+    if (codigo && a.entidad === 'MOVIMIENTO' && !eventos.some(e => e.dedupe_key === (codigo === 'ALTA_CREADA' ? 'NEGOCIO:ALTA:' : 'NEGOCIO:BAJA:') + a.entidad_id)) {
+      const m = movPorId.get(a.entidad_id);
+      if (m) propuestas.push({ evento_codigo: codigo, movimiento_id: m.movimiento_id, operacion_id: m.operacion_id, datos_json: {}, dedupe_key: (codigo === 'ALTA_CREADA' ? 'NEGOCIO:ALTA:' : 'NEGOCIO:BAJA:') + m.movimiento_id, origen: 'NEGOCIO' });
+    }
+    if (a.entidad === 'TAREA' && a.accion === 'CAMBIAR_ESTADO_TAREA') {
+      let antes = {}, despues = {};
+      try { antes = JSON.parse(a.valor_anterior || '{}'); despues = JSON.parse(a.valor_nuevo || '{}'); } catch (_) { return; }
+      const t = taskById.get(a.entidad_id);
+      if (antes.estado !== 'BLOQUEADA' && despues.estado === 'BLOQUEADA' && t && t.critica_preingreso === true) {
+        const key = 'NEGOCIO:BLOQUEO:' + a.evento_id;
+        if (!eventos.some(e => e.dedupe_key === key)) {
+          const m = movPorId.get(t.movimiento_id);
+          if (m) propuestas.push({ evento_codigo: 'MOVIMIENTO_BLOQUEADO_CRITICO', movimiento_id: m.movimiento_id, operacion_id: m.operacion_id, tarea_id: t.tarea_id, datos_json: { tarea_id: t.tarea_id, tarea_codigo: t.codigo_catalogo || '' }, dedupe_key: key, origen: 'NEGOCIO' });
+        }
+      }
+    }
+  });
+  const resultados = opts.aplicar === true ? propuestas.map(p => notificacionV19EncolarNegocioSeguro_(ctx, p)) : [];
+  return { dryRun: opts.aplicar !== true, faltantes: propuestas.length, eventos: propuestas.map(p => ({ evento_codigo: p.evento_codigo, movimiento_id: p.movimiento_id, dedupe_key: p.dedupe_key })), encolados: resultados.filter(r => r.ok).length, errores: resultados.filter(r => !r.ok).length };
 }

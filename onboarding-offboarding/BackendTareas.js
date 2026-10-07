@@ -1416,6 +1416,16 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
       relatedTaskChanges: []
     });
 
+    if (tareaActual.estado !== 'BLOQUEADA' && nuevoEstado === 'BLOQUEADA' && tareaActual.critica_preingreso === true) {
+      if (!ctx._notificacionV19DespuesCommit) ctx._notificacionV19DespuesCommit = [];
+      ctx._notificacionV19DespuesCommit.push({
+        movimiento_id: movimiento.movimiento_id,
+        tarea_id: tareaActual.tarea_id,
+        tarea_codigo: tareaActual.codigo_catalogo || '',
+        transicion_id: eventos[0].evento_id
+      });
+    }
+
     return {
       ok: true,
       delta: {
