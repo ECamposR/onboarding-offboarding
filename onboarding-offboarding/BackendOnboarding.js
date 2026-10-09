@@ -2573,6 +2573,15 @@ function reconciliarTareasEquipoV18_(movimientoId, opciones) {
     const tareas = ctxFilasPorIndiceV18_(ctx, 'Tareas', 'movimiento_id', id);
     const activos = ctxLeerTablaV18_(ctx, 'Activos');
     const plantillas = ctxLeerTablaV18_(ctx, 'Plantillas');
+    if (opciones && opciones.expected) {
+      onbEquipoValidarExpectativasReconciliacionV19_(
+        ctx,
+        movimiento,
+        tareas,
+        activos,
+        opciones.expected
+      );
+    }
     const plan = onbEquipoPlanReconciliacionV18_(
       movimiento,
       tareas,
@@ -2666,6 +2675,33 @@ function reconciliarTareasEquipoV18_(movimientoId, opciones) {
     };
   } finally {
     if (lockHeld) lock.releaseLock();
+  }
+}
+
+
+function onbEquipoValidarExpectativasReconciliacionV19_(ctx, movimiento, tareas, activos, expected) {
+  const e = expected || {};
+  if (movimiento.codigo !== e.movimiento_codigo || movimiento.persona_id !== e.persona_id) {
+    throw new Error('Conflicto de identidad del movimiento o persona; no se aplicó la reconciliación.');
+  }
+  const candidatas = (tareas || []).filter(f => f.data.codigo_catalogo === 'ON-012');
+  if (candidatas.length !== 1 || candidatas[0].data.tarea_id !== e.tarea_id) {
+    throw new Error('Conflicto de identidad de ON-012; no se aplicó la reconciliación.');
+  }
+  if (!['PENDIENTE', 'COMPLETADA'].includes(candidatas[0].data.estado)) {
+    throw new Error('ON-012 cambió de estado; no se aplicó la reconciliación.');
+  }
+  const asignados = (activos || []).filter(a => a.persona_id === e.persona_id &&
+    a.estado === 'ASIGNADO' && ONB_TIPOS_EQUIPO.includes(a.tipo_activo));
+  if (asignados.length !== 1 || asignados[0].identificador !== e.identificador ||
+      !onbEquipoActivoTieneIdentificadorV18_(asignados[0], movimiento)) {
+    throw new Error('El equipo esperado cambió o es ambiguo; no se aplicó la reconciliación.');
+  }
+  if (e.estado_laboral) {
+    const personas = ctxFilasPorIndiceV18_(ctx, 'Personas', 'persona_id', e.persona_id);
+    if (personas.length !== 1 || personas[0].data.estado_laboral !== e.estado_laboral) {
+      throw new Error('El estado laboral de Test Beta cambió; no se aplicó la reconciliación.');
+    }
   }
 }
 

@@ -255,6 +255,146 @@ function pruebaRegistroEquipoV18Pura() {
     Movimientos: [movimientoBeta, { ...movimientoBeta, movimiento_id: 'M-DUP' }]
   }), 'ONB-2026-0005', () => { throw new Error('no debía invocarse reconciliación'); }), 'más de un movimiento');
 
+  const betaIds = {
+    movimiento_id: 'd278446d-43e6-4876-b176-cd7b3a1e5215',
+    persona_id: 'a8a77910-0795-418d-a036-6de80a52be5e',
+    tarea_id: '7a2e7008-5312-4e08-b0b6-17c1cdc9e27d'
+  };
+  const betaMovimiento = {
+    ...movimiento, ...betaIds, codigo: 'ONB-2026-0005', tipo: 'ONBOARDING', estado: 'POST_INGRESO'
+  };
+  const betaTareas = Array.from({ length: 14 }, (_, i) => ({
+    ...equipoTareaV18_(i === 11 ? betaIds.tarea_id : 'B-T-' + i, i === 11 ? 'ON-012' : 'B-' + i,
+      i === 11 ? 'PENDIENTE' : 'COMPLETADA'),
+    movimiento_id: betaIds.movimiento_id, obligatoria: true,
+    ...(i === 11 ? { origen: 'PLANTILLA', plantilla_id: 'P-012' } : {})
+  }));
+  const betaActivo = { ...equipoBeta, persona_id: betaIds.persona_id,
+    movimiento_alta_id: betaIds.movimiento_id, estado: 'ASIGNADO', tipo_activo: 'LAPTOP' };
+  const betaTablas = {
+    Movimientos: [betaMovimiento], Tareas: betaTareas,
+    Personas: [{ persona_id: betaIds.persona_id, estado_laboral: 'ACTIVO' }],
+    Activos: [betaActivo], Plantillas: plantillas
+  };
+  const betaDryPlan = {
+    movimiento_id: betaIds.movimiento_id,
+    persona: { estado_laboral: 'ACTIVO' },
+    reconciliacion: {
+      dryRun: true, accion_propuesta: 'COMPLETAR_ON_012', cambios: 1, escrituras: 0,
+      reparaciones: [{ tarea_id: betaIds.tarea_id, estado_anterior: 'PENDIENTE', estado_nuevo: 'COMPLETADA' }],
+      resumen_resultante: { progreso: 100, pendientes_obligatorias: 0 },
+      estado_movimiento_resultante: 'COMPLETADO'
+    }
+  };
+  const betaFinalTablas = JSON.parse(JSON.stringify(betaTablas));
+  let llamadasBetaReal = 0;
+  let escriturasAuxiliaresBeta = 0;
+  const betaDeps = {
+    diagnosticar: () => betaDryPlan,
+    reconciliar: (id, opciones) => {
+      if (opciones.dryRun) throw new Error('la previsualización ya se verificó por separado');
+      llamadasBetaReal++;
+      equipoAfirmarV18_(id === betaIds.movimiento_id && opciones.expected.tarea_id === betaIds.tarea_id &&
+        opciones.expected.identificador === 'EQ02', 'la ejecución real pasa únicamente las identidades fijas y el guard EQ02');
+      betaFinalTablas.Tareas[11].estado = 'COMPLETADA';
+      betaFinalTablas.Movimientos[0].estado = 'COMPLETADO';
+      return { dry_run: false, cambios: 1, eventos_auditoria: 2, escrituras: 3 };
+    },
+    leerContexto: () => equipoContextoV18_(betaFinalTablas)
+  };
+  const reconciliacionOriginalEquipo = {
+    crearCtx: ctxCrearV18_, perfil: authPerfilContextoV18_, lock: LockService.getScriptLock,
+    escribir: ctxEscribirRangoV18_, insertar: ctxInsertarFilasV18_, escribirTareas: onbEscribirFilasContinuasContextoV18_
+  };
+  const betaCtx = equipoContextoV18_(betaTablas);
+  const betaAdmin = { permisos: [{ rol: 'ADMIN', operacion_id: '*' }] };
+  const originalAdminEquipo = onbEsAdmin_;
+  onbEsAdmin_ = () => true;
+  try {
+    const resultadoBeta = repararEquipoBetaV19_(betaCtx, betaAdmin, betaDeps);
+    equipoAfirmarV18_(resultadoBeta.accion === 'RECONCILIACION_APLICADA' &&
+      resultadoBeta.estado_anterior === 'PENDIENTE' && resultadoBeta.estado_nuevo === 'COMPLETADA' &&
+      resultadoBeta.progreso_resultante === 100 && resultadoBeta.pendientes_resultantes === 0 &&
+      resultadoBeta.estado_movimiento_resultante === 'COMPLETADO' && resultadoBeta.cambios === 1,
+    'la reparación focalizada confirma el resultado persistido usando el recálculo normal');
+    equipoAfirmarV18_(llamadasBetaReal === 1 && escriturasAuxiliaresBeta === 0,
+      'la reparación usa una sola llamada real al helper y no escribe fuera de él');
+
+    const betaRepetidoCtx = equipoContextoV18_({ ...betaFinalTablas,
+      Tareas: betaFinalTablas.Tareas.map(t => ({ ...t })) });
+    const betaRepetido = repararEquipoBetaV19_(betaRepetidoCtx, betaAdmin, {
+      ...betaDeps,
+      reconciliar: () => { throw new Error('una segunda ejecución no debe llamar al helper'); }
+    });
+    equipoAfirmarV18_(betaRepetido.accion === 'SIN_CAMBIOS' && betaRepetido.cambios === 0 && llamadasBetaReal === 1,
+      'una segunda ejecución de ON-012 completada no vuelve a escribir ni auditar');
+
+    const negativosBeta = [
+      { Activos: [{ ...betaActivo, persona_id: 'OTRA-PERSONA' }], error: 'equipo EQ02 válido' },
+      { Activos: [{ ...betaActivo, movimiento_alta_id: 'OTRO-MOV' }], error: 'equipo EQ02 válido' },
+      { Activos: [{ ...betaActivo, identificador: ' ' }], error: 'equipo EQ02 válido' },
+      { Activos: [betaActivo, { ...betaActivo, asignacion_id: 'AS-OTRO' }], error: 'equipo EQ02 válido' },
+      { Movimientos: [{ ...betaMovimiento, codigo: 'OTRO-CODIGO' }], error: 'identidad del movimiento' },
+      { Tareas: betaTareas.map(t => t.codigo_catalogo === 'ON-012' ? { ...t, tarea_id: 'OTRA-TAREA' } : t), error: 'identidad de ON-012' },
+      { Tareas: betaTareas.map(t => t.codigo_catalogo === 'ON-012' ? { ...t, estado: 'EN_PROCESO' } : t), error: 'ya no está PENDIENTE' }
+    ];
+    negativosBeta.forEach(caso => {
+      const { error, ...cambiosCaso } = caso;
+      const tablas = { ...betaTablas, ...cambiosCaso };
+      equipoEsperarErrorV18_(() => repararEquipoBetaV19_(equipoContextoV18_(tablas), betaAdmin, {
+        diagnosticar: () => { throw new Error('no debe llegar al dry-run si falla prevalidación'); },
+        reconciliar: () => { throw new Error('no debe ejecutar helper ante identidad inválida'); }
+      }), error);
+    });
+    onbEsAdmin_ = () => false;
+    equipoEsperarErrorV18_(() => repararEquipoBetaV19_(equipoContextoV18_(betaTablas), {}, betaDeps), 'administrador global');
+    onbEsAdmin_ = () => true;
+
+    const guardBase = { movimiento_codigo: 'ONB-2026-0005', persona_id: betaIds.persona_id,
+      tarea_id: betaIds.tarea_id, identificador: 'EQ02', estado_laboral: 'ACTIVO' };
+    const guardCtx = equipoContextoV18_(betaTablas);
+    onbEquipoValidarExpectativasReconciliacionV19_(guardCtx, betaMovimiento,
+      betaTareas.map((data, i) => ({ data, rowNumber: i + 2 })), [betaActivo], guardBase);
+    equipoEsperarErrorV18_(() => onbEquipoValidarExpectativasReconciliacionV19_(
+      guardCtx, betaMovimiento,
+      betaTareas.map((data, i) => ({ data: data.codigo_catalogo === 'ON-012' ? { ...data, tarea_id: 'CONFLICTO' } : data, rowNumber: i + 2 })),
+      [betaActivo], guardBase), 'Conflicto de identidad de ON-012');
+    equipoEsperarErrorV18_(() => onbEquipoValidarExpectativasReconciliacionV19_(
+      equipoContextoV18_({ ...betaTablas, Personas: [{ persona_id: betaIds.persona_id, estado_laboral: 'PREINGRESO' }] }),
+      betaMovimiento, betaTareas.map((data, i) => ({ data, rowNumber: i + 2 })), [betaActivo], guardBase),
+    'estado laboral de Test Beta cambió');
+    const tareasEnConflicto = betaTareas.map(t => t.codigo_catalogo === 'ON-012' ? { ...t, estado: 'EN_PROCESO' } : t);
+    const ctxConflicto = equipoContextoV18_({ ...betaTablas, Tareas: tareasEnConflicto });
+    let escriturasConflicto = 0;
+    ctxCrearV18_ = () => ctxConflicto;
+    authPerfilContextoV18_ = () => ({ email: 'admin@example.test' });
+    onbEsAdmin_ = () => true;
+    LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
+    ctxEscribirRangoV18_ = () => { escriturasConflicto++; };
+    ctxInsertarFilasV18_ = () => { escriturasConflicto++; };
+    onbEscribirFilasContinuasContextoV18_ = () => { escriturasConflicto++; };
+    equipoEsperarErrorV18_(() => reconciliarTareasEquipoV18_(betaIds.movimiento_id, {
+      dryRun: false,
+      expected: { ...guardBase }
+    }), 'ON-012 cambió de estado');
+    equipoAfirmarV18_(escriturasConflicto === 0, 'el helper revalida bajo su lock y no sobrescribe la tarea modificada concurrentemente');
+    ctxCrearV18_ = reconciliacionOriginalEquipo.crearCtx;
+    authPerfilContextoV18_ = reconciliacionOriginalEquipo.perfil;
+    LockService.getScriptLock = reconciliacionOriginalEquipo.lock;
+    ctxEscribirRangoV18_ = reconciliacionOriginalEquipo.escribir;
+    ctxInsertarFilasV18_ = reconciliacionOriginalEquipo.insertar;
+    onbEscribirFilasContinuasContextoV18_ = reconciliacionOriginalEquipo.escribirTareas;
+    equipoAfirmarV18_(escriturasAuxiliaresBeta === 0, 'no se crean eventos, alertas ni entregas desde la reparación');
+  } finally {
+    ctxCrearV18_ = reconciliacionOriginalEquipo.crearCtx;
+    authPerfilContextoV18_ = reconciliacionOriginalEquipo.perfil;
+    LockService.getScriptLock = reconciliacionOriginalEquipo.lock;
+    ctxEscribirRangoV18_ = reconciliacionOriginalEquipo.escribir;
+    ctxInsertarFilasV18_ = reconciliacionOriginalEquipo.insertar;
+    onbEscribirFilasContinuasContextoV18_ = reconciliacionOriginalEquipo.escribirTareas;
+    onbEsAdmin_ = originalAdminEquipo;
+  }
+
   const cambio = onbEquipoAplicarComplecionV18_({ rowNumber: 4, data: tarea011 }, perfil.email, 'Equipo asignado: Test002');
   equipoAfirmarV18_(cambio.data.estado === 'COMPLETADA' && cambio.evento.accion === 'COMPLETAR_TAREA_AUTOMATICA', 'completa ON-011 y prepara auditoría');
   equipoAfirmarV18_(onbEquipoAplicarComplecionV18_({ rowNumber: 4, data: { ...tarea011, estado: 'COMPLETADA' } }, perfil.email, 'reintento') === null, 'reintento no vuelve a completar ni duplica auditoría');

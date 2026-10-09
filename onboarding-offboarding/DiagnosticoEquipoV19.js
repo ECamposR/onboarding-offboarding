@@ -11,6 +11,122 @@ function diagnosticarEquipoTestBetaV19() {
 }
 
 
+/** Repara exclusivamente ON-012 de Test Beta; no aceptar parámetros externos. */
+function repararEquipoTestBetaV19() {
+  const ctx = ctxCrearV18_({ metricas: false });
+  const perfil = authPerfilContextoV18_(ctx);
+  const resultado = repararEquipoBetaV19_(ctx, perfil, {
+    diagnosticar: diagnosticarEquipoPorCodigoV19_,
+    reconciliar: reconciliarTareasEquipoV18_,
+    leerContexto: () => ctxCrearV18_({ metricas: false })
+  });
+  Logger.log(JSON.stringify(resultado, null, 2));
+  return resultado;
+}
+
+
+function repararEquipoBetaV19_(ctx, perfil, dependencias) {
+  const d = dependencias || {};
+  const reconciliar = d.reconciliar || reconciliarTareasEquipoV18_;
+  if (!onbEsAdmin_(perfil)) throw new Error('Solo un administrador global puede reparar este registro.');
+
+  const movimientos = ctxLeerTablaV18_(ctx, 'Movimientos').filter(m =>
+    m.movimiento_id === 'd278446d-43e6-4876-b176-cd7b3a1e5215');
+  if (movimientos.length !== 1) throw new Error('No se confirmó un único movimiento objetivo; no se aplicó ningún cambio.');
+  const movimiento = movimientos[0];
+  if (movimiento.codigo !== 'ONB-2026-0005' || movimiento.tipo !== 'ONBOARDING' ||
+      movimiento.persona_id !== 'a8a77910-0795-418d-a036-6de80a52be5e') {
+    throw new Error('La identidad del movimiento o de Test Beta no coincide; no se aplicó ningún cambio.');
+  }
+
+  const tareas = ctxFilasPorIndiceV18_(ctx, 'Tareas', 'movimiento_id', movimiento.movimiento_id)
+    .filter(f => f.data.codigo_catalogo === 'ON-012');
+  if (tareas.length !== 1 || tareas[0].data.tarea_id !== '7a2e7008-5312-4e08-b0b6-17c1cdc9e27d') {
+    throw new Error('La identidad de ON-012 no coincide o es ambigua; no se aplicó ningún cambio.');
+  }
+  const tarea = tareas[0].data;
+  if (tarea.estado === 'COMPLETADA') {
+    return repararEquipoBetaResultadoV19_('SIN_CAMBIOS', movimiento, tarea, tareaResumenEstados_(
+      ctxFilasPorIndiceV18_(ctx, 'Tareas', 'movimiento_id', movimiento.movimiento_id).map(f => f.data)
+    ), 0);
+  }
+  if (tarea.estado !== 'PENDIENTE') throw new Error('ON-012 ya no está PENDIENTE; no se aplicó ningún cambio.');
+
+  const activosPersona = ctxLeerTablaV18_(ctx, 'Activos').filter(a =>
+    a.persona_id === movimiento.persona_id && a.estado === 'ASIGNADO' && ONB_TIPOS_EQUIPO.includes(a.tipo_activo));
+  if (activosPersona.length !== 1 || activosPersona[0].identificador !== 'EQ02' ||
+      !onbEquipoActivoTieneIdentificadorV18_(activosPersona[0], movimiento)) {
+    throw new Error('No se confirmó un único equipo EQ02 válido para Test Beta; no se aplicó ningún cambio.');
+  }
+  const persona = ctxFilasPorIndiceV18_(ctx, 'Personas', 'persona_id', movimiento.persona_id);
+  if (persona.length !== 1 || persona[0].data.estado_laboral !== 'ACTIVO') {
+    throw new Error('La identidad o el estado laboral de Test Beta cambió; no se aplicó ningún cambio.');
+  }
+
+  const diagnosticar = d.diagnosticar || diagnosticarEquipoPorCodigoV19_;
+  const plan = diagnosticar(ctx, 'ONB-2026-0005', reconciliar);
+  const reparaciones = plan.reconciliacion && plan.reconciliacion.reparaciones || [];
+  if (plan.movimiento_id !== movimiento.movimiento_id || !plan.reconciliacion.dryRun ||
+      plan.reconciliacion.accion_propuesta !== 'COMPLETAR_ON_012' || plan.reconciliacion.cambios !== 1 ||
+      plan.reconciliacion.escrituras !== 0 || reparaciones.length !== 1 ||
+      reparaciones[0].tarea_id !== tarea.tarea_id || reparaciones[0].estado_anterior !== 'PENDIENTE' ||
+      reparaciones[0].estado_nuevo !== 'COMPLETADA' || !plan.reconciliacion.resumen_resultante ||
+      plan.reconciliacion.resumen_resultante.progreso !== 100 ||
+      plan.reconciliacion.resumen_resultante.pendientes_obligatorias !== 0 ||
+      plan.reconciliacion.estado_movimiento_resultante !== 'COMPLETADO' ||
+      plan.persona.estado_laboral !== 'ACTIVO') {
+    throw new Error('El plan dry-run no coincide exactamente con la reparación autorizada; no se aplicó ningún cambio.');
+  }
+
+  const aplicacion = reconciliar(movimiento.movimiento_id, {
+    dryRun: false,
+    expected: {
+      movimiento_codigo: 'ONB-2026-0005',
+      persona_id: 'a8a77910-0795-418d-a036-6de80a52be5e',
+      tarea_id: '7a2e7008-5312-4e08-b0b6-17c1cdc9e27d',
+      identificador: 'EQ02',
+      estado_laboral: 'ACTIVO'
+    }
+  });
+  if (!aplicacion || aplicacion.dry_run || ![0, 1].includes(aplicacion.cambios)) {
+    throw new Error('La reconciliación no devolvió un resultado válido.');
+  }
+  const ctxFinal = d.leerContexto ? d.leerContexto() : ctxCrearV18_({ metricas: false });
+  const tareasFinales = ctxFilasPorIndiceV18_(ctxFinal, 'Tareas', 'movimiento_id', movimiento.movimiento_id).map(f => f.data);
+  const tareaFinal = tareasFinales.filter(t => t.tarea_id === tarea.tarea_id);
+  const movimientoFinal = ctxFilasPorIndiceV18_(ctxFinal, 'Movimientos', 'movimiento_id', movimiento.movimiento_id);
+  if (tareaFinal.length !== 1 || tareaFinal[0].estado !== 'COMPLETADA' || movimientoFinal.length !== 1) {
+    throw new Error('La verificación posterior no confirma el estado esperado; revisar el registro antes de reintentar.');
+  }
+  const resumenFinal = tareaResumenEstados_(tareasFinales);
+  const personasFinales = ctxFilasPorIndiceV18_(ctxFinal, 'Personas', 'persona_id', movimiento.persona_id);
+  if (resumenFinal.progreso !== 100 || resumenFinal.pendientes_obligatorias !== 0 ||
+      movimientoFinal[0].data.estado !== 'COMPLETADO' || personasFinales.length !== 1 ||
+      personasFinales[0].data.estado_laboral !== 'ACTIVO') {
+    throw new Error('La verificación posterior no confirma el resumen esperado de Test Beta; revisar el registro antes de reintentar.');
+  }
+  const accion = aplicacion.cambios === 1 ? 'RECONCILIACION_APLICADA' : 'SIN_CAMBIOS';
+  return repararEquipoBetaResultadoV19_(accion, movimientoFinal[0].data, tareaFinal[0], resumenFinal, aplicacion.cambios);
+}
+
+
+function repararEquipoBetaResultadoV19_(accion, movimiento, tarea, resumen, cambios) {
+  return {
+    movimiento_codigo: movimiento.codigo,
+    movimiento_id: movimiento.movimiento_id,
+    accion,
+    tarea_codigo: 'ON-012',
+    tarea_id: tarea.tarea_id,
+    estado_anterior: accion === 'RECONCILIACION_APLICADA' ? 'PENDIENTE' : tarea.estado,
+    estado_nuevo: tarea.estado,
+    progreso_resultante: resumen.progreso,
+    pendientes_resultantes: resumen.pendientes_obligatorias,
+    estado_movimiento_resultante: movimiento.estado,
+    cambios
+  };
+}
+
+
 function diagnosticarEquipoPorCodigoV19_(ctx, codigo, reconciliar) {
   const coincidencias = ctxLeerTablaV18_(ctx, 'Movimientos')
     .filter(m => String(m.codigo || '').trim() === String(codigo || '').trim());
@@ -84,6 +200,7 @@ function diagnosticarEquipoPorCodigoV19_(ctx, codigo, reconciliar) {
       tarea_resoluble: !!planificaCompletar,
       accion_propuesta: planificaCompletar ? 'COMPLETAR_ON_012' : 'NINGUNA',
       cambios: Number(reconciliacion.cambios || 0),
+      reparaciones: reconciliacion.reparaciones || [],
       motivo: reconciliacion.motivo || '',
       resumen_resultante: reconciliacion.resumen || null,
       estado_movimiento_resultante: reconciliacion.estado_movimiento_resultante || '',
