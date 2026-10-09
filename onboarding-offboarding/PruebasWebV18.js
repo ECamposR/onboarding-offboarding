@@ -353,6 +353,19 @@ function pruebaDashboardBootstrapV18Pura() {
     'Bootstrap debe preservar los grupos de responsables.'
   );
 
+  const datosVacios = webTestDatosV18_(0);
+  ['Personas', 'Movimientos', 'Tareas', 'Activos'].forEach(tabla => { datosVacios[tabla] = [DB[tabla]]; });
+  const contextoVacio = webTestContextoV18_(datosVacios, true);
+  const perfilVacio = authConstruirPerfilContextoV18_(contextoVacio, 'local@ejemplo.test');
+  const dashboardVacio = webDashboardRespuestaV18_(contextoVacio, perfilVacio);
+  const bootstrapVacio = webBootstrapRespuestaV18_(contextoVacio, perfilVacio);
+  webTestAssertV18_(dashboardVacio.ok && dashboardVacio.dashboard.movimientos.length === 0 &&
+    dashboardVacio.dashboard.mis_tareas.length === 0 && dashboardVacio.personas_activas.length === 0,
+  'dashboard y selector de offboarding toleran Personas/Movimientos/Tareas vacíos');
+  webTestAssertV18_(bootstrapVacio.ok && bootstrapVacio.personas_activas.length === 0 &&
+    bootstrapVacio.dashboard.resumen.movimientos_abiertos === 0,
+  'bootstrap de Web App funciona con una base operativa recién limpiada');
+
   const contextoDiagnostico = webTestContextoV18_(
     webTestDatosV18_(2),
     true

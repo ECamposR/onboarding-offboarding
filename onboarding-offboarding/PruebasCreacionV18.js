@@ -40,6 +40,19 @@ function pruebaCreacionOnboardingV18Pura() {
   onboardingAfirmarV18_(!Object.prototype.hasOwnProperty.call(ctx.tables, 'Accesos'), 'persona nueva no carga Accesos');
   onboardingAfirmarV18_(!Object.prototype.hasOwnProperty.call(ctx.tables, 'Activos'), 'persona nueva no carga Activos');
 
+  const datosSinHistorial = onboardingFixtureTablasV18_({
+    Personas: [], Movimientos: [], Tareas: [], Accesos: [], Activos: [], Auditoria: []
+  });
+  const ctxSinHistorial = webTestContextoV18_(datosSinHistorial, true);
+  const perfilSinHistorial = authConstruirPerfilContextoV18_(ctxSinHistorial, email);
+  ctxLeerTablaV18_(ctxSinHistorial, 'Movimientos');
+  const preparadaSinHistorial = movPrepararOnboarding_(entrada, ctxSinHistorial, perfilSinHistorial);
+  const tareasSinHistorial = movGenerarTareas_(preparadaSinHistorial, ctxSinHistorial);
+  onboardingAfirmarV18_(movSiguienteCodigo_('ONBOARDING', new Date('2026-10-01T12:00:00Z'), ctxSinHistorial) === 'ONB-2026-0001',
+    'el correlativo anual vuelve al primer código cuando no quedan movimientos');
+  onboardingAfirmarV18_(!!preparadaSinHistorial.nombre_completo && tareasSinHistorial.length === 2,
+  'se puede preparar una persona y generar tareas desde una base operativa vacía');
+
   const existingData = onboardingFixtureTablasV18_({
     Personas: [{ persona_id: 'P-OLD', nombre_completo: 'Persona anterior', correo_corporativo: 'old@example.test', estado_laboral: 'INACTIVO' }],
     Accesos: [{ acceso_id: 'A-OLD', persona_id: 'P-OLD', sistema_id: 'S-1', usuario_sistema: '', estado: 'REVOCADO', movimiento_alta_id: 'M-OLD', fecha_alta: new Date('2024-01-01T12:00:00Z'), movimiento_baja_id: 'M-OLD', fecha_revocacion: new Date('2024-02-01T12:00:00Z'), confirmado_por: 'it@example.test' }],
