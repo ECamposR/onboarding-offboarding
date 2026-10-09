@@ -33,6 +33,7 @@ const files = [
   'BackendTareas.js',
   'BackendOnboarding.js',
   'BackendOffboarding.js',
+  'DiagnosticoEquipoV19.js',
   'WebDataV18.js',
   'WebDetalleV18.js',
   'WebBatchV173.js',

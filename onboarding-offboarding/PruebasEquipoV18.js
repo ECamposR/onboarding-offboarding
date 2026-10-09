@@ -73,6 +73,11 @@ function pruebaRegistroEquipoV18Pura() {
     ...tarea012, estado: 'PENDIENTE', origen: 'PLANTILLA', plantilla_id: 'P-012'
   };
   const activoValido = { ...exacto, identificador: 'DESK-006', tipo_activo: 'ESCRITORIO' };
+  const equipoBeta = { ...exacto, identificador: 'EQ02', descripcion: '' };
+  equipoAfirmarV18_(onbEquipoActivoTieneIdentificadorV18_(equipoBeta, movimiento), 'EQ02 válido satisface identificador y descripción vacía es permitida');
+  equipoAfirmarV18_(onbEquipoPlanReconciliacionV18_(
+    movimiento, [{ rowNumber: 9, data: tarea012Derivada }], [equipoBeta], plantillas, perfil.email
+  ).cambio.data.estado === 'COMPLETADA', 'ON-012 con EQ02 y descripción opcional vacía se puede planificar');
   const resuelve012 = onbEquipoAplicarHechoIdentificadorV18_(
     [{ rowNumber: 3, data: tarea012Derivada }], [], activoValido, movimiento, plantillas, perfil.email
   );
@@ -190,6 +195,65 @@ function pruebaRegistroEquipoV18Pura() {
     movimiento, [{ rowNumber: 9, data: tarea012Derivada }, { rowNumber: 10, data: { ...tarea012Derivada, tarea_id: 'T-012-DUP' } }],
     [activoValido], plantillas, perfil.email
   ).motivo.includes('varias tareas'), 'ON-012 duplicadas no se reparan automáticamente');
+
+  // Ejercicio de la reconciliación real en dry-run: cualquier intento de write falla el test.
+  const fixtureDryRun = equipoContextoV18_({
+    Operaciones: [{ operacion_id: 'OP-EQ', activa: true, zona_horaria: 'America/El_Salvador' }],
+    Movimientos: [{ ...movimiento, fecha_efectiva: new Date('2099-05-05T12:00:00Z'), estado: 'PREPARACION' }],
+    Tareas: [tarea012Derivada],
+    Activos: [equipoBeta],
+    Plantillas: plantillas,
+    Personas: [{ persona_id: movimiento.persona_id, estado_laboral: 'PREINGRESO' }],
+    Auditoria: []
+  });
+  const originalesDryRun = {
+    crearCtx: ctxCrearV18_, perfil: authPerfilContextoV18_, admin: onbEsAdmin_,
+    lock: LockService.getScriptLock, write: ctxEscribirRangoV18_, insert: ctxInsertarFilasV18_,
+    appendAudit: onbEquipoAuditoriaV18_, writeTasks: onbEscribirFilasContinuasContextoV18_
+  };
+  let escriturasDryRun = 0;
+  ctxCrearV18_ = () => fixtureDryRun;
+  authPerfilContextoV18_ = () => ({ email: 'admin@example.test', permisos: [{ rol: 'ADMIN', operacion_id: '*' }] });
+  onbEsAdmin_ = () => true;
+  LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
+  ctxEscribirRangoV18_ = () => { escriturasDryRun++; throw new Error('dry-run intentó escribir rango'); };
+  ctxInsertarFilasV18_ = () => { escriturasDryRun++; throw new Error('dry-run intentó insertar'); };
+  onbEquipoAuditoriaV18_ = () => { escriturasDryRun++; throw new Error('dry-run intentó anexar Auditoría'); };
+  onbEscribirFilasContinuasContextoV18_ = () => { escriturasDryRun++; throw new Error('dry-run intentó escribir tareas'); };
+  try {
+    const dryRunReal = reconciliarTareasEquipoV18_('M-EQ', { dryRun: true });
+    equipoAfirmarV18_(dryRunReal.dry_run && dryRunReal.cambios === 1 && dryRunReal.escrituras === 0 && escriturasDryRun === 0,
+      'reconciliarTareasEquipoV18_ dryRun prepara la reparación sin escrituras');
+  } finally {
+    ctxCrearV18_ = originalesDryRun.crearCtx; authPerfilContextoV18_ = originalesDryRun.perfil; onbEsAdmin_ = originalesDryRun.admin;
+    LockService.getScriptLock = originalesDryRun.lock; ctxEscribirRangoV18_ = originalesDryRun.write;
+    ctxInsertarFilasV18_ = originalesDryRun.insert; onbEquipoAuditoriaV18_ = originalesDryRun.appendAudit;
+    onbEscribirFilasContinuasContextoV18_ = originalesDryRun.writeTasks;
+  }
+
+  const movimientoBeta = { ...movimiento, codigo: 'ONB-2026-0005' };
+  const fixtureDiagnostico = equipoContextoV18_({
+    Movimientos: [movimientoBeta], Tareas: [tarea012Derivada],
+    Personas: [{ persona_id: movimiento.persona_id, estado_laboral: 'ACTIVO' }],
+    Activos: [equipoBeta], Plantillas: plantillas, Operaciones: [{ operacion_id: 'OP-EQ', zona_horaria: 'America/El_Salvador' }],
+    Auditoria: []
+  });
+  let llamadaReconciliacion = null;
+  const diagnosticoBeta = diagnosticarEquipoPorCodigoV19_(fixtureDiagnostico, 'ONB-2026-0005', (id, opciones) => {
+    llamadaReconciliacion = { id, opciones };
+    return { dry_run: true, cambios: 1, reparaciones: [{ codigo: 'ON-012', estado_nuevo: 'COMPLETADA' }], motivo: 'fixture seguro', escrituras: 0 };
+  });
+  equipoAfirmarV18_(diagnosticoBeta.movimiento_id === 'M-EQ' && diagnosticoBeta.equipo.identificador === 'EQ02' &&
+    diagnosticoBeta.equipo.persona_coincide && diagnosticoBeta.equipo.movimiento_coincide &&
+    diagnosticoBeta.reconciliacion.accion_propuesta === 'COMPLETAR_ON_012' &&
+    llamadaReconciliacion.id === 'M-EQ' && llamadaReconciliacion.opciones.dryRun === true,
+  'el diagnóstico resuelve el código visible a un UUID y solo solicita dryRun para ese movimiento');
+  equipoEsperarErrorV18_(() => diagnosticarEquipoPorCodigoV19_(fixtureDiagnostico, 'NO-EXISTE', () => {
+    throw new Error('no debía invocarse reconciliación');
+  }), 'No existe el movimiento');
+  equipoEsperarErrorV18_(() => diagnosticarEquipoPorCodigoV19_(equipoContextoV18_({
+    Movimientos: [movimientoBeta, { ...movimientoBeta, movimiento_id: 'M-DUP' }]
+  }), 'ONB-2026-0005', () => { throw new Error('no debía invocarse reconciliación'); }), 'más de un movimiento');
 
   const cambio = onbEquipoAplicarComplecionV18_({ rowNumber: 4, data: tarea011 }, perfil.email, 'Equipo asignado: Test002');
   equipoAfirmarV18_(cambio.data.estado === 'COMPLETADA' && cambio.evento.accion === 'COMPLETAR_TAREA_AUTOMATICA', 'completa ON-011 y prepara auditoría');
