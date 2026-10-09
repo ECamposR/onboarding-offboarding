@@ -726,7 +726,7 @@ function notificacionV19CrearPruebaManual_(ctx) {
 }
 
 const NOTIFICACION_V19_TRIGGER_CICLO = 'procesarCicloNotificacionesV19';
-const NOTIFICACION_V19_TRIGGER_ALERTAS = 'evaluarAlertasProgramadasV19';
+const NOTIFICACION_V19_TRIGGER_DIARIO = 'mantenimientoDiarioV19';
 const NOTIFICACION_V19_TZ_TRIGGER = 'America/El_Salvador';
 
 function procesarCicloNotificacionesV19(opciones) {
@@ -793,15 +793,15 @@ function notificacionV19EventoValidarAlerta_(ctx, eventoId) {
 
 function verificarTriggersNotificacionesV19() {
   const triggers = typeof ScriptApp === 'undefined' ? [] : ScriptApp.getProjectTriggers();
-  const propios = triggers.filter(t => [NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_ALERTAS].includes(t.getHandlerFunction()));
-  const porHandler = Object.fromEntries([NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_ALERTAS].map(h => [h, propios.filter(t => t.getHandlerFunction() === h).length]));
+  const propios = triggers.filter(t => [NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_DIARIO].includes(t.getHandlerFunction()));
+  const porHandler = Object.fromEntries([NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_DIARIO].map(h => [h, propios.filter(t => t.getHandlerFunction() === h).length]));
   return { instalados: propios.length, esperados: 2, por_handler: porHandler, completo: Object.values(porHandler).every(n => n === 1) };
 }
 
 function instalarTriggersNotificacionesV19() {
   if (typeof ScriptApp === 'undefined') throw new Error('ScriptApp no está disponible.');
   const antes = verificarTriggersNotificacionesV19();
-  const handlers = [NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_ALERTAS];
+  const handlers = [NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_DIARIO];
   handlers.forEach(handler => {
     const existentes = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === handler);
     existentes.slice(1).forEach(t => ScriptApp.deleteTrigger(t));
@@ -819,7 +819,7 @@ function desinstalarTriggersNotificacionesV19() {
   if (typeof ScriptApp === 'undefined') throw new Error('ScriptApp no está disponible.');
   let eliminados = 0;
   ScriptApp.getProjectTriggers().forEach(t => {
-    if ([NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_ALERTAS].includes(t.getHandlerFunction())) {
+    if ([NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_DIARIO].includes(t.getHandlerFunction())) {
       ScriptApp.deleteTrigger(t);
       eliminados++;
     }

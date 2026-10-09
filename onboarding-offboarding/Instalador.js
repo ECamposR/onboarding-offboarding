@@ -267,6 +267,7 @@ function instalarBaseDatos() {
     cargarAudienciasNotificacionV19_(ss);
     cargarReglasNotificacionV19_(ss);
     asegurarConfiguracionAlertasV19_(ss);
+    asegurarConfiguracionEstadosFechaV19_(ss);
 
     // Aplicar validaciones.
     aplicarValidaciones_(ss);
@@ -1532,6 +1533,8 @@ function cargarConfiguracion_(ss) {
     ['NOTIFICACIONES_V19_MODO', 'PRUEBA', 'Modo de notificaciones V1.9: PRUEBA o PRODUCCION'],
     ['NOTIFICACIONES_V19_EMAIL_PRUEBA', '', 'Dirección única de destino para correos en modo PRUEBA'],
     ['NOTIFICACIONES_V19_DESDE', '', 'Fecha/hora desde la que se permite procesar eventos; no procesa históricos anteriores'],
+    ['ESTADOS_LABORALES_V19_AUTO', 'NO', 'Habilitar sincronización diaria por fecha efectiva de estados laborales y movimientos'],
+    ['ESTADOS_LABORALES_V19_MOVIMIENTO_PRUEBA', '', 'Movimiento opcional para previsualización o sincronización manual focalizada V1.9'],
 
     [
       'CERRAR_AUTOMATICAMENTE',
@@ -1600,6 +1603,19 @@ function asegurarConfiguracionAlertasV19_(ss) {
     ['ALERTA_ALTA_ACCESOS_DIAS_HABILES', 2, 'Días hábiles antes de fecha efectiva para alerta de alta'],
     ['ALERTA_BAJA_ACCESOS_DIAS_HABILES', 1, 'Días hábiles antes de fecha efectiva para alerta de baja'],
     ['ALERTAS_V19_MOVIMIENTO_PRUEBA', '', 'Movimiento seleccionado para previsualizar o probar alertas V1.9']
+  ];
+  const nuevas = defaults.filter(f => !existentes.has(f[0]));
+  if (nuevas.length) sh.getRange(ultima + 1, 1, nuevas.length, DB.Configuracion.length).setValues(nuevas);
+}
+
+function asegurarConfiguracionEstadosFechaV19_(ss) {
+  const sh = ss.getSheetByName('Configuracion');
+  const ultima = dbV19UltimaFilaLogicaHoja_(sh, [1]);
+  const filas = ultima > 1 ? sh.getRange(2, 1, ultima - 1, DB.Configuracion.length).getValues() : [];
+  const existentes = new Set(filas.map(f => String(f[0] || '')));
+  const defaults = [
+    ['ESTADOS_LABORALES_V19_AUTO', 'NO', 'Habilitar sincronización diaria por fecha efectiva de estados laborales y movimientos'],
+    ['ESTADOS_LABORALES_V19_MOVIMIENTO_PRUEBA', '', 'Movimiento opcional para previsualización o sincronización manual focalizada V1.9']
   ];
   const nuevas = defaults.filter(f => !existentes.has(f[0]));
   if (nuevas.length) sh.getRange(ultima + 1, 1, nuevas.length, DB.Configuracion.length).setValues(nuevas);

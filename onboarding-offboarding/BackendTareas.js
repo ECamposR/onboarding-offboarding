@@ -805,7 +805,9 @@ function tareaResumenEstados_(tareas) {
 function tareaCalcularEstadoOnboarding_(
   movimiento,
   tareas,
-  zonaContexto
+  zonaContexto,
+  hoyFechaOverride,
+  fechaIngresoOverride
 ) {
 
   if (
@@ -825,18 +827,18 @@ function tareaCalcularEstadoOnboarding_(
   const zona = zonaContexto ||
     tareaZonaOperacion_(movimiento.operacion_id);
 
-  const hoy =
-    Utilities.formatDate(
-      new Date(),
-      zona,
-      'yyyy-MM-dd'
-    );
+  const hoy = hoyFechaOverride || Utilities.formatDate(
+    new Date(),
+    zona,
+    'yyyy-MM-dd'
+  );
 
-  const fechaIngreso =
-    tareaFechaISOZona_(
+  const fechaIngreso = fechaIngresoOverride === undefined
+    ? tareaFechaISOZona_(
       movimiento.fecha_efectiva,
       zona
-    );
+    )
+    : fechaIngresoOverride;
 
   /**
    * Todas las tareas obligatorias resueltas.
@@ -1566,7 +1568,7 @@ function tareaEscribirFilaContextoV18_(ctx, tabla, rowNumber, objeto) {
 }
 
 
-function tareaPrepararRecalculoContextoV18_(ctx, movimiento, tareas, usuario, motivo) {
+function tareaPrepararRecalculoContextoV18_(ctx, movimiento, tareas, usuario, motivo, ahora) {
   const operacion = ctxPorIndiceV18_(
     ctx,
     'Operaciones',
@@ -1575,8 +1577,13 @@ function tareaPrepararRecalculoContextoV18_(ctx, movimiento, tareas, usuario, mo
   );
   if (!operacion) throw new Error('No se encontró la operación.');
   const zona = operacion.zona_horaria || Session.getScriptTimeZone();
-  const hoy = Utilities.formatDate(new Date(), zona, 'yyyy-MM-dd');
-  const fechaMovimiento = tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
+  const instante = ahora instanceof Date ? ahora : new Date(ahora == null ? Date.now() : ahora);
+  const hoy = typeof calendarioV19HoyOperacion_ === 'function'
+    ? calendarioV19HoyOperacion_(ctx, movimiento.operacion_id, instante)
+    : Utilities.formatDate(instante, zona, 'yyyy-MM-dd');
+  const fechaMovimiento = typeof calendarioV19FechaClave_ === 'function'
+    ? calendarioV19FechaClave_(movimiento.fecha_efectiva, zona)
+    : tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
   const resumen = tareaResumenEstados_(tareas);
   const movimientoActualizado = { ...movimiento };
   let personaActualizada = null;
@@ -1587,7 +1594,9 @@ function tareaPrepararRecalculoContextoV18_(ctx, movimiento, tareas, usuario, mo
     movimientoActualizado.estado = tareaCalcularEstadoOnboarding_(
       movimiento,
       tareas,
-      zona
+      zona,
+      hoy,
+      fechaMovimiento
     );
 
     if (fechaMovimiento && hoy >= fechaMovimiento) {

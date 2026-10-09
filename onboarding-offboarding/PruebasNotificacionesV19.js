@@ -198,7 +198,7 @@ function pruebaOrquestacionNotificacionesV19_(afirmar) {
   globalThis.ScriptApp = mockScriptApp;
   try {
     afirmar(instalarTriggersNotificacionesV19().completo && instalarTriggersNotificacionesV19().completo && triggers.length === 3, 'instalación de triggers idempotente y preserva ajenos');
-    afirmar(verificarTriggersNotificacionesV19().por_handler[NOTIFICACION_V19_TRIGGER_CICLO] === 1 && triggers.find(t => t.spec && t.spec.handler === NOTIFICACION_V19_TRIGGER_CICLO).spec.every === 5 && triggers.find(t => t.spec && t.spec.handler === NOTIFICACION_V19_TRIGGER_ALERTAS).spec.timezone === 'America/El_Salvador', 'verificación reconoce calendario de 5 minutos y 7 a. m.');
+    afirmar(verificarTriggersNotificacionesV19().por_handler[NOTIFICACION_V19_TRIGGER_CICLO] === 1 && triggers.find(t => t.spec && t.spec.handler === NOTIFICACION_V19_TRIGGER_CICLO).spec.every === 5 && triggers.find(t => t.spec && t.spec.handler === NOTIFICACION_V19_TRIGGER_DIARIO).spec.timezone === 'America/El_Salvador', 'verificación reconoce ciclo y rutina diaria a las 7 a. m.');
     afirmar(desinstalarTriggersNotificacionesV19().eliminados === 2 && triggers.length === 1 && triggers[0].getHandlerFunction() === 'handlerAjeno', 'desinstalación elimina solo triggers V1.9');
   } finally { if (originalScriptApp == null) delete globalThis.ScriptApp; else globalThis.ScriptApp = originalScriptApp; }
 }
