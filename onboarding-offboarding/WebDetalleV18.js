@@ -230,6 +230,9 @@ function webDetalleRespuestaDesdeDatosV18_(
     resumen: tareaResumenEstados_(tareas),
     tareas: tareas.map(tarea => tareaSerializarTarea_(tarea, zona)),
     accesos: accesos.map(acceso => onbSerializarAcceso_(acceso, zona)),
-    activos: activos.map(activo => onbSerializarActivo_(activo, zona))
+    activos: activos.map(activo => onbSerializarActivo_(activo, zona)),
+    equipo: esOnboarding
+      ? webEquipoEstadoMovimientoV18_(movimiento, activos)
+      : { asignado: false, completo: false, identificador_pendiente: false, ambigua: false }
   };
 }

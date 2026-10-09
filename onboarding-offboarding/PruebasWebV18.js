@@ -42,9 +42,27 @@ function pruebaDashboardBootstrapV18Pura() {
     'La respuesta pública de dashboard debe conservar sus campos y orden.'
   );
 
+  const datosEquipoDashboard = webTestDatosV18_(1);
+  datosEquipoDashboard.Tareas.push(webTestRegistroV18_('Tareas', {
+    tarea_id: 'T-EQ-PENDIENTE', movimiento_id: 'MOV-0', codigo_catalogo: 'ON-011',
+    descripcion: 'Asignar equipo', responsable_email: 'local@ejemplo.test',
+    obligatoria: true, estado: 'PENDIENTE'
+  }));
+  datosEquipoDashboard.Activos.push(webTestRegistroV18_('Activos', {
+    asignacion_id: 'AS-EQ-DASH', persona_id: 'PX-0', tipo_activo: 'LAPTOP',
+    identificador: 'LT-TEST-001', movimiento_alta_id: 'MOV-0', estado: 'ASIGNADO'
+  }));
+  const contextoEquipoDashboard = webTestContextoV18_(datosEquipoDashboard, true);
+  const perfilEquipoDashboard = authConstruirPerfilContextoV18_(contextoEquipoDashboard, 'local@ejemplo.test');
+  const dashboardEquipo = webDashboardRespuestaV18_(contextoEquipoDashboard, perfilEquipoDashboard).dashboard;
+  const movimientoEquipo = dashboardEquipo.movimientos.find(m => m.movimiento_id === 'MOV-0');
+  webTestAssertV18_(movimientoEquipo.equipo_asignado_completo === true && movimientoEquipo.mis_tareas === 1 &&
+    dashboardEquipo.mis_tareas.filter(t => t.movimiento_id === 'MOV-0' && t.codigo_tarea === 'ON-011').length === 0,
+    'Activo vigente y completo excluye ON-011 histórico de la cola de acciones sin cambiar la tarea');
+
   const metricasDashboard = ctxMetricasV18_(contexto);
 
-  ['Movimientos', 'Personas', 'Tareas', 'Operaciones'].forEach(tabla => {
+  ['Movimientos', 'Personas', 'Tareas', 'Operaciones', 'Activos'].forEach(tabla => {
 
     webTestAssertV18_(
       metricasDashboard.tables[tabla].loads === 1,
@@ -64,7 +82,7 @@ function pruebaDashboardBootstrapV18Pura() {
 
   const cargasGrandes = ctxMetricasV18_(grande).tables;
 
-  ['Movimientos', 'Personas', 'Tareas', 'Operaciones'].forEach(tabla => {
+  ['Movimientos', 'Personas', 'Tareas', 'Operaciones', 'Activos'].forEach(tabla => {
 
     webTestAssertV18_(
       cargasGrandes[tabla].loads === 1,
@@ -809,7 +827,12 @@ function webTestDashboardLegacyV173_(
         mis_tareas: tareas.filter(tarea =>
           authNormalizarEmail_(tarea.responsable_email) === perfil.email &&
           !tareaEsResuelta_(tarea.estado)
-        ).length
+        ).length,
+
+        equipo_asignado: false,
+        equipo_asignado_completo: false,
+        equipo_identificador_pendiente: false,
+        equipo_asignacion_ambigua: false
 
       };
 
@@ -1267,7 +1290,8 @@ function webTestDetalleLegacyV173_(datos, movimientoId, tipo) {
     resumen: tareaResumenEstados_(tareas),
     tareas: tareas.map(tarea => tareaSerializarTarea_(tarea, zona)),
     accesos: accesos.map(acceso => onbSerializarAcceso_(acceso, zona)),
-    activos: activos.map(activo => onbSerializarActivo_(activo, zona))
+    activos: activos.map(activo => onbSerializarActivo_(activo, zona)),
+    equipo: webEquipoEstadoMovimientoV18_(movimiento, activos)
   };
 }
 

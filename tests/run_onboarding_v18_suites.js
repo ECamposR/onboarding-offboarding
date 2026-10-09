@@ -359,7 +359,7 @@ if (filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'm-on-1'
 const readyStep = movementNextStep({ ...dashboardMovementsFixture[3], estado_etiqueta: 'Listo para ingreso' }, []);
 const blockedStep = movementNextStep(dashboardMovementsFixture[1], dashboardPriority(dashboardTaskFixture, '2026-10-05').filter(entry => entry.task.movimiento_id === 'M-ON-2'));
 const dueStep = movementNextStep(dashboardMovementsFixture[0], dashboardPriority(dashboardTaskFixture, '2026-10-05').filter(entry => entry.task.movimiento_id === 'M-ON-1'));
-if (readyStep.label !== 'Listo' || readyStep.text !== 'Listo para ingreso · pendiente de fecha efectiva.' ||
+if (readyStep.label !== 'Listo' || readyStep.text !== 'Listo para ingreso. Sin acciones pendientes.' ||
     blockedStep.label !== 'Bloqueado por' || blockedStep.text !== 'Asignar correo' ||
     dueStep.label !== 'Siguiente paso' || dueStep.text !== 'Entrega laptop') {
   throw new Error('Movement next-step derivation should prefer the real prioritized task and identify ready/blocked cases');
@@ -452,6 +452,45 @@ function extractInlineFunction(name) {
   }
   throw new Error('Unclosed inline function: ' + name);
 }
+
+const dashboardNextStep = vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNextStepV18_') + ')');
+const onboardingStructuredTaskType = vm.runInNewContext('(' + extractInlineFunction('structuredTaskType') + ')');
+const onboardingGuide = vm.runInNewContext('(' + extractInlineFunction('onboardingGuideV18_') + ')', {
+  structuredTaskType: onboardingStructuredTaskType
+});
+const equipmentTaskEntry = { task: { estado: 'PENDIENTE', codigo_tarea: 'ON-011', descripcion: 'Asignar equipo' } };
+const dashboardNoAsset = dashboardNextStep({ estado: 'PREPARACION', progreso: 80 }, [equipmentTaskEntry]);
+const dashboardAssigned = dashboardNextStep({ estado: 'LISTO_PARA_INGRESO', progreso: 100, equipo_asignado: true, equipo_asignado_completo: true }, [equipmentTaskEntry]);
+const dashboardMissingId = dashboardNextStep({ estado: 'PREPARACION', equipo_asignado: true, equipo_identificador_pendiente: true }, [equipmentTaskEntry]);
+if (!dashboardNoAsset.text.includes('Asignar equipo') || dashboardAssigned.text.includes('Asignar equipo') ||
+    !dashboardAssigned.text.includes('Sin acciones pendientes') || !dashboardMissingId.text.includes('identificador')) {
+  throw new Error('Dashboard next step must distinguish no equipment, assigned equipment, and a missing identifier');
+}
+const guideUser = { email: 'it@example.test', admin: true, roles: ['IT', 'RRHH', 'GERENCIA'] };
+const guideBase = { ticket_referencia: 'REQ-1', estado: 'LISTO_PARA_INGRESO', operacion_id: 'OP', fecha_efectiva: '2026-10-15' };
+const guideEquipmentTask = { codigo_catalogo: 'ON-011', estado: 'PENDIENTE', responsable_email: 'it@example.test', descripcion: 'Asignar equipo', obligatoria: true };
+const guideAssigned = onboardingGuide({ movimiento: guideBase, tareas: [guideEquipmentTask], accesos: [], activos: [], equipo: { asignado: true, completo: true } }, guideUser);
+const guideMissingId = onboardingGuide({ movimiento: guideBase, tareas: [guideEquipmentTask], accesos: [], activos: [], equipo: { asignado: true, completo: false, identificador_pendiente: true } }, guideUser);
+const guideNotRequired = onboardingGuide({ movimiento: guideBase, tareas: [], accesos: [], activos: [], equipo: { asignado: false, completo: false } }, guideUser);
+const guideComplete = onboardingGuide({ movimiento: { ...guideBase, estado: 'COMPLETADO' }, tareas: [], accesos: [], activos: [], equipo: {} }, guideUser);
+const guideReady100 = onboardingGuide({ movimiento: guideBase, tareas: [], accesos: [], activos: [], equipo: { asignado: true, completo: true } }, guideUser);
+const dashboardReady100 = dashboardNextStep({ estado: 'LISTO_PARA_INGRESO', progreso: 100 }, []);
+if (guideAssigned.title !== 'Listo para ingreso' || guideAssigned.progress.some(step => step.label === 'Equipo' && !step.done) ||
+    !guideMissingId.title.includes('identificador') || guideNotRequired.progress.some(step => step.label === 'Equipo') ||
+    guideComplete.action || guideReady100.title !== 'Listo para ingreso' ||
+    !guideReady100.message.includes('Sin acciones pendientes') || !dashboardReady100.text.includes('Sin acciones pendientes')) {
+  throw new Error('Movement detail guide must use authoritative equipment state and omit unnecessary or false equipment actions');
+}
+const equipmentMovement = { movimiento_id: 'M-EQ', persona_id: 'P-EQ', tipo: 'ONBOARDING' };
+const assetBase = { persona_id: 'P-EQ', movimiento_alta_id: 'M-EQ', tipo_activo: 'LAPTOP', estado: 'ASIGNADO', identificador: 'LT-001' };
+if (context.webEquipoEstadoMovimientoV18_(equipmentMovement, []).asignado ||
+    !context.webEquipoEstadoMovimientoV18_(equipmentMovement, [assetBase]).completo ||
+    !context.webEquipoEstadoMovimientoV18_(equipmentMovement, [{ ...assetBase, identificador: '' }]).identificador_pendiente ||
+    context.webEquipoEstadoMovimientoV18_(equipmentMovement, [{ ...assetBase, estado: 'DEVUELTO' }]).asignado ||
+    context.webEquipoEstadoMovimientoV18_(equipmentMovement, [{ ...assetBase, movimiento_alta_id: 'M-OLD' }]).asignado) {
+  throw new Error('Equipment status must match the movement and exclude returned or historical assets');
+}
+console.log('PASS dashboard/detail equipment next step, identifier state, terminal flow, and active asset scope');
 
 const accessWorkflow = vm.runInNewContext(
   '(' + extractInlineFunction('accessWorkflowV18_') + ')'
@@ -592,6 +631,7 @@ const initialDetail = {
   movimiento: { movimiento_id: 'M-EQ', estado: 'PREPARACION', estado_etiqueta: 'Preparación' },
   persona: { persona_id: 'P-EQ', nombre_completo: 'Fixture', estado_laboral: 'PREINGRESO' },
   resumen: { total: 5, pendientes_obligatorias: 4 },
+  equipo: { asignado: false, completo: false, identificador_pendiente: false, ambigua: false },
   tareas: [{ tarea_id: 'T-011', estado: 'PENDIENTE' }, { tarea_id: 'T-BASE', estado: 'PENDIENTE' }],
   activos: []
 };
@@ -599,6 +639,7 @@ const expectedDetail = {
   ...initialDetail,
   movimiento: { ...initialDetail.movimiento, estado: 'PREPARACION', estado_etiqueta: 'Preparación' },
   resumen: { total: 9, pendientes_obligatorias: 7 },
+  equipo: { asignado: true, completo: true, identificador_pendiente: false, ambigua: false },
   tareas: [taskChanged, initialDetail.tareas[1], ...newConditionalTasks],
   activos: [{ asignacion_id: 'AS-EQ', tipo_activo: 'LAPTOP', estado: 'ASIGNADO' }]
 };
@@ -606,6 +647,7 @@ const delta = {
   activo: expectedDetail.activos[0], tareas: [taskChanged, ...newConditionalTasks],
   resumen: expectedDetail.resumen,
   movimiento: expectedDetail.movimiento,
+  equipo: expectedDetail.equipo,
   persona: null, recuperado: false
 };
 const endpointResponse = { ok: true, delta };

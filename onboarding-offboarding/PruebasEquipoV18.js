@@ -1,12 +1,12 @@
 /** Fixtures puras de planificación y recuperación del registro de equipo. */
 function pruebaRegistroEquipoV18Pura() {
   const respuestaContrato = onbEquipoRespuestaV18_({ activo: { asignacion_id: 'AS-C' }, tareas: [],
-    resumen: {}, movimiento: { movimiento_id: 'M-C', estado: 'PREPARACION' }, persona: null, recuperado: false,
+    resumen: {}, movimiento: { movimiento_id: 'M-C', estado: 'PREPARACION' }, equipo: { asignado: false, completo: false, identificador_pendiente: false, ambigua: false }, persona: null, recuperado: false,
     resultado: { activo: { fecha_asignacion: new Date('2026-10-05T12:00:00Z') } } });
   equipoAfirmarV18_(Object.keys(respuestaContrato).join(',') === 'ok,delta', 'contrato Web explícito contiene únicamente ok y delta');
   equipoAfirmarV18_(respuestaContrato.ok === true && respuestaContrato.delta.activo.asignacion_id === 'AS-C', 'el wrapper interno preserva los datos autoritativos');
   equipoAfirmarV18_(!Object.prototype.hasOwnProperty.call(respuestaContrato, 'resultado') &&
-    Object.keys(respuestaContrato.delta).join(',') === 'activo,tareas,resumen,movimiento,persona,recuperado',
+    Object.keys(respuestaContrato.delta).join(',') === 'activo,tareas,resumen,movimiento,equipo,persona,recuperado',
     'el contrato Web excluye el objeto interno con fechas Date y limita el delta a campos consumidos');
   const movimiento = {
     movimiento_id: 'M-EQ', persona_id: 'P-EQ', tipo: 'ONBOARDING', operacion_id: 'OP-EQ',
@@ -150,11 +150,13 @@ function pruebaRegistroEquipoV18Pura() {
     resumen: recalculoFinalEquipo.resumen,
     movimiento: { movimiento_id: movimiento.movimiento_id, tipo: movimiento.tipo, estado: recalculoFinalEquipo.movimiento.estado,
       estado_etiqueta: tareaEtiquetaMovimiento_(recalculoFinalEquipo.movimiento.estado), cerrado_at: '' },
+    equipo: webEquipoEstadoMovimientoV18_(movimiento, [activoValido]),
     persona: null, recuperado: false
   });
   equipoAfirmarV18_(deltaFinalEquipo.delta.tareas.find(t => t.codigo_catalogo === 'ON-012').estado === 'COMPLETADA',
     'el delta autoritativo contiene ON-012 nueva ya resuelta');
   equipoAfirmarV18_(deltaFinalEquipo.delta.resumen.resueltas === 2, 'el delta devuelve resumen final autoritativo');
+  equipoAfirmarV18_(deltaFinalEquipo.delta.equipo.completo === true, 'el delta devuelve el estado de equipo derivado actualizado');
 
   const planReconciliacion = onbEquipoPlanReconciliacionV18_(
     movimiento, [{ rowNumber: 9, data: tarea012Derivada }], [activoValido], plantillas, perfil.email

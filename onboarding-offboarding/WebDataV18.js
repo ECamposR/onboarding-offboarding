@@ -34,6 +34,8 @@ function webIndiceOperativoV18_(ctx) {
 
   const operaciones = ctxLeerTablaV18_(ctx, 'Operaciones');
 
+  const activos = ctxLeerTablaV18_(ctx, 'Activos');
+
   return {
 
     movimientos: movimientos,
@@ -41,6 +43,10 @@ function webIndiceOperativoV18_(ctx) {
     personas: personas,
 
     tareas: tareas,
+
+    activos: activos,
+
+    activosPorMovimientoAlta: webAgruparV18_(activos, 'movimiento_alta_id'),
 
     operaciones: operaciones,
 
@@ -125,9 +131,17 @@ function webMovimientoResumenV18_(movimiento, perfil, indices) {
 
   const resumen = tareaResumenEstados_(tareas);
 
+  const equipo = webEquipoEstadoMovimientoV18_(
+    movimiento,
+    indices.activosPorMovimientoAlta
+      ? indices.activosPorMovimientoAlta.get(movimiento.movimiento_id) || []
+      : []
+  );
+
   const misPendientes = tareas.filter(t =>
     authNormalizarEmail_(t.responsable_email) === perfil.email &&
-    !tareaEsResuelta_(t.estado)
+    !tareaEsResuelta_(t.estado) &&
+    !(equipo.completo && ['ON-011', 'ON-012'].includes(t.codigo_catalogo))
   ).length;
 
   return {
@@ -169,10 +183,37 @@ function webMovimientoResumenV18_(movimiento, perfil, indices) {
 
     bloqueadas: resumen.bloqueadas,
 
-    mis_tareas: misPendientes
+    mis_tareas: misPendientes,
+
+    equipo_asignado: equipo.asignado,
+
+    equipo_asignado_completo: equipo.completo,
+
+    equipo_identificador_pendiente: equipo.identificador_pendiente,
+
+    equipo_asignacion_ambigua: equipo.ambigua
 
   };
 
+}
+
+
+/** Estado derivado de equipo: solo cuenta un activo vigente del movimiento. */
+function webEquipoEstadoMovimientoV18_(movimiento, activos) {
+  const asignados = (activos || []).filter(activo =>
+    activo.persona_id === movimiento.persona_id &&
+    activo.movimiento_alta_id === movimiento.movimiento_id &&
+    activo.estado === 'ASIGNADO' &&
+    typeof ONB_TIPOS_EQUIPO !== 'undefined' &&
+    ONB_TIPOS_EQUIPO.includes(activo.tipo_activo)
+  );
+  const completos = asignados.filter(activo => onbEquipoActivoTieneIdentificadorV18_(activo, movimiento));
+  return {
+    asignado: asignados.length > 0,
+    completo: asignados.length === 1 && completos.length === 1,
+    identificador_pendiente: asignados.length === 1 && completos.length === 0,
+    ambigua: asignados.length > 1
+  };
 }
 
 
@@ -268,6 +309,14 @@ function webDashboardV18_(perfil, indices, operacionesVisibles) {
 
       };
 
+    })
+    // Una asignación válida satisface el requisito operativo aunque una tarea
+    // histórica ON-011/ON-012 haya quedado pendiente. No se altera la tarea;
+    // solo se evita recomendar de nuevo una acción ya demostrada por Activos.
+    .filter(t => {
+      const movimiento = movimientosPorId.get(t.movimiento_id);
+      return !(movimiento && movimiento.equipo_asignado_completo &&
+        ['ON-011', 'ON-012'].includes(t.codigo_tarea));
     });
 
   misTareas.sort((a, b) => {

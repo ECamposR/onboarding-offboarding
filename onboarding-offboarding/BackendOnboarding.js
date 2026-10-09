@@ -2367,6 +2367,7 @@ function onbEquipoRespuestaV18_(delta) {
       tareas: delta.tareas,
       resumen: delta.resumen,
       movimiento: delta.movimiento,
+      equipo: delta.equipo,
       persona: delta.persona || null,
       recuperado: delta.recuperado === true
     }
@@ -2494,6 +2495,9 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
     const delta = {
       activo: onbSerializarActivo_(activo, zona),
       activos: [onbSerializarActivo_(activo, zona)],
+      equipo: webEquipoEstadoMovimientoV18_(movimiento, recuperado
+        ? todosActivos
+        : todosActivos.concat([activo])),
       tareas: afectadas.map(t => tareaSerializarTarea_(t, zona)),
       resumen: recalculo.resumen,
       movimiento: {

@@ -3260,6 +3260,7 @@
     const movement = detail.movimiento || {};
     const tasks = detail.tareas || [];
     const accesses = detail.accesos || [];
+    const equipment = detail.equipo || {};
     const email = String(user.email || '').toLowerCase();
     const admin = user.admin === true;
     const roles = user.roles || [];
@@ -3280,8 +3281,7 @@
       return access && access.estado !== 'HABILITADO';
     });
     const equipmentTask = taskByCode('ON-011');
-    const equipmentAssigned = (detail.activos || []).some(asset =>
-      asset.estado === 'ASIGNADO' && ['LAPTOP', 'ESCRITORIO'].includes(asset.tipo_activo));
+    const equipmentAssigned = equipment.asignado === true;
     const manualPending = tasks.find(task => !resolved(task) && !structuredTaskType(task));
     const firstPendingOperational = tasks.find(task => !resolved(task) &&
       task.codigo_catalogo !== 'ON-003' && task.codigo_catalogo !== 'ON-004' &&
@@ -3296,7 +3296,7 @@
       { label: 'Solicitud', done: ticketDone, detail: ticketDone ? 'Registrada' : 'Pendiente' },
       { label: 'Recepción de accesos', done: pendingReceipt.length === 0, detail: `${credentialTasks.length - pendingReceipt.length} de ${credentialTasks.length}` },
       { label: 'Habilitación', done: pendingEnable.length === 0, detail: `${enabledCount} de ${accessSystems.size}` },
-      { label: 'Equipo', done: !!resolved(equipmentTask) || equipmentAssigned, detail: equipmentAssigned ? 'Asignado' : (resolved(equipmentTask) ? 'Resuelto' : 'Pendiente') },
+      ...(equipmentTask || equipmentAssigned ? [{ label: 'Equipo', done: !!resolved(equipmentTask) || equipment.completo === true, detail: equipment.completo ? 'Asignado' : (equipment.identificador_pendiente ? 'Identificador pendiente' : (resolved(equipmentTask) ? 'Resuelto' : 'Pendiente')) }] : []),
       { label: 'Preparación', done: tasks.filter(task => !structuredTaskType(task) && task.codigo_catalogo !== 'ON-011' && task.codigo_catalogo !== 'ON-012').every(resolved), detail: `${tasks.filter(task => !structuredTaskType(task) && !resolved(task) && task.codigo_catalogo !== 'ON-011' && task.codigo_catalogo !== 'ON-012').length} pendientes` }
     ];
 
@@ -3318,6 +3318,12 @@
         ? { title: 'Habilitar los accesos recibidos', message: `${enabledCount} de ${accessSystems.size} habilitados.`, action: 'Gestionar accesos', destination: 'resources', focus: 'access-section', progress }
         : { title: 'En espera de IT', message: `${enabledCount} de ${accessSystems.size} accesos habilitados.`, destination: '', focus: '', progress };
     }
+    if (equipment.ambigua === true) {
+      return { title: 'Revisar los equipos asignados', message: 'Hay más de un equipo vigente asociado a este onboarding.', action: 'Revisar equipo', destination: 'resources', focus: 'equipment-section', progress };
+    }
+    if (equipment.identificador_pendiente === true) {
+      return { title: 'Completar el identificador del equipo', message: 'El equipo ya está asignado; falta un identificador válido.', action: 'Revisar equipo', destination: 'resources', focus: 'equipment-section', progress };
+    }
     if (equipmentTask && firstPendingOperational && firstPendingOperational.codigo_catalogo === 'ON-011' &&
         !resolved(equipmentTask) && !equipmentAssigned) {
       return canRole('IT') && canTask(equipmentTask)
@@ -3329,11 +3335,18 @@
         ? { title: 'Completar tareas pendientes', message: `${tasks.filter(task => !resolved(task) && !structuredTaskType(task)).length} tareas manuales requieren atención.`, action: 'Ver tareas', destination: 'tasks', focus: '', progress }
         : { title: 'En espera de ' + waitingRole(manualPending), message: manualPending.descripcion || 'La persona responsable debe continuar.', destination: '', focus: '', progress };
     }
-    const linked = tasks.find(task => !resolved(task) && structuredTaskType(task));
+    const linked = tasks.find(task => !resolved(task) && structuredTaskType(task) &&
+      !(equipment.completo === true && ['ON-011', 'ON-012'].includes(task.codigo_catalogo)));
     if (linked) {
       const type = structuredTaskType(linked);
       const destination = type === 'EQUIPMENT' ? 'resources' : (type === 'ACCESS_RECEIPT' ? 'resources' : 'summary');
       return { title: 'Continuar: ' + (linked.descripcion || 'acción pendiente'), message: structuredTaskMessage(type), action: type === 'EQUIPMENT' ? 'Gestionar equipo' : (type === 'ACCESS_RECEIPT' ? 'Gestionar accesos' : 'Ir a la solicitud'), destination, focus: type === 'EQUIPMENT' ? 'equipment-section' : (type === 'ACCESS_RECEIPT' ? 'access-section' : 'ticketReference'), progress };
+    }
+    if (movement.estado === 'LISTO_PARA_INGRESO') {
+      return { title: 'Listo para ingreso', message: 'Sin acciones pendientes. El ingreso queda sujeto a la fecha efectiva.', destination: '', focus: '', progress };
+    }
+    if (tasks.every(resolved)) {
+      return { title: 'Sin acciones pendientes', message: 'Todas las tareas del onboarding están resueltas.', destination: '', focus: '', progress };
     }
     return { title: 'Revisar el avance del onboarding', message: 'El movimiento sigue abierto y no hay una acción local pendiente.', action: 'Ver tareas', destination: 'tasks', focus: '', progress };
   }
@@ -3604,12 +3617,16 @@
 
 
   function dashboardMovementNextStepV18_(movement, taskEntries) {
-    const first = taskEntries && taskEntries[0];
+    const entries = (taskEntries || []).filter(entry =>
+      !(movement.equipo_asignado_completo && ['ON-011', 'ON-012'].includes(entry.task.codigo_tarea)));
+    const first = entries[0];
+    if (movement.equipo_asignacion_ambigua) return { label: 'Revisar', text: 'Hay varios equipos asignados.' };
+    if (movement.equipo_identificador_pendiente) return { label: 'Siguiente paso', text: 'Completar el identificador del equipo asignado.' };
     if (first && first.task.estado === 'BLOQUEADA') return { label: 'Bloqueado por', text: first.task.descripcion };
     if (first) return { label: 'Siguiente paso', text: first.task.descripcion };
     if (Number(movement.bloqueadas || 0) > 0) return { label: 'Bloqueado', text: 'Una tarea requiere resolución.' };
-    if (movement.estado === 'LISTO_PARA_INGRESO') return { label: 'Listo', text: 'Listo para ingreso · pendiente de fecha efectiva.' };
-    if (Number(movement.progreso || 0) >= 100) return { label: 'Listo', text: 'Pendiente de la fecha efectiva.' };
+    if (movement.estado === 'LISTO_PARA_INGRESO') return { label: 'Listo', text: 'Listo para ingreso. Sin acciones pendientes.' };
+    if (Number(movement.progreso || 0) >= 100) return { label: 'Listo', text: 'Sin tareas pendientes.' };
     return { label: 'Siguiente paso', text: movement.estado_etiqueta || 'Continuar el proceso.' };
   }
 
@@ -7834,6 +7851,7 @@
     if (!response || response.ok !== true || !delta || !delta.activo ||
         !delta.activo.asignacion_id || !Array.isArray(delta.tareas) ||
         delta.tareas.some(t => !t || !t.tarea_id) ||
+        !delta.equipo || typeof delta.equipo.completo !== 'boolean' ||
         !delta.resumen || typeof delta.resumen !== 'object' ||
         !delta.movimiento || !delta.movimiento.movimiento_id ||
         typeof delta.movimiento.estado !== 'string' ||
@@ -7860,6 +7878,7 @@
       tareas,
       activos,
       resumen: delta.resumen,
+      equipo: delta.equipo,
       movimiento: { ...detalleAnterior.movimiento, ...delta.movimiento },
       persona: delta.persona && detalleAnterior.persona
         ? { ...detalleAnterior.persona, ...delta.persona }
