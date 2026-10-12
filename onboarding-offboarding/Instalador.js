@@ -275,12 +275,13 @@ function instalarBaseDatos() {
     asegurarConfiguracionNotificacionV19_(ss);
     asegurarConfiguracionEmailPruebaV19_(ss);
     cargarAudienciasNotificacionV19_(ss);
-    cargarReglasNotificacionV19_(ss);
     asegurarConfiguracionAlertasV19_(ss);
     asegurarConfiguracionEstadosFechaV19_(ss);
 
-    // Aplicar validaciones.
+    // Actualizar primero las validaciones heredadas de evento_codigo: una
+    // hoja V1.9-D aún puede rechazar los eventos nuevos al insertar semillas.
     aplicarValidaciones_(ss);
+    cargarReglasNotificacionV19_(ss);
 
     SpreadsheetApp.flush();
 

@@ -213,8 +213,9 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     let cells = [headers.slice()];
     if (physicalRows) cells = cells.concat(physicalRows);
     let maxColumns = Math.max(26, headers.length);
+    const validations = new Map();
     const sheet = {
-      name, maxRows: 1000, filter: null, writes: 0,
+      name, cells, maxRows: 1000, filter: null, writes: 0,
       getName() { return this.name; }, setName(value) { this.name = value; },
       getLastRow() { for (let i = cells.length - 1; i >= 0; i--) if (cells[i].some(v => v !== '' && v != null)) return i + 1; return 0; },
       getMaxRows() { return this.maxRows; }, getMaxColumns() { return maxColumns; },
@@ -226,8 +227,20 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     function range(row, col, rows, cols) {
       return {
         getValues() { return Array.from({ length: rows }, (_, y) => Array.from({ length: cols }, (_, x) => (cells[row - 1 + y] || [])[col - 1 + x] ?? '')); },
-        setValues(values) { sheet.writes++; values.forEach((line, y) => { while (cells.length <= row - 1 + y) cells.push([]); line.forEach((value, x) => { cells[row - 1 + y][col - 1 + x] = value; }); }); },
-        clearDataValidations() {}, setDataValidation() {}, setNumberFormat() {}, createFilter() { sheet.filter = {}; },
+        setValues(values) {
+          values.forEach((line, y) => line.forEach((value, x) => {
+            const validation = validations.get((row + y) + ':' + (col + x));
+            if (value !== '' && validation && validation.allowedValues && !validation.allowedValues.includes(value)) {
+              throw new Error('Los datos introducidos en la celda ' + String.fromCharCode(64 + col + x) + (row + y) + ' (' + value + ') infringen las reglas de validación de datos definidas en esta celda.');
+            }
+          }));
+          sheet.writes++;
+          values.forEach((line, y) => { while (cells.length <= row - 1 + y) cells.push([]); line.forEach((value, x) => { cells[row - 1 + y][col - 1 + x] = value; }); });
+        },
+        clearDataValidations() { for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) validations.delete((row + y) + ':' + (col + x)); },
+        setDataValidation(validation) { for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) validations.set((row + y) + ':' + (col + x), validation); },
+        getDataValidation() { return validations.get(row + ':' + col) || null; },
+        setNumberFormat() {}, createFilter() { sheet.filter = {}; },
         setBackground() { return this; }, setFontColor() { return this; }, setFontWeight() { return this; },
         setVerticalAlignment() { return this; }, setWrap() { return this; }, setFontFamily() { return this; }
       };
@@ -246,12 +259,61 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
   const oldValidation = SpreadsheetApp.newDataValidation;
   const oldActive = SpreadsheetApp.activeSpreadsheet;
   const oldFlush = SpreadsheetApp.flush;
-  SpreadsheetApp.newDataValidation = () => ({ requireValueInList() { return this; }, requireCheckbox() { return this; }, setAllowInvalid() { return this; }, build() { return {}; } });
+  SpreadsheetApp.newDataValidation = () => {
+    const rule = { allowedValues: null, checkbox: false };
+    return {
+      requireValueInList(values) { rule.allowedValues = values.slice(); return this; },
+      requireCheckbox() { rule.checkbox = true; return this; },
+      setAllowInvalid(allow) { rule.allowInvalid = allow; return this; },
+      build() { return { ...rule }; }
+    };
+  };
   SpreadsheetApp.flush = () => {};
   const runInstall = ss => { SpreadsheetApp.activeSpreadsheet = ss; instalarBaseDatos(); };
   try {
+    const preflightBloqueado = makeSpreadsheet('Notificaciones', legacy);
+    preflightBloqueado.sheets.push(makeSheet('PestanaAjena', ['dato'], [['conservar']]));
+    let errorPreflight = '';
+    try { runInstall(preflightBloqueado); } catch (error) { errorPreflight = error.message; }
+    afirmar(/contiene información/.test(errorPreflight) && preflightBloqueado.sheets.every(sh => sh.writes === 0), 'preflight global bloquea antes de migrar o escribir en estado desconocido: ' + errorPreflight);
+
     // Reproduce el runtime: hojas V1.8/V1.9-A correctas y Notificaciones legacy vacía.
     const ss = makeSpreadsheet('Notificaciones', legacy);
+    const movementRow = Array(DB.Movimientos.length).fill('');
+    [['movimiento_id', 'M-KEEP'], ['codigo', 'ONB-2026-0001'], ['persona_id', 'P-KEEP'], ['tipo', 'ONBOARDING'], ['operacion_id', 'SV-SS'], ['fecha_efectiva', new Date('2026-10-12T12:00:00Z')], ['estado', 'PENDIENTE_CONFIRMACION'], ['estado_incorporacion', 'PENDIENTE']].forEach(([key, value]) => { movementRow[DB.Movimientos.indexOf(key)] = value; });
+    ss.getSheetByName('Movimientos').cells.push(movementRow);
+    const legacyAccessHeaders = INSTALADOR_SCHEMAS_V19_E_.Accesos;
+    const accessSheet = ss.getSheetByName('Accesos');
+    accessSheet.cells[0] = legacyAccessHeaders.slice();
+    accessSheet.cells.push(['A-KEEP', 'P-KEEP', 'SYS1', 'usuario-test', 'HABILITADO', 'M-KEEP', new Date('2026-10-01T12:00:00Z'), '', '', '']);
+    const legacyAssetHeaders = INSTALADOR_SCHEMAS_V19_E_.Activos;
+    const assetSheet = ss.getSheetByName('Activos');
+    assetSheet.cells[0] = legacyAssetHeaders.slice();
+    assetSheet.cells.push(['AS-KEEP', 'P-KEEP', 'LAPTOP', 'EQ-KEEP', '', new Date('2026-10-01T12:00:00Z'), 'M-KEEP', 'ASIGNADO', '']);
+    const audiencesSheet = ss.getSheetByName('Audiencias');
+    audiencesSheet.cells.push(
+      ['AUD-IT', 'IT', 'IT', '', true, new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z')],
+      ['AUD-ADM', 'ADMINISTRACION', 'Administración', '', true, new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z')]
+    );
+    const rulesSheet = ss.getSheetByName('ReglasNotificacion');
+    const rulesPrevias = [];
+    ['ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'FECHA_EFECTIVA_CAMBIADA'].forEach((evento, i) => {
+      rulesPrevias.push(['R-OLD-' + i + '-IT', evento, 'AUDIENCIA', 'AUD-IT', '', 'EMAIL', false, 'regla previa', new Date(), new Date()]);
+      rulesPrevias.push(['R-OLD-' + i + '-ADM', evento, 'AUDIENCIA', 'AUD-ADM', '', 'EMAIL', false, 'regla previa', new Date(), new Date()]);
+      rulesPrevias.push(['R-OLD-' + i + '-RESP', evento, 'RESPONSABLE_MOVIMIENTO', '', '', 'EMAIL', false, 'regla previa', new Date(), new Date()]);
+    });
+    for (let i = 0; i < 8; i++) rulesPrevias.push(['R-EXTRA-' + i, 'ALTA_CREADA', 'RESPONSABLE_MOVIMIENTO', '', 'SV-TEST-' + i, 'EMAIL', false, 'regla previa', new Date(), new Date()]);
+    rulesSheet.cells.push(...rulesPrevias);
+    const whitelistAnterior = [
+      'ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'FECHA_EFECTIVA_CAMBIADA',
+      'MOVIMIENTO_BLOQUEADO_CRITICO', 'ALTA_PROXIMA_ACCESOS_PENDIENTES',
+      'BAJA_PROXIMA_ACCESOS_ACTIVOS', 'TAREA_OBLIGATORIA_VENCIDA'
+    ];
+    rulesSheet.getRange(2, 2, rulesSheet.getMaxRows() - 1, 1).setDataValidation({ allowedValues: whitelistAnterior, allowInvalid: false });
+    cargarAudienciasNotificacionV19_(ss);
+    let rechazoWhitelistAntigua = '';
+    try { cargarReglasNotificacionV19_(ss); } catch (error) { rechazoWhitelistAntigua = error.message; }
+    afirmar(rechazoWhitelistAntigua.includes('B22') && rechazoWhitelistAntigua.includes('INGRESO_CONFIRMADO'), 'fixture reproduce el rechazo de Sheets en B22 al sembrar un evento V1.9-E bajo whitelist V1.9-D: ' + rechazoWhitelistAntigua);
     const config = ss.getSheetByName('Configuracion');
     config.getRange(2, 1, 4, 3).setValues([
       ['NOTIFICACIONES_V19_ACTIVAS', 'SI', 'valor conservado'],
@@ -261,6 +323,19 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     ]);
     runInstall(ss);
     afirmar(JSON.stringify(instaladorLeerEncabezados_(ss.getSheetByName('Notificaciones'))) === JSON.stringify(DB.Notificaciones), 'instalador migra schema V1.9-A vacío al actual');
+    afirmar(JSON.stringify(instaladorLeerEncabezados_(accessSheet)) === JSON.stringify(DB.Accesos) && accessSheet.getRange(2, 1, 1, DB.Accesos.length).getValues()[0][0] === 'A-KEEP' && JSON.stringify(instaladorLeerEncabezados_(assetSheet)) === JSON.stringify(DB.Activos) && assetSheet.getRange(2, 1, 1, DB.Activos.length).getValues()[0][0] === 'AS-KEEP', 'instalador reanuda schemas conocidos mixtos de Accesos y Activos conservando registros');
+    afirmar(ss.getSheetByName('Movimientos').getRange(2, DB.Movimientos.indexOf('movimiento_id') + 1, 1, 1).getValues()[0][0] === 'M-KEEP' && ss.getSheetByName('Movimientos').getRange(2, DB.Movimientos.indexOf('fecha_efectiva') + 1, 1, 1).getValues()[0][0].getTime() === new Date('2026-10-12T12:00:00Z').getTime(), 'instalador preserva onboarding existente y fecha programada');
+    const nuevaValidacionEvento = rulesSheet.getRange(2, 2, 1, 1).getDataValidation();
+    afirmar(JSON.stringify(nuevaValidacionEvento.allowedValues) === JSON.stringify(NOTIFICACION_V19_EVENTOS), 'instalador usa el catálogo autoritativo completo para la validación de reglas');
+    afirmar(nuevaValidacionEvento.allowedValues.includes('INGRESO_CONFIRMADO') && nuevaValidacionEvento.allowedValues.includes('INGRESO_NO_REALIZADO') && nuevaValidacionEvento.allowedValues.includes('CANCELACION_INICIADA'), 'instalador actualiza validación antes de insertar semillas V1.9-E');
+    const validacionEventoOutbox = ss.getSheetByName('EventosNotificacion').getRange(2, 2, 1, 1).getDataValidation();
+    const validacionEstadoMovimiento = ss.getSheetByName('Movimientos').getRange(2, DB.Movimientos.indexOf('estado') + 1, 1, 1).getDataValidation();
+    const validacionEstadoIncorporacion = ss.getSheetByName('Movimientos').getRange(2, DB.Movimientos.indexOf('estado_incorporacion') + 1, 1, 1).getDataValidation();
+    const validacionEstadoActivo = ss.getSheetByName('Activos').getRange(2, DB.Activos.indexOf('estado') + 1, 1, 1).getDataValidation();
+    afirmar(validacionEventoOutbox.allowedValues.includes('INGRESO_CONFIRMADO') && validacionEstadoMovimiento.allowedValues.includes('CANCELACION_EN_PROCESO') && validacionEstadoMovimiento.allowedValues.includes('PENDIENTE_CONFIRMACION') && validacionEstadoMovimiento.allowedValues.includes('INGRESO_NO_REALIZADO') && validacionEstadoIncorporacion.allowedValues.includes('CONFIRMADO') && validacionEstadoIncorporacion.allowedValues.includes('NO_SE_PRESENTO') && validacionEstadoActivo.allowedValues.includes('NO_ENTREGADO'), 'validaciones V1.9-E de outbox, movimiento, incorporación y activo');
+    let codigoInventadoRechazado = false;
+    try { rulesSheet.getRange(rulesSheet.getLastRow() + 1, 2, 1, 1).setValues([['EVENTO_INVENTADO']]); } catch (_) { codigoInventadoRechazado = true; }
+    afirmar(codigoInventadoRechazado, 'whitelist sigue rechazando códigos de evento no soportados');
     afirmar(instaladorContarFilasLogicas_(ss.getSheetByName('Notificaciones'), 'notificacion_id') === 0, 'migración vacía no crea entregas');
     afirmar(ss.getSheetByName('Configuracion').getRange(2, 1, 1, 3).getValues()[0][1] === 'SI', 'migración conserva configuración existente');
     const seedCounts = ['Audiencias', 'ReglasNotificacion', 'Configuracion'].map(n => instaladorContarFilasLogicas_(ss.getSheetByName(n), DB[n][0]));
@@ -269,6 +344,11 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     afirmar(configuracionFilas.some(f => f[0] === 'ALERTAS_V19_MOVIMIENTO_PRUEBA' && f[1] === 'MOV-TEST'), 'instalador conserva movimiento de prueba existente');
     afirmar(instaladorContarFilasLogicas_(ss.getSheetByName('Alertas'), 'alerta_id') === 0 && instaladorContarFilasLogicas_(ss.getSheetByName('DiasNoLaborales'), 'dia_no_laboral_id') === 0, 'instalador no siembra alertas ni feriados');
     const ruleRows = ss.getSheetByName('ReglasNotificacion').getRange(2, 1, ss.getSheetByName('ReglasNotificacion').getLastRow() - 1, DB.ReglasNotificacion.length).getValues();
+    const eventosLifecycle = ['INGRESO_CONFIRMADO', 'INGRESO_NO_REALIZADO', 'FECHA_EFECTIVA_CAMBIADA', 'CANCELACION_INICIADA', 'MOVIMIENTO_CANCELADO'];
+    afirmar(ruleRows.some(f => f[0] === 'R-OLD-0-IT') && eventosLifecycle.every(evento =>
+      ['AUD-IT', 'AUD-ADM'].every(audienciaId => ruleRows.some(f => f[1] === evento && f[2] === 'AUDIENCIA' && f[3] === audienciaId && f[6] === false)) &&
+      ruleRows.some(f => f[1] === evento && f[2] === 'RESPONSABLE_OPERATIVO' && f[6] === false)
+    ), 'preserva reglas existentes y añade las cinco familias de semillas V1.9-E desactivadas');
     afirmar(ruleRows.some(f => f[1] === 'ALTA_PROXIMA_ACCESOS_PENDIENTES' && f[2] === 'RESPONSABLE_ACCESOS' && f[6] === false) && ruleRows.some(f => f[1] === 'BAJA_PROXIMA_ACCESOS_ACTIVOS' && f[2] === 'RESPONSABLE_DESACTIVACION' && f[6] === false) && ruleRows.some(f => f[1] === 'TAREA_OBLIGATORIA_VENCIDA' && f[2] === 'RESPONSABLE_OPERATIVO' && f[6] === false), 'reglas nuevas se siembran desactivadas');
     runInstall(ss); runInstall(ss);
     afirmar(JSON.stringify(seedCounts) === JSON.stringify(['Audiencias', 'ReglasNotificacion', 'Configuracion'].map(n => instaladorContarFilasLogicas_(ss.getSheetByName(n), DB[n][0]))), 'segunda y tercera instalación no duplican semillas');
