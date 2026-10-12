@@ -4214,11 +4214,30 @@
 
     try {
 
-      STATE.detalle =
-        await server(
-          'apiWebDetalleMovimiento',
-          id
+      STATE.detalle = null;
+
+      const respuesta = await server(
+        'apiWebDetalleMovimiento',
+        id
+      );
+
+      if (
+        !respuesta ||
+        respuesta.ok !== true ||
+        !respuesta.movimiento ||
+        respuesta.movimiento.movimiento_id !== id ||
+        !respuesta.persona ||
+        !respuesta.resumen ||
+        !Array.isArray(respuesta.tareas) ||
+        !Array.isArray(respuesta.accesos) ||
+        !Array.isArray(respuesta.activos)
+      ) {
+        throw new Error(
+          'No se pudo cargar el detalle completo del movimiento. Intentá nuevamente.'
         );
+      }
+
+      STATE.detalle = respuesta;
 
       STATE.dashboardTaskFocusId = options && options.taskId ? options.taskId : '';
 
@@ -4244,8 +4263,17 @@
       error
     ) {
 
+      STATE.detalle = null;
+      const modalRoot = document.getElementById('modalRoot');
+      if (modalRoot) {
+        modalRoot.classList.add('hidden');
+        modalRoot.innerHTML = '';
+      }
+
       toast(
-        error.message,
+        error && error.message
+          ? error.message
+          : 'No se pudo cargar el detalle del movimiento. Intentá nuevamente.',
         true
       );
 
@@ -4257,6 +4285,21 @@
 
     }
 
+  }
+
+
+  async function handleOpenMovementClickV19_(event) {
+    const open = event.target.closest('[data-open-movement]');
+    if (!open) return false;
+
+    if (open.tagName === 'A') event.preventDefault();
+
+    await openMovement(
+      open.dataset.openMovement,
+      open.dataset.openTaskId ? { taskId: open.dataset.openTaskId } : null
+    );
+
+    return true;
   }
 
 
@@ -8754,27 +8797,7 @@
       }
 
 
-      const open =
-        target.closest(
-          '[data-open-movement]'
-        );
-
-
-      if (
-        open
-      ) {
-
-        if (open.tagName === 'A') event.preventDefault();
-
-        await openMovement(
-          open.dataset
-            .openMovement,
-          open.dataset.openTaskId ? { taskId: open.dataset.openTaskId } : null
-        );
-
-        return;
-
-      }
+      if (await handleOpenMovementClickV19_(event)) return;
 
 
       const create =

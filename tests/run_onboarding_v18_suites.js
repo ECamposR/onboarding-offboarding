@@ -79,7 +79,8 @@ const suites = [
   'pruebaSincronizacionEstadosV19Pura',
   'pruebaLimpiezaDatosV19Pura',
   'pruebaOnboardingV19EPura',
-  'pruebaHistorialMovimientosV19Pura'
+  'pruebaHistorialMovimientosV19Pura',
+  'pruebaDetalleTerminalHistorialV19Pura'
 ];
 const requestedSuite = process.env.ONB_SUITE || '';
 const suitesToRun = requestedSuite ? suites.filter(suite => suite === requestedSuite) : suites;
@@ -309,7 +310,7 @@ if (!/Ver todas las tareas \(' \+ prioritized\.length \+ '\)/.test(html) || !/Mo
   throw new Error('Dashboard expansion counter or accessibility state is missing');
 }
 const dashboardToggleStart = html.indexOf('const expandTasks = target.closest');
-const dashboardToggleEnd = html.indexOf('const open =', dashboardToggleStart);
+const dashboardToggleEnd = html.indexOf('if (await handleOpenMovementClickV19_(event)) return;', dashboardToggleStart);
 if (dashboardToggleStart < 0 || dashboardToggleEnd < 0 || /\bserver\s*\(|refreshDashboard\(/.test(html.slice(dashboardToggleStart, dashboardToggleEnd))) {
   throw new Error('Expanding dashboard tasks must be local and issue no RPC');
 }
@@ -508,26 +509,35 @@ function extractInlineFunction(name) {
 // the Temporal Dead Zone read in onboardingGuideV18_.
 async function testActualMovementDetailRender() {
   const calls = [];
-  const ui = { modal: '', toasts: [], loading: [], focused: [] };
+  const ui = { modal: '', toasts: [], loading: [], focused: [], historyNodes: {
+    historyMovements: { innerHTML: '' }, historyTotal: { textContent: '' }, historyPageLabel: { textContent: '' },
+    historyOperation: { value: '', innerHTML: '' }, activeMovementsView: { hidden: false }, historyMovementsView: { hidden: true }
+  } };
   const detailContext = vm.createContext({
     STATE: {
       bootstrap: { usuario: { email: '', admin_global: false, permisos: [] }, operaciones: [{ operacion_id: 'SV-SS', zona_horaria: 'America/El_Salvador' }], puestos: [], departamentos: [] },
-      detalle: null, activeDetailTab: 'summary', dashboardTaskFocusId: '', completedTasksExpandedMovementId: '', dashboard: { mis_tareas: [] }
+      detalle: null, activeDetailTab: 'summary', dashboardTaskFocusId: '', completedTasksExpandedMovementId: '', dashboard: { mis_tareas: [], movimientos: [] },
+      dashboardView: 'ACTIVE', history: { items: [], total: 0, page: 1, total_pages: 0 }, historyLoaded: false,
+      historyFilters: { q: '', tipo: '', resultado: '', operacion_id: '', desde: '', hasta: '' }
     },
     Intl, Date, Object, Set, String, Number, Array, Math, console,
     initialLoading: value => ui.loading.push(value),
     server: async (endpoint, id) => {
       calls.push({ endpoint, id });
+      if (endpoint === 'apiWebListarHistorialMovimientosV19') return { ok: true, items: [{ movimiento_id: 'M-DETAIL', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', estado: 'COMPLETADO', persona: 'Persona Fixture', operacion: 'San Salvador', puesto_id: 'DEV', fecha_efectiva: '2020-10-12', fecha_incorporacion_real: '2026-10-12', cerrado_at: '2026-10-12 12:00' }], total: 1, page: 1, page_size: 25, total_pages: 1, has_next: false, has_previous: false };
       if (endpoint !== 'apiWebDetalleMovimiento') throw new Error('Unexpected mutation RPC: ' + endpoint);
       return JSON.parse(JSON.stringify(detailContext.fixture));
     },
     toast: (message, isError) => ui.toasts.push({ message, isError }),
     requestAnimationFrame: callback => callback(),
-    document: { getElementById: id => id === 'arrivalDateV19'
+    document: { getElementById: id => ui.historyNodes[id] || (id === 'arrivalDateV19'
       ? { value: '2026-10-12' }
       : id === 'modalRoot'
-        ? { classList: { remove() {} }, set innerHTML(value) { ui.modal = value; } }
-        : { setAttribute() {}, focus() { ui.focused.push(id); }, scrollIntoView() {} } },
+        ? { classList: { remove() {}, add() {} }, set innerHTML(value) { ui.modal = value; } }
+        : { setAttribute() {}, focus() { ui.focused.push(id); }, scrollIntoView() {} }),
+      querySelector: () => ({ disabled: false, setAttribute() {} }),
+      querySelectorAll: () => [],
+    },
     esc: value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
     operationName: id => id, formatDate: value => value || '—',
     renderOnboardingSummary: () => '<section data-test-onboarding-summary></section>',
@@ -539,7 +549,8 @@ async function testActualMovementDetailRender() {
   for (const name of ['currentUserEmail', 'isAdmin', 'hasRole', 'structuredTaskType', 'structuredTaskMessage',
     'onboardingGuideV18_', 'renderWorkflowGuideV18_', 'renderOnboardingLifecycleV19_', 'responsibilityBox',
     'isMovementTerminalV19_', 'renderTerminalSummaryV19_',
-    'showModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
+    'showModal', 'closeModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
+    'renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'handleOpenMovementClickV19_',
     'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19']) {
     vm.runInContext(extractInlineFunction(name), detailContext);
   }
@@ -560,6 +571,7 @@ async function testActualMovementDetailRender() {
     ['PREPARACION', 'PENDIENTE', 'pending-task']
   ];
   const fixture = (state, arrival, withTasks) => ({
+    ok: true,
     movimiento: { movimiento_id: 'M-DETAIL', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', operacion_id: 'SV-SS', estado: state,
       estado_etiqueta: state, estado_incorporacion: arrival, fecha_efectiva: '2020-10-12', fecha_incorporacion_real: arrival === 'CONFIRMADO' ? '2020-10-13' : '',
       rrhh_email: 'hr@example.test', it_email: 'it@example.test', jefatura_email: 'mgr@example.test', ticket_referencia: 'REQ-1', motivo_cancelacion: 'DECISION_EMPRESA', observaciones: '' },
@@ -607,6 +619,7 @@ async function testActualMovementDetailRender() {
   };
   detailContext.server = async (endpoint, data) => {
     calls.push({ endpoint, id: data && data.movimiento_id });
+    if (endpoint === 'apiWebListarHistorialMovimientosV19') return { ok: true, items: [{ movimiento_id: 'M-DETAIL', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', estado: 'COMPLETADO', persona: 'Persona Fixture', operacion: 'San Salvador', puesto_id: 'DEV', fecha_efectiva: '2020-10-12', fecha_incorporacion_real: '2026-10-12', cerrado_at: '2026-10-12 12:00' }], total: 1, page: 1, page_size: 25, total_pages: 1, has_next: false, has_previous: false };
     if (endpoint === 'apiWebDetalleMovimiento') return JSON.parse(JSON.stringify(detailContext.fixture));
     if (endpoint !== 'apiWebConfirmarIngresoV19') throw new Error('Unexpected confirmation mutation: ' + endpoint);
     confirmationWrites++;
@@ -656,8 +669,48 @@ async function testActualMovementDetailRender() {
   releaseConfirmation();
   await firstConfirmation;
   if (detailContext.STATE.detalle.movimiento.estado_incorporacion !== 'CONFIRMADO') throw new Error('Serialized double-click confirmation did not apply the server detail');
+
+  detailContext.STATE.dashboardView = 'ACTIVE';
+  detailContext.STATE.historyLoaded = false;
+  detailContext.STATE.dashboard.movimientos = [];
+  detailContext.fixture = fixture('COMPLETADO', 'CONFIRMADO', true);
+  await detailContext.setMovementViewV19_('HISTORY');
+  const historyCardMatch = ui.historyNodes.historyMovements.innerHTML.match(/data-open-movement="([^"]+)"/);
+  if (!historyCardMatch || detailContext.STATE.dashboard.movimientos.some(item => item.movimiento_id === historyCardMatch[1])) {
+    throw new Error('History fixture must be absent from active dashboard movements before the card is clicked: ' + ui.historyNodes.historyMovements.innerHTML + ' / ' + JSON.stringify(ui.toasts));
+  }
+  const card = { tagName: 'BUTTON', dataset: { openMovement: historyCardMatch[1] } };
+  const clickEvent = { target: { closest: selector => selector === '[data-open-movement]' ? card : null }, preventDefault() {} };
+  const handled = await detailContext.handleOpenMovementClickV19_(clickEvent);
+  if (!handled || detailContext.STATE.detalle.movimiento.movimiento_id !== historyCardMatch[1] || !ui.modal.includes('data-detail-tab="summary"') || ui.modal.includes('data-arrival-confirm')) {
+    throw new Error('Actual History card click must fetch and render terminal detail in read-only mode by movement ID.');
+  }
+  detailContext.STATE.dashboardDirty = false;
+  await detailContext.closeModal();
+  if (detailContext.STATE.detalle !== null) throw new Error('Closing a historical detail must clear the current detail state.');
+  await detailContext.handleOpenMovementClickV19_(clickEvent);
+  if (detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO') throw new Error('Reopening a historical card must reload its terminal detail.');
+  detailContext.STATE.detalle = null;
+  detailContext.STATE.historyLoaded = false;
+  await detailContext.setMovementViewV19_('HISTORY');
+  await detailContext.handleOpenMovementClickV19_(clickEvent);
+  if (detailContext.STATE.detalle.movimiento.movimiento_id !== 'M-DETAIL') throw new Error('Reloading the page and reopening History must fetch terminal detail again.');
+
+  const previousDetail = detailContext.STATE.detalle;
+  detailContext.server = async endpoint => endpoint === 'apiWebDetalleMovimiento' ? null : null;
+  ui.toasts.length = 0;
+  await detailContext.openMovement('M-DETAIL');
+  if (detailContext.STATE.detalle !== null || ui.modal !== '' || !ui.toasts.some(t => t.isError && t.message.includes('detalle completo'))) {
+    throw new Error('Null detail response must produce a readable error without opening a broken modal or retaining stale data.');
+  }
+  detailContext.server = async () => { throw new Error('No tenés acceso a este movimiento.'); };
+  ui.toasts.length = 0;
+  await detailContext.openMovement('M-DETAIL');
+  if (detailContext.STATE.detalle !== null || !ui.toasts.some(t => t.isError && t.message === 'No tenés acceso a este movimiento.')) throw new Error('RPC authorization failures must remain readable and must not render a detail.');
+  detailContext.STATE.detalle = previousDetail;
   console.log('PASS actual openMovement/renderDetail route across lifecycle states, roles, tabs, reloads, and zero mutations');
   console.log('PASS confirmation RPC/update UI, null/lost response recovery, pre/post-commit failure, and double-click guard');
+  console.log('PASS actual History card click -> terminal detail RPC -> read-only modal, absent active-list record, reopen, and null response');
 }
 
 async function testActualHistoryFrontend() {

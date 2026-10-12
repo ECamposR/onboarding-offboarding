@@ -1341,3 +1341,148 @@ function webTestAssertErrorV18_(ejecutar, mensajeEsperado) {
     'Error esperado "' + mensajeEsperado + '", recibido "' + mensaje + '".'
   );
 }
+
+
+function pruebaDetalleTerminalHistorialV19Pura() {
+  const datos = webTestDatosV18_(0);
+  const movimientoId = 'MOV-HISTORIAL-TERMINAL';
+  const personaId = 'P-HISTORIAL-TERMINAL';
+  datos.Personas.push(webTestRegistroV18_('Personas', {
+    persona_id: personaId,
+    nombre_completo: 'Persona Histórica',
+    estado_laboral: 'ACTIVO'
+  }));
+  datos.Movimientos.push(webTestRegistroV18_('Movimientos', {
+    movimiento_id: movimientoId,
+    codigo: 'ONB-2026-0001',
+    persona_id: personaId,
+    tipo: 'ONBOARDING',
+    operacion_id: 'SV1',
+    departamento_id: 'VENTAS',
+    puesto_id: 'VENDEDOR',
+    perfil: 'OPERATIVO',
+    fecha_efectiva: new Date('2026-10-12T12:00:00Z'),
+    fecha_incorporacion_real: new Date('2026-10-12T12:00:00Z'),
+    estado_incorporacion: 'CONFIRMADO',
+    estado: 'COMPLETADO',
+    cerrado_at: new Date('2026-10-12T18:47:22Z'),
+    ticket_referencia: 'REQ-1'
+  }));
+  datos.Movimientos.push(webTestRegistroV18_('Movimientos', {
+    movimiento_id: 'MOV-HISTORIAL-CANCELADO',
+    codigo: 'ONB-2026-0002',
+    persona_id: 'P-1',
+    tipo: 'OFFBOARDING',
+    operacion_id: 'SV1',
+    fecha_efectiva: new Date('2026-10-11T12:00:00Z'),
+    estado: 'CANCELADO',
+    cerrado_at: new Date('2026-10-12T18:00:00Z'),
+    motivo_cancelacion: 'DECISION_EMPRESA'
+  }));
+  datos.Movimientos.push(webTestRegistroV18_('Movimientos', {
+    movimiento_id: 'MOV-HISTORIAL-OFF-COMPLETADO',
+    codigo: 'OFF-2026-0001',
+    persona_id: 'P-1',
+    tipo: 'OFFBOARDING',
+    operacion_id: 'SV1',
+    fecha_efectiva: new Date('2026-10-10T12:00:00Z'),
+    estado: 'COMPLETADO',
+    cerrado_at: new Date('2026-10-12T18:00:00Z')
+  }));
+  for (let i = 0; i < 15; i++) {
+    datos.Tareas.push(webTestRegistroV18_('Tareas', {
+      tarea_id: 'HT-' + i,
+      movimiento_id: movimientoId,
+      codigo_catalogo: 'ON-' + String(i + 1).padStart(3, '0'),
+      descripcion: 'Tarea histórica ' + i,
+      categoria: 'GENERAL',
+      responsable_email: 'local@ejemplo.test',
+      obligatoria: true,
+      estado: 'COMPLETADA',
+      fecha_limite: new Date('2026-10-12T12:00:00Z')
+    }));
+  }
+  for (let i = 0; i < 5; i++) {
+    datos.Accesos.push(webTestRegistroV18_('Accesos', {
+      acceso_id: 'HA-' + i,
+      persona_id: personaId,
+      movimiento_alta_id: movimientoId,
+      sistema_id: 'CORREO',
+      estado: 'HABILITADO',
+      fecha_alta: new Date('2026-10-12T12:00:00Z')
+    }));
+  }
+  datos.Activos.push(webTestRegistroV18_('Activos', {
+    asignacion_id: 'HAS-1',
+    persona_id: personaId,
+    movimiento_alta_id: movimientoId,
+    tipo_activo: 'LAPTOP',
+    identificador: 'V19-LAP-001',
+    estado: 'ASIGNADO',
+    fecha_asignacion: new Date('2026-10-12T12:00:00Z')
+  }));
+  datos.Auditoria.push(webTestRegistroV18_('Auditoria', {
+    evento_id: 'AUD-HIST-1',
+    entidad: 'Movimientos',
+    entidad_id: movimientoId,
+    accion: 'INGRESO_CONFIRMADO'
+  }));
+
+  const ctx = webTestContextoV18_(datos, false);
+  const perfil = { email: 'local@ejemplo.test', nombre: 'Local', roles: ['RRHH'], permisos: [{ rol: 'RRHH', operacion_id: 'SV1' }] };
+  const originales = {
+    crear: ctxCrearV18_,
+    perfil: authPerfilContextoV18_,
+    perf: perfV18Ejecutar_,
+    adjuntar: perfV18AdjuntarMetricasDB_,
+    flag: PERF_DIAGNOSTICO_V18_ACTUAL_
+  };
+  try {
+    ctxCrearV18_ = () => ctx;
+    authPerfilContextoV18_ = () => perfil;
+    perfV18Ejecutar_ = (endpoint, callback) => callback();
+    perfV18AdjuntarMetricasDB_ = () => {};
+    PERF_DIAGNOSTICO_V18_ACTUAL_ = false;
+
+    const dashboard = webDashboardRespuestaV18_(ctx, perfil);
+    if (dashboard.dashboard.movimientos.some(item => item.movimiento_id === movimientoId)) {
+      throw new Error('La fixture terminal debe estar ausente de la lista activa del dashboard.');
+    }
+
+    const detalle = apiWebDetalleMovimiento(movimientoId);
+    if (!detalle || detalle.ok !== true || detalle.movimiento.movimiento_id !== movimientoId ||
+        detalle.movimiento.estado !== 'COMPLETADO' || detalle.persona.estado_laboral !== 'ACTIVO' ||
+        detalle.movimiento.fecha_incorporacion_real !== '2026-10-12' || detalle.tareas.length !== 15 ||
+        detalle.tareas.some(tarea => tarea.estado !== 'COMPLETADA') || detalle.accesos.length !== 5 ||
+        detalle.accesos.some(acceso => acceso.estado !== 'HABILITADO') || detalle.activos.length !== 1 ||
+        detalle.activos[0].identificador !== 'V19-LAP-001' || detalle.activos[0].estado !== 'ASIGNADO') {
+      throw new Error('El endpoint debe reconstruir íntegramente el detalle terminal por ID, incluidos persona, tareas, accesos, activo y fecha real.');
+    }
+    const cancelado = apiWebDetalleMovimiento('MOV-HISTORIAL-CANCELADO');
+    if (!cancelado || cancelado.movimiento.movimiento_id !== 'MOV-HISTORIAL-CANCELADO' || cancelado.movimiento.estado !== 'CANCELADO' || cancelado.movimiento.fecha_salida !== '2026-10-11') {
+      throw new Error('El endpoint debe permitir consulta del offboarding cancelado sin reactivarlo.');
+    }
+    const offboardingCompletado = apiWebDetalleMovimiento('MOV-HISTORIAL-OFF-COMPLETADO');
+    if (!offboardingCompletado || offboardingCompletado.movimiento.estado !== 'COMPLETADO' || offboardingCompletado.movimiento.movimiento_id !== 'MOV-HISTORIAL-OFF-COMPLETADO') {
+      throw new Error('El endpoint debe permitir consulta del offboarding completado.');
+    }
+
+    let denegado = false;
+    authPerfilContextoV18_ = () => ({ email: 'otro@example.test', nombre: 'Otro', roles: ['RRHH'], permisos: [{ rol: 'RRHH', operacion_id: 'SV2' }] });
+    try { apiWebDetalleMovimiento(movimientoId); } catch (error) { denegado = /acceso/.test(error.message); }
+    if (!denegado) throw new Error('El endpoint de detalle histórico debe respetar autorización por operación.');
+
+    let inexistente = false;
+    authPerfilContextoV18_ = () => perfil;
+    try { apiWebDetalleMovimiento('MOV-NO-EXISTE'); } catch (error) { inexistente = /inexistente/.test(error.message); }
+    if (!inexistente) throw new Error('El endpoint debe distinguir el movimiento inexistente.');
+
+    return { ok: true, activo: false, movimientos: detalle.movimiento.estado, tareas: detalle.tareas.length, accesos: detalle.accesos.length, activos: detalle.activos.length };
+  } finally {
+    ctxCrearV18_ = originales.crear;
+    authPerfilContextoV18_ = originales.perfil;
+    perfV18Ejecutar_ = originales.perf;
+    perfV18AdjuntarMetricasDB_ = originales.adjuntar;
+    PERF_DIAGNOSTICO_V18_ACTUAL_ = originales.flag;
+  }
+}
