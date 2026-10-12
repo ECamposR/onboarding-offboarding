@@ -3258,15 +3258,15 @@
 
   function onboardingGuideV18_(detail, user) {
     const movement = detail.movimiento || {};
+    const email = String(user.email || '').toLowerCase();
+    const admin = user.admin === true;
+    const roles = user.roles || [];
+    const canRole = role => admin || roles.includes(role);
     if (movement.estado === 'PENDIENTE_CONFIRMACION') return canRole('RRHH') ? { title: 'Confirmar incorporación', message: 'La fecha programada llegó. Registrá la fecha real o indicá que la persona no se presentó.', action: 'Registrar resultado', destination: 'summary', focus: 'arrivalDateV19', progress: [] } : { title: 'En espera de RR. HH.', message: 'La fecha programada llegó y requiere confirmación de RR. HH.', progress: [] };
     if (movement.estado === 'INGRESO_NO_REALIZADO') return canRole('RRHH') ? { title: 'Ingreso no realizado', message: 'Reprogramá la fecha o inicia la cancelación controlada.', action: 'Revisar resultado', destination: 'summary', focus: 'arrivalRescheduleDateV19', progress: [] } : { title: 'En espera de RR. HH.', message: 'RR. HH. debe reprogramar o iniciar la cancelación.', progress: [] };
     const tasks = detail.tareas || [];
     const accesses = detail.accesos || [];
     const equipment = detail.equipo || {};
-    const email = String(user.email || '').toLowerCase();
-    const admin = user.admin === true;
-    const roles = user.roles || [];
-    const canRole = role => admin || roles.includes(role);
     const canTask = task => admin || String(task.responsable_email || '').toLowerCase() === email;
     const taskByCode = code => tasks.find(task => task.codigo_catalogo === code);
     const resolved = task => task && ['COMPLETADA', 'NO_APLICA'].includes(task.estado);
@@ -3585,10 +3585,30 @@
 
 
   function dashboardMovementNeedsAttentionV18_(movement, assignedTasks, todayISO) {
+    if (movement.tipo === 'ONBOARDING' &&
+        ['PENDIENTE_CONFIRMACION', 'INGRESO_NO_REALIZADO'].includes(movement.estado)) return true;
     if (Number(movement.bloqueadas || 0) > 0) return true;
     if ((assignedTasks || []).some(entry => entry.rank <= 2)) return true;
     const effective = String(movement.fecha_efectiva || '').slice(0, 10);
     return /^\d{4}-\d{2}-\d{2}$/.test(effective) && effective < String(todayISO || '');
+  }
+
+
+  function dashboardMovementActionItemsV19_(movements, user) {
+    const usuario = user || {};
+    const permisos = usuario.permisos || [];
+    return (movements || []).filter(m => m.tipo === 'ONBOARDING' &&
+      ['PENDIENTE_CONFIRMACION', 'INGRESO_NO_REALIZADO'].includes(m.estado) &&
+      (usuario.admin_global === true || permisos.some(p =>
+        p.rol === 'RRHH' && (p.operacion_id === '*' || p.operacion_id === m.operacion_id)
+      ))
+    ).map(m => ({
+      movimiento_id: m.movimiento_id,
+      codigo: m.codigo,
+      persona: m.persona,
+      estado: m.estado,
+      title: m.estado === 'PENDIENTE_CONFIRMACION' ? 'Confirmar resultado del ingreso' : 'Reprogramar o cancelar el ingreso'
+    }));
   }
 
 
@@ -3632,6 +3652,15 @@
     if (movement.estado === 'LISTO_PARA_INGRESO') return { label: 'Listo', text: 'Listo para ingreso. Sin acciones pendientes.' };
     if (Number(movement.progreso || 0) >= 100) return { label: 'Listo', text: 'Sin tareas pendientes.' };
     return { label: 'Siguiente paso', text: movement.estado_etiqueta || 'Continuar el proceso.' };
+  }
+
+
+  function dashboardMovementStatusBadgeV19_(movement) {
+    if (movement.estado === 'PENDIENTE_CONFIRMACION') return { label: 'Confirmación pendiente', className: 'badge-warning' };
+    if (movement.estado === 'INGRESO_NO_REALIZADO') return { label: 'Ingreso no realizado', className: 'badge-warning' };
+    if (movement.estado === 'CANCELACION_EN_PROCESO') return { label: 'Cancelación en proceso', className: 'badge-warning' };
+    if (movement.estado === 'LISTO_PARA_INGRESO') return { label: 'Listo para ingreso', className: 'badge-success' };
+    return { label: 'Listo', className: 'badge-success' };
   }
 
 
@@ -3713,10 +3742,11 @@
 
     const prioritized = dashboardTaskPriorityV18_(STATE.dashboard.mis_tareas || [], dashboardTodayISO_());
     const tasks = dashboardAttentionVisibleV18_(prioritized, STATE.dashboardTasksExpanded, 3);
+    const actions = dashboardMovementActionItemsV19_(STATE.dashboard.movimientos || [], STATE.bootstrap.usuario);
 
 
     if (
-      !tasks.length
+      !tasks.length && !actions.length
     ) {
 
       root.innerHTML =
@@ -3729,8 +3759,14 @@
 
 
     root.innerHTML =
-
-      '<div class="dashboard-task-list">' +
+      (actions.length
+        ? '<div class="dashboard-task-list dashboard-movement-actions">' + actions.map(action =>
+            '<a href="#" class="dashboard-task-row" aria-label="' + esc(action.title + '. ' + action.persona + ' · ' + action.codigo) + '" data-open-movement="' + esc(action.movimiento_id) + '">' +
+              '<strong>' + esc(action.title) + '</strong><small>' + esc(action.persona + ' · ' + action.codigo) + '</small>' +
+            '</a>'
+          ).join('') + '</div>'
+        : '') +
+      (tasks.length ? '<div class="dashboard-task-list">' +
 
         tasks
           .map(
@@ -3765,7 +3801,7 @@
           )
           .join('') +
 
-      '</div>' +
+      '</div>' : '') +
       (prioritized.length > 3
         ? '<div class="dashboard-task-toggle"><button type="button" class="btn btn-secondary" data-toggle-all-dashboard-tasks aria-expanded="' + STATE.dashboardTasksExpanded + '">' +
           (STATE.dashboardTasksExpanded ? 'Mostrar menos' : 'Ver todas las tareas (' + prioritized.length + ')') + '</button></div>'
@@ -3823,6 +3859,7 @@
           const hasBlocked = Number(movement.bloqueadas || 0) > 0;
           const needsAttention = attentionIds.includes(movement.movimiento_id);
           const ready = Number(movement.progreso || 0) >= 100 || movement.estado === 'LISTO_PARA_INGRESO';
+          const statusBadge = dashboardMovementStatusBadgeV19_(movement);
           const effectiveDate = movement.fecha_efectiva ? ' · ' + formatDate(movement.fecha_efectiva) : '';
           const position = [
             dashboardCatalogNameV18_(STATE.bootstrap.puestos, movement.puesto_id),
@@ -3862,7 +3899,7 @@
               '<div class="movement-tags">' +
                 '<span class="badge ' + (movement.tipo === 'ONBOARDING' ? 'badge-primary' : 'badge-danger') + '">' + (movement.tipo === 'ONBOARDING' ? 'Ingreso' : 'Baja') + '</span>' +
                 (hasBlocked ? '<span class="badge badge-danger">Bloqueado</span>' : needsAttention ? '<span class="badge badge-warning">Atención</span>' : '') +
-                (ready ? '<span class="badge badge-success">' + (movement.estado === 'LISTO_PARA_INGRESO' ? 'Listo para ingreso' : 'Listo') + '</span>' : '') +
+                (ready ? '<span class="badge ' + statusBadge.className + '">' + esc(statusBadge.label) + '</span>' : '') +
               '</div>' +
 
               '<div class="movement-next"><strong>' + esc(next.label) + '</strong>' + esc(next.text) + '</div>' +

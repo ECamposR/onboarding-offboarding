@@ -334,7 +334,9 @@ const dashboardMovementsFixture = [
   movementFixture('M-ON-2', 'ONBOARDING', { bloqueadas: 1 }),
   movementFixture('M-OFF-1', 'OFFBOARDING'),
   movementFixture('M-READY', 'ONBOARDING', { progreso: 100, estado: 'LISTO_PARA_INGRESO', fecha_efectiva: '2026-10-12' }),
-  movementFixture('M-LATE', 'OFFBOARDING', { fecha_efectiva: '2026-10-04' })
+  movementFixture('M-LATE', 'OFFBOARDING', { fecha_efectiva: '2026-10-04' }),
+  movementFixture('M-CONFIRM', 'ONBOARDING', { estado: 'PENDIENTE_CONFIRMACION', progreso: 100, fecha_efectiva: '2026-10-12' }),
+  movementFixture('M-NOSHOW', 'ONBOARDING', { estado: 'INGRESO_NO_REALIZADO', progreso: 100, fecha_efectiva: '2026-10-12' })
 ];
 const dashboardTaskFixture = [
   { tarea_id: 'T-BLOCK', movimiento_id: 'M-ON-2', codigo_movimiento: 'M-ON-2', codigo_tarea: 'ON-20', descripcion: 'Asignar correo', persona: 'M-ON-2 persona', estado: 'BLOQUEADA', fecha_limite: '2026-10-12' },
@@ -342,8 +344,8 @@ const dashboardTaskFixture = [
   { tarea_id: 'T-TOM', movimiento_id: 'M-OFF-1', codigo_movimiento: 'M-OFF-1', codigo_tarea: 'OFF-10', descripcion: 'Validar salida', persona: 'M-OFF-1 persona', estado: 'EN_PROCESO', fecha_limite: '2026-10-06' }
 ];
 const attnIds = attentionMovementIds(dashboardMovementsFixture, dashboardTaskFixture, '2026-10-05');
-if (attnIds.join(',') !== 'M-ON-1,M-ON-2,M-LATE') {
-  throw new Error('Movement attention should derive from blocked count, assigned due today/overdue tasks, and passed effective date');
+if (attnIds.join(',') !== 'M-ON-1,M-ON-2,M-LATE,M-CONFIRM,M-NOSHOW') {
+  throw new Error('Movement attention should derive from blocked count, due tasks, passed effective dates, and pending onboarding decisions');
 }
 if (attentionMovementIds([], [], '2026-10-05').length !== 0 ||
     attentionMovementIds([movementFixture('ONLY-ON', 'ONBOARDING')], [], '2026-10-05').length !== 0) {
@@ -354,15 +356,51 @@ if (!movementNeedsAttention(dashboardMovementsFixture[1], [], '2026-10-05') ||
     !movementNeedsAttention(dashboardMovementsFixture[4], [], '2026-10-05')) {
   throw new Error('Blocked, ready, and overdue movement attention signals are incorrect');
 }
+const movementActionItems = vm.runInNewContext('(' + extractInlineFunction('dashboardMovementActionItemsV19_') + ')');
+const lifecycleActionMovements = dashboardMovementsFixture.slice(-2);
+const hrActions = movementActionItems(lifecycleActionMovements, { permisos: [{ rol: 'RRHH', operacion_id: 'OP-1' }] });
+const wrongOperationActions = movementActionItems(lifecycleActionMovements, { permisos: [{ rol: 'RRHH', operacion_id: 'OTHER' }] });
+const itActions = movementActionItems(lifecycleActionMovements, { permisos: [{ rol: 'IT', operacion_id: 'OP-1' }] });
+const adminActions = movementActionItems(lifecycleActionMovements, { admin_global: true, permisos: [] });
+const statusBadge = vm.runInNewContext('(' + extractInlineFunction('dashboardMovementStatusBadgeV19_') + ')');
+if (hrActions.length !== 2 || wrongOperationActions.length || itActions.length || adminActions.length !== 2 ||
+    statusBadge(lifecycleActionMovements[0]).label !== 'Confirmación pendiente') {
+  throw new Error('Dashboard must expose pending arrival decisions only to scoped RRHH/admin and label them explicitly');
+}
+const dashboardElements = { stats: { innerHTML: '' }, dashboardOverview: { textContent: '' }, myTasks: { innerHTML: '' } };
+const dashboardRenderContext = vm.createContext({
+  STATE: { dashboard: { movimientos: [lifecycleActionMovements[0]], mis_tareas: [] }, dashboardTasksExpanded: false },
+  bootstrapUser: { email: 'hr@example.test', admin_global: false, permisos: [{ rol: 'RRHH', operacion_id: 'OP-1' }] },
+  dashboardTodayISO_: () => '2026-10-12', dashboardMovementActionItemsV19_: movementActionItems,
+  dashboardTaskPriorityV18_: () => [], dashboardAttentionVisibleV18_: entries => entries,
+  dashboardAttentionMovementIdsV18_: vm.runInNewContext('(' + extractInlineFunction('dashboardAttentionMovementIdsV18_') + ')', {
+    dashboardTaskPriorityV18_: () => [], dashboardMovementNeedsAttentionV18_: vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNeedsAttentionV18_') + ')')
+  }),
+  esc: value => String(value), operationName: () => '', formatDate: value => value,
+  document: { getElementById: id => dashboardElements[id] }
+});
+dashboardRenderContext.STATE.bootstrap = { usuario: dashboardRenderContext.bootstrapUser };
+for (const name of ['renderStats', 'renderMyTasks']) vm.runInContext(extractInlineFunction(name), dashboardRenderContext);
+dashboardRenderContext.renderStats();
+dashboardRenderContext.renderMyTasks();
+if (!dashboardElements.stats.innerHTML.includes('1</div>') || !dashboardElements.dashboardOverview.textContent.includes('1 requieren atención') ||
+    !dashboardElements.myTasks.innerHTML.includes('Confirmar resultado del ingreso') || dashboardElements.myTasks.innerHTML.includes('Sin tareas asignadas')) {
+  throw new Error('Dashboard must count and surface pending HR decisions without inventing tasks');
+}
+dashboardRenderContext.STATE.bootstrap.usuario = { email: 'it@example.test', admin_global: false, permisos: [{ rol: 'IT', operacion_id: 'OP-1' }] };
+dashboardRenderContext.renderMyTasks();
+if (!dashboardElements.myTasks.innerHTML.includes('Sin tareas asignadas') || dashboardElements.myTasks.innerHTML.includes('Confirmar resultado del ingreso')) {
+  throw new Error('Dashboard must keep the pending HR decision hidden from IT');
+}
 const operationLookup = { 'OP-1': 'Oficina Central' };
-if (filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, '', operationLookup).length !== 5 ||
-    filterDashboardMovements(dashboardMovementsFixture, 'ONBOARDING', attnIds, '', operationLookup).length !== 3 ||
+if (filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, '', operationLookup).length !== 7 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ONBOARDING', attnIds, '', operationLookup).length !== 5 ||
     filterDashboardMovements(dashboardMovementsFixture, 'OFFBOARDING', attnIds, '', operationLookup).length !== 2 ||
     filterDashboardMovements(dashboardMovementsFixture, 'ATTENTION', attnIds, '', operationLookup).map(m => m.movimiento_id).join(',') !== attnIds.join(',')) {
   throw new Error('Local dashboard filters must cover all, onboarding, offboarding, and attention');
 }
 if (filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'm-on-1', operationLookup).length !== 1 ||
-    filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'oficina central', operationLookup).length !== 5 ||
+    filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'oficina central', operationLookup).length !== 7 ||
     filterDashboardMovements(dashboardMovementsFixture, 'ALL', attnIds, 'no existe', operationLookup).length !== 0) {
   throw new Error('Dashboard local search must match persona/code/operation and support no results');
 }
@@ -452,8 +490,9 @@ console.log('PASS equipment frontend one-RPC delta and backend no-detail contrac
 console.log('PASS Index.html inline script syntax');
 
 function extractInlineFunction(name) {
-  const functionStart = html.indexOf('function ' + name + '(');
+  let functionStart = html.indexOf('function ' + name + '(');
   if (functionStart < 0) throw new Error('Missing inline function: ' + name);
+  if (html.slice(Math.max(0, functionStart - 6), functionStart) === 'async ') functionStart -= 6;
   const bodyStart = html.indexOf('{', functionStart);
   let depth = 0;
   for (let i = bodyStart; i < html.length; i++) {
@@ -462,6 +501,98 @@ function extractInlineFunction(name) {
   }
   throw new Error('Unclosed inline function: ' + name);
 }
+
+// Execute the actual inline detail-opening path. Syntax checks alone missed
+// the Temporal Dead Zone read in onboardingGuideV18_.
+async function testActualMovementDetailRender() {
+  const calls = [];
+  const ui = { modal: '', toasts: [], loading: [], focused: [] };
+  const detailContext = vm.createContext({
+    STATE: {
+      bootstrap: { usuario: { email: '', admin_global: false, permisos: [] }, operaciones: [{ operacion_id: 'SV-SS', zona_horaria: 'America/El_Salvador' }] },
+      detalle: null, activeDetailTab: 'summary', dashboardTaskFocusId: '', completedTasksExpandedMovementId: '', dashboard: { mis_tareas: [] }
+    },
+    Intl, Date, Object, Set, String, Number, Array, Math, console,
+    initialLoading: value => ui.loading.push(value),
+    server: async (endpoint, id) => {
+      calls.push({ endpoint, id });
+      if (endpoint !== 'apiWebDetalleMovimiento') throw new Error('Unexpected mutation RPC: ' + endpoint);
+      return JSON.parse(JSON.stringify(detailContext.fixture));
+    },
+    toast: (message, isError) => ui.toasts.push({ message, isError }),
+    requestAnimationFrame: callback => callback(),
+    document: { getElementById: id => id === 'modalRoot'
+      ? { classList: { remove() {} }, set innerHTML(value) { ui.modal = value; } }
+      : { setAttribute() {}, focus() { ui.focused.push(id); }, scrollIntoView() {} } },
+    esc: value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
+    operationName: id => id, formatDate: value => value || '—',
+    renderOnboardingSummary: () => '<section data-test-onboarding-summary></section>',
+    renderOffboardingSummary: () => '<section data-test-offboarding-summary></section>',
+    renderTaskTab: () => '<section data-test-task-tab></section>',
+    renderResourcesTab: () => '<section data-test-resource-tab></section>',
+    renderNotesTab: () => '<section data-test-notes-tab></section>'
+  });
+  for (const name of ['currentUserEmail', 'isAdmin', 'hasRole', 'structuredTaskType', 'structuredTaskMessage',
+    'onboardingGuideV18_', 'renderWorkflowGuideV18_', 'renderOnboardingLifecycleV19_', 'responsibilityBox',
+    'showModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement']) {
+    vm.runInContext(extractInlineFunction(name), detailContext);
+  }
+  const roles = [
+    { name: 'ADMIN', user: { email: 'admin@example.test', admin_global: true, permisos: [] }, hr: true, it: true, manager: true },
+    { name: 'RRHH scoped', user: { email: 'hr@example.test', admin_global: false, permisos: [{ rol: 'RRHH', operacion_id: 'SV-SS' }] }, hr: true },
+    { name: 'RRHH other operation', user: { email: 'hr@example.test', admin_global: false, permisos: [{ rol: 'RRHH', operacion_id: 'MX-01' }] } },
+    { name: 'IT', user: { email: 'it@example.test', admin_global: false, permisos: [{ rol: 'IT', operacion_id: 'SV-SS' }] }, it: true },
+    { name: 'GERENCIA', user: { email: 'mgr@example.test', admin_global: false, permisos: [{ rol: 'GERENCIA', operacion_id: 'SV-SS' }] }, manager: true },
+    { name: 'multiple roles', user: { email: 'multi@example.test', admin_global: false, permisos: [{ rol: 'RRHH', operacion_id: 'SV-SS' }, { rol: 'IT', operacion_id: 'SV-SS' }, { rol: 'GERENCIA', operacion_id: 'SV-SS' }] }, hr: true, it: true, manager: true },
+    { name: 'read only', user: { email: 'read@example.test', admin_global: false, permisos: [{ rol: 'LECTURA', operacion_id: 'SV-SS' }] } }
+  ];
+  const states = [
+    ['LISTO_PARA_INGRESO', 'PENDIENTE', true], ['PENDIENTE_CONFIRMACION', 'PENDIENTE', true],
+    ['POST_INGRESO', 'CONFIRMADO', true], ['INGRESO_NO_REALIZADO', 'NO_SE_PRESENTO', true],
+    ['CANCELACION_EN_PROCESO', 'PENDIENTE', true], ['CANCELADO', 'PENDIENTE', true],
+    ['COMPLETADO', 'CONFIRMADO', true], ['PENDIENTE_CONFIRMACION', 'PENDIENTE', false],
+    ['PREPARACION', 'PENDIENTE', 'pending-task']
+  ];
+  const fixture = (state, arrival, withTasks) => ({
+    movimiento: { movimiento_id: 'M-DETAIL', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', operacion_id: 'SV-SS', estado: state,
+      estado_etiqueta: state, estado_incorporacion: arrival, fecha_efectiva: '2020-10-12', fecha_incorporacion_real: arrival === 'CONFIRMADO' ? '2020-10-13' : '',
+      rrhh_email: 'hr@example.test', it_email: 'it@example.test', jefatura_email: 'mgr@example.test', ticket_referencia: 'REQ-1', motivo_cancelacion: 'DECISION_EMPRESA', observaciones: '' },
+    persona: { persona_id: 'P-DETAIL', nombre_completo: 'Persona Fixture', estado_laboral: arrival === 'CONFIRMADO' ? 'ACTIVO' : 'PREINGRESO' },
+    resumen: { total: withTasks ? 1 : 0, progreso: withTasks === 'pending-task' ? 0 : (withTasks ? 100 : 0), pendientes_obligatorias: withTasks === 'pending-task' ? 1 : 0 },
+    tareas: withTasks ? [{ tarea_id: 'T-1', codigo_catalogo: 'ON-001', estado: withTasks === 'pending-task' ? 'PENDIENTE' : 'COMPLETADA', obligatoria: true, responsable_email: 'hr@example.test', descripcion: 'Preparar ingreso' }] : [],
+    accesos: [{ acceso_id: 'A-1', movimiento_alta_id: 'M-DETAIL', estado: 'HABILITADO', sistema_id: 'SYS-1', sistema_nombre: 'Sistema' }],
+    activos: [{ asignacion_id: 'AS-1', movimiento_alta_id: 'M-DETAIL', tipo_activo: 'LAPTOP', identificador: 'EQ-1', estado: 'ASIGNADO' }], equipo: { asignado: true, completo: true }
+  });
+  for (const [state, arrival, withTasks] of states) {
+    for (const role of roles) {
+      detailContext.STATE.bootstrap.usuario = role.user;
+      detailContext.fixture = fixture(state, arrival, withTasks);
+      detailContext.STATE.dashboardTaskFocusId = '';
+      await detailContext.openMovement('M-DETAIL');
+      if (ui.toasts.length) throw new Error('Actual detail render failed for ' + state + ' / ' + role.name + ': ' + ui.toasts[0].message);
+      if (!ui.modal.includes('data-detail-tab="summary"') || !ui.modal.includes('id="detail-panel-resources"')) throw new Error('Detail tabs missing for ' + state);
+      const confirmExpected = !!role.hr && !['CANCELACION_EN_PROCESO', 'CANCELADO', 'COMPLETADO'].includes(state) && arrival === 'PENDIENTE';
+      if (ui.modal.includes('data-arrival-confirm') !== confirmExpected) throw new Error('Arrival confirmation role/state gate incorrect for ' + state + ' / ' + role.name);
+      const rescheduleExpected = !!role.hr && !['CANCELACION_EN_PROCESO', 'CANCELADO', 'COMPLETADO'].includes(state) && ['PENDIENTE', 'NO_SE_PRESENTO'].includes(arrival);
+      if (ui.modal.includes('data-arrival-reschedule') !== rescheduleExpected) throw new Error('Reprogramming role/state gate incorrect for ' + state + ' / ' + role.name);
+      if (state === 'CANCELACION_EN_PROCESO' && (ui.modal.includes('data-cancel-access="A-1"') !== !!role.it || ui.modal.includes('data-cancel-asset="AS-1"') !== !!role.manager)) {
+        throw new Error('Cancellation follow-up role gates incorrect for ' + role.name);
+      }
+    }
+  }
+  detailContext.STATE.bootstrap.usuario = roles[1].user;
+  detailContext.fixture = fixture('PENDIENTE_CONFIRMACION', 'PENDIENTE', false);
+  await detailContext.openMovement('M-DETAIL', { taskId: 'T-1' });
+  if (!ui.modal.includes('data-detail-tab="tasks"') || !ui.modal.includes('id="detail-panel-tasks" role="tabpanel" class="tab-panel active"')) throw new Error('Task navigation must activate the tasks tab');
+  detailContext.fixture = fixture('POST_INGRESO', 'CONFIRMADO', true);
+  await detailContext.openMovement('M-DETAIL');
+  if (ui.modal.includes('data-arrival-confirm') || !ui.modal.includes('data-detail-tab="summary"')) throw new Error('Reload after state change retained stale actions or tab');
+  if (calls.some(call => call.endpoint !== 'apiWebDetalleMovimiento') || calls.length !== states.length * roles.length + 2 ||
+      ui.loading.some((value, index) => value !== (index % 2 === 0))) throw new Error('Rendering made a mutation RPC or failed its loading lifecycle');
+  console.log('PASS actual openMovement/renderDetail route across lifecycle states, roles, tabs, reloads, and zero mutations');
+}
+
+testActualMovementDetailRender().catch(error => { console.error(error); process.exitCode = 1; });
 
 const dashboardNextStep = vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNextStepV18_') + ')');
 const onboardingStructuredTaskType = vm.runInNewContext('(' + extractInlineFunction('structuredTaskType') + ')');
