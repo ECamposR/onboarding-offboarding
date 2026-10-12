@@ -15,7 +15,26 @@ function pruebaOnboardingV19EPura() {
   const legacySheet = pruebaHojaMigracionV19E_([legacyHeaders, legacyRow]);
   instaladorMigrarAppendV19E_(legacySheet, 'Movimientos', legacyHeaders, DB.Movimientos);
   const migrated = legacySheet.getRange(2, 1, 1, DB.Movimientos.length).getValues()[0];
-  assert(migrated[DB.Movimientos.indexOf('movimiento_id')] === 'M-LEG' && migrated[DB.Movimientos.indexOf('estado_incorporacion')] === 'PENDIENTE' && migrated[DB.Movimientos.indexOf('fecha_incorporacion_real')] === '', 'migración conserva movimiento y no infiere confirmación por fecha pasada');
+  assert(migrated[DB.Movimientos.indexOf('movimiento_id')] === 'M-LEG' && migrated[DB.Movimientos.indexOf('fecha_efectiva')].getTime() === legacyRow[11].getTime() && migrated[DB.Movimientos.indexOf('estado_incorporacion')] === 'PENDIENTE' && migrated[DB.Movimientos.indexOf('fecha_incorporacion_real')] === '', 'migración conserva IDs/fecha programada y no infiere confirmación por fecha pasada');
+  const writesAfterMigration = legacySheet.getWriteCount();
+  instaladorMigrarAppendV19E_(legacySheet, 'Movimientos', legacyHeaders, DB.Movimientos);
+  assert(legacySheet.getWriteCount() === writesAfterMigration, 'migración repetida no vuelve a escribir');
+
+  const badPersonHeaders = Array.from({ length: DB.Personas.length }, (_, i) => 'schema_desconocido_' + i);
+  const badPersonSheet = pruebaHojaMigracionV19E_([badPersonHeaders], 'Personas');
+  const preflightLegacy = pruebaHojaMigracionV19E_([legacyHeaders, legacyRow]);
+  const preflightSheets = [preflightLegacy, badPersonSheet];
+  let preflightError = '';
+  try {
+    verificarDestino_({
+      getSheets: () => preflightSheets,
+      getSheetByName: name => preflightSheets.find(sheet => sheet.getName() === name) || null
+    });
+  } catch (error) {
+    preflightError = error.message;
+  }
+  assert(/estructura de "Personas"/.test(preflightError), 'preflight V1.9-E rechaza otra hoja desconocida: ' + preflightError);
+  assert(preflightLegacy.getWriteCount() === 0 && badPersonSheet.getWriteCount() === 0, 'preflight global no aplica migración reconocida antes de detectar schema desconocido');
 
   const names = ['dbBuscar_', 'dbPorId_', 'dbLeer_', 'tareaActualizarSinLock_', 'tareaRegistrarAuditoriaSinLock_', 'tareaRecalcularMovimientoSinLock_', 'authExigirAlguno_', 'ctxCrearV18_', 'notificacionV19EncolarNegocioSeguro_', 'apiWebDetalleMovimiento', 'calendarioV19HoyOperacion_', 'movFechaLimite_'];
   const saved = Object.fromEntries(names.map(n => [n, globalThis[n]]));
@@ -137,18 +156,21 @@ function pruebaOnboardingV19EPura() {
   }
 }
 
-function pruebaHojaMigracionV19E_(initial) {
+function pruebaHojaMigracionV19E_(initial, name) {
   const rows = initial.map(r => r.slice());
   let width = rows[0].length;
+  let writes = 0;
   const last = () => { for (let i = rows.length - 1; i >= 0; i--) if (rows[i].some(v => v !== '' && v != null)) return i + 1; return 0; };
   return {
+    getName: () => name || 'Movimientos',
+    getWriteCount: () => writes,
     getMaxColumns: () => width,
     getMaxRows: () => Math.max(100, rows.length),
     getLastRow: last,
     insertColumnsAfter: (_after, count) => { width += count; rows.forEach(r => { while (r.length < width) r.push(''); }); },
     getRange: (row, col, height, widthRange) => ({
       getValues: () => Array.from({ length: height }, (_, y) => Array.from({ length: widthRange }, (_, x) => rows[row - 1 + y] && rows[row - 1 + y][col - 1 + x] !== undefined ? rows[row - 1 + y][col - 1 + x] : '')),
-      setValues: values => values.forEach((line, y) => { if (!rows[row - 1 + y]) rows[row - 1 + y] = Array(width).fill(''); line.forEach((v, x) => { rows[row - 1 + y][col - 1 + x] = v; }); })
+      setValues: values => { writes++; values.forEach((line, y) => { if (!rows[row - 1 + y]) rows[row - 1 + y] = Array(width).fill(''); line.forEach((v, x) => { rows[row - 1 + y][col - 1 + x] = v; }); }); }
     })
   };
 }

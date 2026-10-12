@@ -232,7 +232,18 @@ function pruebaCalendarioAlertasV19Pura() {
   notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_MODO', { valor: 'PRODUCCION' });
   invalid(() => evaluarAlertasMovimientoPruebaV19());
   notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_MODO', { valor: 'PRUEBA' });
-  const focused = evaluarAlertasMovimientoPruebaV19();
+  // Este wrapper toma el reloj del runtime. Congelamos Date durante esta
+  // llamada para que la tarea con vencimiento 2026-10-09 siga futura, igual
+  // que en las previsualizaciones anteriores fijadas al 2026-10-08.
+  const RealDate = Date;
+  const fixedNow = '2026-10-08T14:00:00Z';
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return new RealDate(fixedNow).getTime(); }
+  };
+  let focused;
+  try { focused = evaluarAlertasMovimientoPruebaV19(); }
+  finally { globalThis.Date = RealDate; }
   assert(focused.abiertas === 2 && rows('Alertas').filter(a => a.movimiento_id === 'M-PREVIEW').length === 2, 'evaluación focalizada aplica solo el movimiento seleccionado');
   assert(rows('Alertas').every(a => a.movimiento_id === 'M-PREVIEW') && rows('EventosNotificacion').every(e => e.movimiento_id === 'M-PREVIEW'), 'movimiento B no recibe alertas ni eventos');
   const maintained = alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', dryRun: true, ahora: new Date('2026-10-08T14:00:00Z') });
@@ -247,11 +258,19 @@ function pruebaCalendarioAlertasV19Pura() {
   assert(reopenPreview.alertas_que_abriria === 1, 'preview predice ABRIR una nueva alerta después de reapertura');
   alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', ahora: new Date('2026-10-08T14:00:00Z') });
   assert(rows('Alertas').filter(a => a.movimiento_id === 'M-PREVIEW' && a.tipo_alerta === ALERTA_V19_TIPOS[2]).length === 2, 'reapertura real crea una alerta nueva sin reutilizar la resuelta');
-  const otherAlert = { alerta_id: 'A-OTHER', tipo_alerta: ALERTA_V19_TIPOS[0], movimiento_id: 'M-OTHER', operacion_id: 'SV-SS', condition_key: 'ALTA_PROXIMA_ACCESOS_PENDIENTES:M-OTHER:2026-10-12', estado: 'ABIERTA', ultima_evaluacion_en: new Date('2026-10-01T12:00:00Z'), evento_id: 'EV-OTHER' };
-  addRows('Alertas', [otherAlert]);
+  const otherAlert = { alerta_id: 'A-OTHER', tipo_alerta: ALERTA_V19_TIPOS[0], movimiento_id: 'M-OTHER', operacion_id: 'SV-SA', condition_key: 'ALTA_PROXIMA_ACCESOS_PENDIENTES:M-OTHER:2026-10-12', estado: 'ABIERTA', ultima_evaluacion_en: new Date('2026-10-01T12:00:00Z'), evento_id: 'EV-OTHER' };
+  const resolvedOtherAlert = { ...otherAlert, alerta_id: 'A-OTHER-RESOLVED', condition_key: 'ALTA_PROXIMA_ACCESOS_PENDIENTES:M-OTHER:2026-09-01', estado: 'RESUELTA', ultima_evaluacion_en: new Date('2026-10-02T12:00:00Z'), resuelta_en: new Date('2026-10-02T12:00:00Z'), evento_id: 'EV-OTHER-RESOLVED' };
+  addRows('Alertas', [otherAlert, resolvedOtherAlert]);
+  addRows('EventosNotificacion', [
+    { evento_id: 'EV-OTHER', evento_codigo: ALERTA_V19_TIPOS[0], movimiento_id: 'M-OTHER', operacion_id: 'SV-SA', alerta_id: 'A-OTHER', dedupe_key: 'ALERTA:A-OTHER', estado: 'PENDIENTE', origen: 'ALERTA' },
+    { evento_id: 'EV-OTHER-RESOLVED', evento_codigo: ALERTA_V19_TIPOS[0], movimiento_id: 'M-OTHER', operacion_id: 'SV-SA', alerta_id: 'A-OTHER-RESOLVED', dedupe_key: 'ALERTA:A-OTHER-RESOLVED', estado: 'PROCESADO', origen: 'ALERTA' }
+  ]);
   const previousLastEval = rows('Alertas').find(a => a.alerta_id === 'A-OTHER').ultima_evaluacion_en;
+  const previousResolvedLastEval = rows('Alertas').find(a => a.alerta_id === 'A-OTHER-RESOLVED').ultima_evaluacion_en;
   alertasV19Evaluar_(ctx, { movimiento_id: 'M-PREVIEW', ahora: new Date('2026-10-09T14:00:00Z') });
   assert(rows('Alertas').find(a => a.alerta_id === 'A-OTHER').estado === 'ABIERTA' && rows('Alertas').find(a => a.alerta_id === 'A-OTHER').ultima_evaluacion_en.getTime() === previousLastEval.getTime(), 'evaluación focalizada no reconcilia ni toca última evaluación ajena');
+  assert(rows('Alertas').find(a => a.alerta_id === 'A-OTHER-RESOLVED').estado === 'RESUELTA' && rows('Alertas').find(a => a.alerta_id === 'A-OTHER-RESOLVED').ultima_evaluacion_en.getTime() === previousResolvedLastEval.getTime(), 'evaluación focalizada conserva alertas resueltas ajenas');
+  assert(rows('EventosNotificacion').find(e => e.evento_id === 'EV-OTHER').estado === 'PENDIENTE' && rows('EventosNotificacion').find(e => e.evento_id === 'EV-OTHER-RESOLVED').estado === 'PROCESADO', 'evaluación focalizada no modifica eventos/outbox de otro movimiento');
   putRows('Tareas', [task('T-OTHER', 'M-OTHER', 'ON-005-CORREO', '2026-10-12', 'COMPLETADA')]);
   alertasV19Evaluar_(ctx, { movimiento_id: 'M-OTHER', ahora: new Date('2026-10-09T15:00:00Z') });
   assert(rows('Alertas').find(a => a.alerta_id === 'A-OTHER').estado === 'RESUELTA', 'movimiento seleccionado sí puede resolver su alerta abierta');
