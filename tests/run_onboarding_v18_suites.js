@@ -48,12 +48,14 @@ const files = [
   'PruebasCreacionV18.js',
   'PruebasEquipoV18.js',
   'NotificacionesV19.js',
+  'OnboardingLifecycleV19.js',
   'CalendarioAlertasV19.js',
   'EstadosFechaV19.js',
   'PruebasNotificacionesV19.js',
   'PruebasCalendarioAlertasV19.js',
   'PruebasEstadosFechaV19.js',
-  'PruebasLimpiezaDatosV19.js'
+  'PruebasLimpiezaDatosV19.js',
+  'PruebasOnboardingV19E.js'
 ];
 
 for (const file of files) {
@@ -74,9 +76,13 @@ const suites = [
   'pruebaNotificacionesV19BPura',
   'pruebaCalendarioAlertasV19Pura',
   'pruebaSincronizacionEstadosV19Pura',
-  'pruebaLimpiezaDatosV19Pura'
+  'pruebaLimpiezaDatosV19Pura',
+  'pruebaOnboardingV19EPura'
 ];
-for (const suite of suites) {
+const requestedSuite = process.env.ONB_SUITE || '';
+const suitesToRun = requestedSuite ? suites.filter(suite => suite === requestedSuite) : suites;
+if (requestedSuite && !suitesToRun.length) throw new Error('Unknown suite: ' + requestedSuite);
+for (const suite of suitesToRun) {
   if (typeof context[suite] !== 'function') throw new Error('Missing suite: ' + suite);
   context[suite]();
   console.log('PASS ' + suite);

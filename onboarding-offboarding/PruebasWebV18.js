@@ -1290,6 +1290,16 @@ function webTestDetalleLegacyV173_(datos, movimientoId, tipo) {
   movimientoRespuesta.it_email = movimiento.it_email;
   movimientoRespuesta.jefatura_email = movimiento.jefatura_email;
   movimientoRespuesta.observaciones = movimiento.observaciones || '';
+  if (tipo === 'ONBOARDING') {
+    movimientoRespuesta.estado_incorporacion = movimiento.estado_incorporacion || 'PENDIENTE';
+    movimientoRespuesta.fecha_incorporacion_real = movimiento.fecha_incorporacion_real
+      ? tareaFechaISOZona_(movimiento.fecha_incorporacion_real, zona) : '';
+    movimientoRespuesta.incorporacion_confirmada_por = movimiento.incorporacion_confirmada_por || '';
+    movimientoRespuesta.incorporacion_confirmada_at = movimiento.incorporacion_confirmada_at || '';
+    movimientoRespuesta.motivo_cancelacion = movimiento.motivo_cancelacion || '';
+    movimientoRespuesta.detalle_cancelacion = movimiento.detalle_cancelacion || '';
+    movimientoRespuesta.cancelacion_solicitada_at = movimiento.cancelacion_solicitada_at || '';
+  }
 
   return {
     ok: true,

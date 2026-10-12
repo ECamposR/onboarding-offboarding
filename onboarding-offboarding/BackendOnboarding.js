@@ -106,7 +106,8 @@ function onbExigirAbierto_(movimiento) {
 
   if (
     movimiento.estado === 'COMPLETADO' ||
-    movimiento.estado === 'CANCELADO'
+    movimiento.estado === 'CANCELADO' ||
+    movimiento.estado === 'CANCELACION_EN_PROCESO'
   ) {
 
     throw new Error(
@@ -2316,6 +2317,7 @@ function onbValidarMovimientoEquipoContextoV18_(ctx, input, perfil) {
   const movimientoFila = movimientos[0];
   const movimiento = movimientoFila.data;
   if (movimiento.tipo !== 'ONBOARDING') throw new Error('El movimiento indicado no es un onboarding.');
+  if (movimiento.estado === 'CANCELACION_EN_PROCESO') throw new Error('No se puede modificar equipo mientras la cancelación está en proceso.');
   const cerrado = ['COMPLETADO', 'CANCELADO'].includes(movimiento.estado);
   if (cerrado) {
     const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movimiento.operacion_id);
@@ -3398,7 +3400,10 @@ function onbSerializarActivo_(
         : '',
 
     estado:
-      activo.estado
+      activo.estado,
+
+    movimiento_alta_id:
+      activo.movimiento_alta_id || ''
 
   };
 }

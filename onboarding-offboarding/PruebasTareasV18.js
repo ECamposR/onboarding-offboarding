@@ -214,12 +214,12 @@ function pruebaCambioTareaV18Pura() {
   });
   const activacion = tareaPrepararRecalculoContextoV18_(
     ctxActivacion,
-    { ...movimiento, fecha_efectiva: new Date('2020-01-01T12:00:00Z') },
+    { ...movimiento, fecha_efectiva: new Date('2020-01-01T12:00:00Z'), estado_incorporacion: 'CONFIRMADO' },
     [tareaFixtureTareaV18_({ estado: 'EN_PROCESO', obligatoria: false })],
     usuario.email,
     ''
   );
-  tareaPruebaAfirmarV18_(activacion.personaActualizada.estado_laboral === 'ACTIVO', 'activación por fecha efectiva');
+  tareaPruebaAfirmarV18_(activacion.personaActualizada.estado_laboral === 'ACTIVO', 'activación por fecha efectiva solo después de confirmar');
   tareaPruebaAfirmarV18_(activacion.eventos.some(e => e.accion === 'ACTIVAR_PERSONA'), 'auditoría de activación');
 
   const offboarding = {

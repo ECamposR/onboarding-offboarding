@@ -217,6 +217,17 @@ function webDetalleRespuestaDesdeDatosV18_(
   datosMovimiento.it_email = movimiento.it_email;
   datosMovimiento.jefatura_email = movimiento.jefatura_email;
   datosMovimiento.observaciones = movimiento.observaciones || '';
+  if (esOnboarding) {
+    datosMovimiento.estado_incorporacion = movimiento.estado_incorporacion || 'PENDIENTE';
+    datosMovimiento.fecha_incorporacion_real = movimiento.fecha_incorporacion_real
+      ? tareaFechaISOZona_(movimiento.fecha_incorporacion_real, zona)
+      : '';
+    datosMovimiento.incorporacion_confirmada_por = movimiento.incorporacion_confirmada_por || '';
+    datosMovimiento.incorporacion_confirmada_at = movimiento.incorporacion_confirmada_at || '';
+    datosMovimiento.motivo_cancelacion = movimiento.motivo_cancelacion || '';
+    datosMovimiento.detalle_cancelacion = movimiento.detalle_cancelacion || '';
+    datosMovimiento.cancelacion_solicitada_at = movimiento.cancelacion_solicitada_at || '';
+  }
 
   return {
     ok: true,

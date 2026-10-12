@@ -173,6 +173,7 @@ function webMovimientoResumenV18_(movimiento, perfil, indices) {
 
     estado: movimiento.estado,
 
+
     estado_etiqueta: tareaEtiquetaMovimiento_(movimiento.estado),
 
     progreso: resumen.progreso,

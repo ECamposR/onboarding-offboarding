@@ -149,7 +149,7 @@ function pruebaRegistroTicketV18Pura() {
 
   const personaCtx = ticketContextoPuroV18_({
     ...tablas,
-    Movimientos: [{ ...movimiento, fecha_efectiva: new Date('2020-01-01T12:00:00Z') }],
+    Movimientos: [{ ...movimiento, fecha_efectiva: new Date('2020-01-01T12:00:00Z'), estado_incorporacion: 'CONFIRMADO' }],
     Personas: [{ persona_id: 'P-TICKET', nombre_completo: 'Prueba', correo_corporativo: '', estado_laboral: 'PREINGRESO' }]
   });
   const activar = onbPrepararReferenciaTicketContextoV18_(personaCtx, entrada, perfil);

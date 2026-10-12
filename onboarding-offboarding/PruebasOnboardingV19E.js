@@ -1,0 +1,154 @@
+function pruebaOnboardingV19EPura() {
+  const assert = (ok, msg) => { if (!ok) throw new Error('V1.9-E: ' + msg); };
+  const task = (id, state) => ({ tarea_id: id, movimiento_id: 'M1', estado: state, obligatoria: true, origen: 'PLANTILLA', plantilla_id: 'TPL1', fecha_limite: '2026-10-10' });
+  const baseMove = (patch) => ({ movimiento_id: 'M1', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', operacion_id: 'SV-SS', persona_id: 'P1', fecha_efectiva: new Date('2026-10-12T12:00:00Z'), estado: 'LISTO_PARA_INGRESO', estado_incorporacion: 'PENDIENTE', cerrado_at: '', ...patch });
+  const fixtureTask = task('T1', 'COMPLETADA');
+  assert(tareaCalcularEstadoOnboarding_(baseMove(), [fixtureTask], 'UTC', '2026-10-11') === 'LISTO_PARA_INGRESO', 'tareas completas con fecha futura no confirman ingreso');
+  const pendingConfirmState = tareaCalcularEstadoOnboarding_(baseMove(), [fixtureTask], 'UTC', '2026-10-12');
+  assert(pendingConfirmState === 'PENDIENTE_CONFIRMACION', 'fecha alcanzada no activa ni completa sin confirmación: ' + pendingConfirmState);
+  assert(tareaCalcularEstadoOnboarding_(baseMove({ estado_incorporacion: 'NO_SE_PRESENTO' }), [fixtureTask], 'UTC', '2026-10-12') === 'INGRESO_NO_REALIZADO', 'no presentación permanece explícita');
+  assert(tareaCalcularEstadoOnboarding_(baseMove({ estado_incorporacion: 'CONFIRMADO' }), [task('T1', 'EN_PROCESO')], 'UTC', '2026-10-12') === 'POST_INGRESO', 'ingreso confirmado puede tener tareas posteriores pendientes');
+  assert(tareaCalcularEstadoOnboarding_(baseMove({ estado_incorporacion: 'CONFIRMADO' }), [fixtureTask], 'UTC', '2026-10-12') === 'COMPLETADO', 'ingreso confirmado y tareas resueltas puede cerrar');
+  assert(DB.Movimientos.includes('estado_incorporacion') && INSTALADOR_SCHEMAS_V19_E_.Movimientos.length < DB.Movimientos.length, 'schema actual reconoce explícitamente migración del modelo anterior');
+  const legacyHeaders = INSTALADOR_SCHEMAS_V19_E_.Movimientos.slice();
+  const legacyRow = ['M-LEG', 'ONB-LEG', 'P-LEG', 'ONBOARDING', 'SV-SS', '', '', 'GENERAL', '', '', '', new Date('2026-10-01T12:00:00Z'), new Date(), 'admin@example.test', 'LISTO_PARA_INGRESO', '', '', ''];
+  const legacySheet = pruebaHojaMigracionV19E_([legacyHeaders, legacyRow]);
+  instaladorMigrarAppendV19E_(legacySheet, 'Movimientos', legacyHeaders, DB.Movimientos);
+  const migrated = legacySheet.getRange(2, 1, 1, DB.Movimientos.length).getValues()[0];
+  assert(migrated[DB.Movimientos.indexOf('movimiento_id')] === 'M-LEG' && migrated[DB.Movimientos.indexOf('estado_incorporacion')] === 'PENDIENTE' && migrated[DB.Movimientos.indexOf('fecha_incorporacion_real')] === '', 'migración conserva movimiento y no infiere confirmación por fecha pasada');
+
+  const names = ['dbBuscar_', 'dbPorId_', 'dbLeer_', 'tareaActualizarSinLock_', 'tareaRegistrarAuditoriaSinLock_', 'tareaRecalcularMovimientoSinLock_', 'authExigirAlguno_', 'ctxCrearV18_', 'notificacionV19EncolarNegocioSeguro_', 'apiWebDetalleMovimiento', 'calendarioV19HoyOperacion_', 'movFechaLimite_'];
+  const saved = Object.fromEntries(names.map(n => [n, globalThis[n]]));
+  const oldFlush = SpreadsheetApp.flush;
+  const state = {
+    operations: [{ operacion_id: 'SV-SS', zona_horaria: 'UTC', activa: true }],
+    movements: [baseMove()], people: [{ persona_id: 'P1', estado_laboral: 'PREINGRESO' }],
+    tasks: [fixtureTask], accesses: [], assets: [], templates: [{ plantilla_id: 'TPL1', desfase_dias: -2 }], audits: [], events: [], now: '2026-10-12', authorized: true
+  };
+  const eventsBefore = () => state.events.length;
+  dbBuscar_ = (table, filter) => {
+    const rows = ({ Operaciones: state.operations, Movimientos: state.movements, Personas: state.people, Tareas: state.tasks, Accesos: state.accesses, Activos: state.assets, Plantillas: state.templates })[table] || [];
+    return rows.filter(r => !filter || Object.keys(filter).every(k => r[k] === filter[k]));
+  };
+  dbLeer_ = table => table === 'Plantillas' ? state.templates : [];
+  dbPorId_ = (table, key, value) => dbBuscar_(table, { [key]: value })[0] || null;
+  tareaActualizarSinLock_ = (table, key, id, changes) => {
+    const row = dbPorId_(table, key, id); if (!row) throw new Error('missing row'); Object.assign(row, changes); return row;
+  };
+  tareaRegistrarAuditoriaSinLock_ = (...args) => { state.audits.push(args); };
+  tareaRecalcularMovimientoSinLock_ = id => {
+    const m = dbPorId_('Movimientos', 'movimiento_id', id);
+    m.estado = tareaCalcularEstadoOnboarding_(m, dbBuscar_('Tareas', { movimiento_id: id }), 'UTC', state.now);
+    if (m.estado === 'COMPLETADO') m.cerrado_at = new Date('2026-10-12T12:00:00Z');
+    return m;
+  };
+  authExigirAlguno_ = (roles, operation) => { if (!state.authorized) throw new Error('No tenés permisos suficientes'); return { email: state.actor || 'rrhh@example.test', permisos: [{ rol: roles[0], operacion_id: operation }] }; };
+  ctxCrearV18_ = () => ({ fixture: true });
+  calendarioV19HoyOperacion_ = () => state.now;
+  notificacionV19EncolarNegocioSeguro_ = (_ctx, entry) => {
+    const existing = state.events.find(e => e.dedupe_key === entry.dedupe_key);
+    if (existing) return { ok: true, creado: false, evento_id: existing.evento_id };
+    state.events.push(entry); return { ok: true, creado: true };
+  };
+  apiWebDetalleMovimiento = id => ({ movimiento: { ...dbPorId_('Movimientos', 'movimiento_id', id) }, persona: { ...state.people[0] }, tareas: state.tasks.map(x => ({ ...x })), accesos: state.accesses.map(x => ({ ...x })), activos: state.assets.map(x => ({ ...x })) });
+  movFechaLimite_ = (date, offset) => offset === '' || offset == null ? '' : '2026-10-08';
+  SpreadsheetApp.flush = () => {};
+
+  try {
+    state.operations = [];
+    let missingOperation = false;
+    try { onbV19Operacion_(baseMove()); } catch (error) { missingOperation = /No se encontró la operación/.test(error.message); }
+    assert(missingOperation, 'operación inexistente produce un error controlado');
+    state.operations = [{ operacion_id: 'SV-SS', zona_horaria: 'UTC', activa: true }];
+    state.authorized = false;
+    let denied = false;
+    try { apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-12' }); } catch (_) { denied = true; }
+    assert(denied, 'usuario sin RRHH/ADMIN no puede confirmar incorporación');
+    state.authorized = true;
+    let result = apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-12' });
+    assert(result.accion === 'INGRESO_CONFIRMADO' && state.people[0].estado_laboral === 'ACTIVO', 'confirmación autorizada activa persona explícitamente');
+    assert(state.movements[0].fecha_efectiva instanceof Date && tareaFechaISOZona_(state.movements[0].fecha_efectiva, 'UTC') === '2026-10-12' && state.movements[0].fecha_incorporacion_real instanceof Date, 'fecha programada no se sobrescribe con fecha real');
+    assert(state.movements[0].estado === 'COMPLETADO' && state.events[0].evento_codigo === 'INGRESO_CONFIRMADO', 'recalcula y encola confirmación posterior al commit');
+    const auditCount = state.audits.length, eventCount = eventsBefore();
+    result = apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-12' });
+    assert(result.accion === 'SIN_CAMBIOS' && state.audits.length === auditCount && eventsBefore() === eventCount, 'confirmación repetida idempotente');
+    let cancelConfirmed = false;
+    try { apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M1', motivo_codigo: 'DECISION_EMPRESA' }); } catch (_) { cancelConfirmed = true; }
+    assert(cancelConfirmed && state.movements[0].estado === 'COMPLETADO', 'onboarding confirmado no se puede cancelar; requiere offboarding');
+
+    state.movements = [baseMove({ movimiento_id: 'M2', codigo: 'ONB-2026-0002', persona_id: 'P2' })];
+    state.people = [{ persona_id: 'P2', estado_laboral: 'PREINGRESO' }];
+    state.tasks = [task('T2', 'PENDIENTE')]; state.tasks[0].movimiento_id = 'M2';
+    result = apiWebRegistrarNoPresentacionV19({ movimiento_id: 'M2' });
+    assert(result.accion === 'NO_SE_PRESENTO' && state.people[0].estado_laboral === 'PREINGRESO' && state.movements[0].estado === 'INGRESO_NO_REALIZADO', 'no-show conserva PREINGRESO sin cerrar ni borrar');
+    const noShowEvents = eventsBefore();
+    apiWebRegistrarNoPresentacionV19({ movimiento_id: 'M2' });
+    assert(eventsBefore() === noShowEvents, 'no-show repetido no duplica evento');
+    const noShowAudit = state.audits.length;
+    state.now = '2026-10-11';
+    let earlyNoShow = false;
+    try { apiWebRegistrarNoPresentacionV19({ movimiento_id: 'M2' }); } catch (_) { earlyNoShow = true; }
+    state.now = '2026-10-12';
+    assert(earlyNoShow && state.audits.length === noShowAudit, 'no-show antes de la fecha programada rechaza sin escribir');
+    result = apiWebReprogramarIngresoV19({ movimiento_id: 'M2', fecha_nueva: '2026-10-20', motivo: 'nuevo intento' });
+    assert(result.accion === 'REPROGRAMADO' && state.movements[0].estado_incorporacion === 'PENDIENTE' && state.movements[0].fecha_efectiva instanceof Date, 'reprogramación reinicia el intento y conserva tarea');
+    assert(state.tasks[0].fecha_limite === '2026-10-08' && state.events.at(-1).evento_codigo === 'FECHA_EFECTIVA_CAMBIADA', 'actualiza fecha límite de tarea de plantilla y encola ambas fechas');
+    const afterReschedule = { audits: state.audits.length, events: eventsBefore(), due: state.tasks[0].fecha_limite };
+    result = apiWebReprogramarIngresoV19({ movimiento_id: 'M2', fecha_nueva: '2026-10-20' });
+    assert(result.accion === 'SIN_CAMBIOS' && state.audits.length === afterReschedule.audits && eventsBefore() === afterReschedule.events && state.tasks[0].fecha_limite === afterReschedule.due, 'reprogramación idéntica es idempotente');
+
+    state.movements = [baseMove({ movimiento_id: 'M3', codigo: 'ONB-2026-0003', persona_id: 'P3' })];
+    state.people = [{ persona_id: 'P3', estado_laboral: 'PREINGRESO' }];
+    state.tasks = [];
+    state.accesses = [{ acceso_id: 'A1', persona_id: 'P3', movimiento_alta_id: 'M3', estado: 'HABILITADO' }];
+    state.assets = [{ asignacion_id: 'AS1', persona_id: 'P3', movimiento_alta_id: 'M3', estado: 'ASIGNADO' }];
+    result = apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M3', motivo_codigo: 'DECISION_EMPRESA', detalle: 'prueba' });
+    assert(result.accion === 'CANCELACION_EN_PROCESO' && state.movements[0].estado === 'CANCELACION_EN_PROCESO', 'solicitud de cancelación permanece en proceso por seguridad');
+    assert(state.accesses[0].estado === 'BAJA_SOLICITADA' && state.accesses[0].movimiento_cancelacion_id === 'M3' && state.assets[0].estado === 'ASIGNADO', 'solicita revocación sin fingir que el acceso se revocó ni el equipo se devolvió');
+    assert(state.events.at(-1).evento_codigo === 'CANCELACION_INICIADA', 'notifica solo inicio de cancelación');
+    const processEventCount = eventsBefore();
+    apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M3', motivo_codigo: 'DECISION_EMPRESA' });
+    assert(eventsBefore() === processEventCount, 'repetir solicitud en proceso no duplica aviso');
+    state.actor = 'it@example.test';
+    apiWebResolverAccesoCancelacionV19({ movimiento_id: 'M3', acceso_id: 'A1' });
+    assert(state.movements[0].estado === 'CANCELACION_EN_PROCESO', 'no cierra mientras el activo sigue pendiente');
+    state.actor = 'gerencia@example.test';
+    result = apiWebResolverActivoCancelacionV19({ movimiento_id: 'M3', asignacion_id: 'AS1', resultado: 'NO_ENTREGADO' });
+    assert(result.accion === 'CANCELADO' && state.movements[0].estado === 'CANCELADO' && state.people[0].estado_laboral === 'PREINGRESO', 'cierra solo después de resolver acceso y equipo sin crear offboarding');
+    assert(state.assets[0].estado === 'NO_ENTREGADO' && !state.assets[0].fecha_devolucion && state.events.at(-1).evento_codigo === 'MOVIMIENTO_CANCELADO', 'no reporta devolución física para equipo no entregado');
+    const finalEvents = eventsBefore();
+    assert(finalEvents >= 2, 'eventos de cancelación conservan ambas transiciones');
+    const cancelEventCount = eventsBefore();
+    result = apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M3', motivo_codigo: 'DECISION_EMPRESA' });
+    assert(result.accion === 'SIN_CAMBIOS' && eventsBefore() === cancelEventCount, 'reintento de cancelación terminal no duplica eventos');
+
+    state.movements = [baseMove({ movimiento_id: 'M4', codigo: 'ONB-2026-0004', persona_id: 'P4' })];
+    state.people = [{ persona_id: 'P4', estado_laboral: 'PREINGRESO' }];
+    state.tasks = []; state.accesses = []; state.assets = [];
+    let prematureNoShowReason = false;
+    try { apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M4', motivo_codigo: 'NO_SE_PRESENTO' }); } catch (_) { prematureNoShowReason = true; }
+    assert(prematureNoShowReason && state.movements[0].estado === 'LISTO_PARA_INGRESO', 'motivo no presentado exige registrar primero el resultado');
+    result = apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M4', motivo_codigo: 'DECISION_EMPRESA' });
+    assert(result.accion === 'CANCELADO' && state.movements[0].estado === 'CANCELADO', 'cancelación sin obligaciones de seguridad se cierra inmediatamente');
+    return { ok: true };
+  } finally {
+    names.forEach(n => { globalThis[n] = saved[n]; });
+    SpreadsheetApp.flush = oldFlush;
+  }
+}
+
+function pruebaHojaMigracionV19E_(initial) {
+  const rows = initial.map(r => r.slice());
+  let width = rows[0].length;
+  const last = () => { for (let i = rows.length - 1; i >= 0; i--) if (rows[i].some(v => v !== '' && v != null)) return i + 1; return 0; };
+  return {
+    getMaxColumns: () => width,
+    getMaxRows: () => Math.max(100, rows.length),
+    getLastRow: last,
+    insertColumnsAfter: (_after, count) => { width += count; rows.forEach(r => { while (r.length < width) r.push(''); }); },
+    getRange: (row, col, height, widthRange) => ({
+      getValues: () => Array.from({ length: height }, (_, y) => Array.from({ length: widthRange }, (_, x) => rows[row - 1 + y] && rows[row - 1 + y][col - 1 + x] !== undefined ? rows[row - 1 + y][col - 1 + x] : '')),
+      setValues: values => values.forEach((line, y) => { if (!rows[row - 1 + y]) rows[row - 1 + y] = Array(width).fill(''); line.forEach((v, x) => { rows[row - 1 + y][col - 1 + x] = v; }); })
+    })
+  };
+}

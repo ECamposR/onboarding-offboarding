@@ -3258,6 +3258,8 @@
 
   function onboardingGuideV18_(detail, user) {
     const movement = detail.movimiento || {};
+    if (movement.estado === 'PENDIENTE_CONFIRMACION') return canRole('RRHH') ? { title: 'Confirmar incorporación', message: 'La fecha programada llegó. Registrá la fecha real o indicá que la persona no se presentó.', action: 'Registrar resultado', destination: 'summary', focus: 'arrivalDateV19', progress: [] } : { title: 'En espera de RR. HH.', message: 'La fecha programada llegó y requiere confirmación de RR. HH.', progress: [] };
+    if (movement.estado === 'INGRESO_NO_REALIZADO') return canRole('RRHH') ? { title: 'Ingreso no realizado', message: 'Reprogramá la fecha o inicia la cancelación controlada.', action: 'Revisar resultado', destination: 'summary', focus: 'arrivalRescheduleDateV19', progress: [] } : { title: 'En espera de RR. HH.', message: 'RR. HH. debe reprogramar o iniciar la cancelación.', progress: [] };
     const tasks = detail.tareas || [];
     const accesses = detail.accesos || [];
     const equipment = detail.equipo || {};
@@ -3617,6 +3619,8 @@
 
 
   function dashboardMovementNextStepV18_(movement, taskEntries) {
+    if (movement.tipo === 'ONBOARDING' && movement.estado === 'PENDIENTE_CONFIRMACION') return { label: 'RR. HH.', text: 'Confirmar el resultado de ingreso en el detalle.' };
+    if (movement.tipo === 'ONBOARDING' && movement.estado === 'INGRESO_NO_REALIZADO') return { label: 'RR. HH.', text: 'Reprogramar el ingreso o iniciar una cancelación.' };
     const entries = (taskEntries || []).filter(entry =>
       !(movement.equipo_asignado_completo && ['ON-011', 'ON-012'].includes(entry.task.codigo_tarea)));
     const first = entries[0];
@@ -4349,7 +4353,7 @@
 
       (
         onboarding
-          ? renderWorkflowGuideV18_(detail) + renderOnboardingSummary(detail)
+          ? renderWorkflowGuideV18_(detail) + renderOnboardingLifecycleV19_(detail) + renderOnboardingSummary(detail)
           : renderOffboardingSummary(
               detail
             )
@@ -4376,6 +4380,37 @@
 
     );
 
+  }
+
+  function renderOnboardingLifecycleV19_(detail) {
+    const m = detail.movimiento;
+    const estado = m.estado_incorporacion || 'PENDIENTE';
+    const admin = isAdmin();
+    const canHr = admin || hasRole('RRHH', m.operacion_id);
+    const canIt = admin || hasRole('IT', m.operacion_id);
+    const canManager = admin || hasRole('GERENCIA', m.operacion_id);
+    let html = '<section class="info-panel" aria-label="Estado de incorporación"><strong>Incorporación: ' + esc(estado === 'CONFIRMADO' ? 'Confirmada' : estado === 'NO_SE_PRESENTO' ? 'No se presentó' : 'Pendiente de confirmación') + '</strong>';
+    if (estado === 'CONFIRMADO') {
+      html += '<small>Fecha programada: ' + esc(formatDate(m.fecha_efectiva)) + ' · Fecha real: ' + esc(formatDate(m.fecha_incorporacion_real)) + '</small>';
+    } else if (m.estado === 'CANCELACION_EN_PROCESO') {
+      html += '<small>Cancelación en proceso · Motivo: ' + esc(m.motivo_cancelacion || '—') + '</small>';
+      const pendingAccess = (detail.accesos || []).filter(a => a.movimiento_alta_id === m.movimiento_id && ['HABILITADO','BAJA_SOLICITADA','POR_VERIFICAR'].includes(a.estado));
+      const pendingAssets = (detail.activos || []).filter(a => a.movimiento_alta_id === m.movimiento_id && ['ASIGNADO','PENDIENTE'].includes(a.estado));
+      pendingAccess.forEach(a => { html += '<div class="task-actions"><span>Confirmar revocación de acceso · ' + esc(a.sistema_nombre || a.sistema_id || 'Sistema') + '</span>' + (canIt ? '<button class="btn btn-small btn-secondary" data-cancel-access="' + esc(a.acceso_id) + '">Revocación confirmada</button>' : '') + '</div>'; });
+      pendingAssets.forEach(a => { html += '<div class="task-actions"><span>Resolver equipo · ' + esc(a.tipo_activo + ' · ' + a.identificador) + '</span>' + (canManager ? '<button class="btn btn-small btn-secondary" data-cancel-asset="' + esc(a.asignacion_id) + '" data-result="RECUPERADO">Recuperado</button> <button class="btn btn-small btn-secondary" data-cancel-asset="' + esc(a.asignacion_id) + '" data-result="NO_ENTREGADO">Nunca se entregó</button>' : '') + '</div>'; });
+    } else if (canHr && !['CANCELADO','COMPLETADO'].includes(m.estado)) {
+      if (estado === 'PENDIENTE') html += '<div class="form-grid"><div class="field"><label>Fecha real de ingreso</label><input type="date" id="arrivalDateV19"></div><div class="field" style="justify-content:flex-end"><button class="btn btn-primary" data-arrival-confirm>Confirmar incorporación</button></div></div>';
+      const op = (STATE.bootstrap.operaciones || []).find(x => x.operacion_id === m.operacion_id);
+      let today = '';
+      try { today = new Intl.DateTimeFormat('en-CA', { timeZone: op && op.zona_horaria || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); } catch (_) {}
+      if (m.fecha_efectiva && today && today >= m.fecha_efectiva && estado === 'PENDIENTE') html += '<button class="btn btn-small btn-secondary" data-arrival-no-show>Registrar que no se presentó</button>';
+      if (estado === 'NO_SE_PRESENTO') html += '<p>Se puede reprogramar un nuevo intento o iniciar la cancelación.</p>';
+      html += '<div class="form-grid"><div class="field"><label>Nueva fecha de ingreso</label><input type="date" id="arrivalRescheduleDateV19"></div><div class="field"><label>Motivo breve (opcional)</label><input id="arrivalRescheduleReasonV19" maxlength="200"></div><div class="field"><button class="btn btn-small btn-secondary" data-arrival-reschedule>Cambiar fecha</button></div></div>';
+      html += '<details><summary>Cancelar onboarding</summary><div class="form-grid"><div class="field"><label>Motivo</label><select id="cancelReasonV19"><option value="">Seleccionar…</option><option value="DESISTIMIENTO_PERSONA">Desistimiento de la persona</option><option value="DECISION_EMPRESA">Decisión de la empresa</option><option value="NO_SE_PRESENTO">No se presentó</option><option value="OTRO">Otro</option></select></div><div class="field"><label>Detalle breve opcional</label><input id="cancelDetailV19" maxlength="200"></div><button class="btn btn-danger" data-arrival-cancel>Solicitar cancelación</button></div></details>';
+    } else if (estado !== 'CONFIRMADO') {
+      html += '<small>La fecha programada no confirma por sí sola la incorporación. RR. HH. debe registrar el resultado.</small>';
+    }
+    return html + '</section>';
   }
 
 
@@ -7947,6 +7982,44 @@
 
   }
 
+  async function runLifecycleActionV19(button, method, data, busy, success) {
+    await detailAction(button, method, { movimiento_id: STATE.detalle.movimiento.movimiento_id, ...data }, busy, success);
+  }
+
+  async function confirmArrivalV19(button) {
+    const fecha = document.getElementById('arrivalDateV19').value;
+    if (!fecha) return toast('Seleccioná la fecha real de incorporación.', true);
+    await runLifecycleActionV19(button, 'apiWebConfirmarIngresoV19', { fecha_real: fecha }, 'Confirmando…', 'Incorporación confirmada.');
+  }
+
+  async function noShowArrivalV19(button) {
+    if (!confirm('¿Registrar que la persona no se presentó en la fecha programada?')) return;
+    await runLifecycleActionV19(button, 'apiWebRegistrarNoPresentacionV19', {}, 'Registrando…', 'Resultado registrado.');
+  }
+
+  async function rescheduleArrivalV19(button) {
+    const fecha = document.getElementById('arrivalRescheduleDateV19').value;
+    if (!fecha) return toast('Seleccioná la nueva fecha de ingreso.', true);
+    await runLifecycleActionV19(button, 'apiWebReprogramarIngresoV19', { fecha_nueva: fecha, motivo: document.getElementById('arrivalRescheduleReasonV19').value }, 'Guardando…', 'Fecha de ingreso actualizada.');
+  }
+
+  async function cancelArrivalV19(button) {
+    if (!confirm('La cancelación quedará registrada y no se cerrará hasta resolver los accesos y equipos pendientes. ¿Continuar?')) return;
+    await runLifecycleActionV19(button, 'apiWebSolicitarCancelacionIngresoV19', { motivo_codigo: document.getElementById('cancelReasonV19').value, detalle: document.getElementById('cancelDetailV19').value }, 'Registrando…', 'Cancelación registrada.');
+  }
+
+  async function resolveCancelAccessV19(button) {
+    if (!confirm('Confirmá que el acceso fue realmente deshabilitado.')) return;
+    await runLifecycleActionV19(button, 'apiWebResolverAccesoCancelacionV19', { acceso_id: button.dataset.cancelAccess }, 'Confirmando…', 'Revocación registrada.');
+  }
+
+  async function resolveCancelAssetV19(button) {
+    const result = button.dataset.result;
+    const message = result === 'RECUPERADO' ? 'Confirmá que el equipo fue recuperado físicamente.' : 'Confirmá que el equipo nunca fue entregado a la persona.';
+    if (!confirm(message)) return;
+    await runLifecycleActionV19(button, 'apiWebResolverActivoCancelacionV19', { asignacion_id: button.dataset.cancelAsset, resultado: result }, 'Confirmando…', 'Estado del equipo registrado.');
+  }
+
 
   async function confirmExternal(
     button,
@@ -8508,6 +8581,19 @@
         return;
 
       }
+
+      const arrivalConfirm = target.closest('[data-arrival-confirm]');
+      if (arrivalConfirm) { await confirmArrivalV19(arrivalConfirm); return; }
+      const arrivalNoShow = target.closest('[data-arrival-no-show]');
+      if (arrivalNoShow) { await noShowArrivalV19(arrivalNoShow); return; }
+      const arrivalReschedule = target.closest('[data-arrival-reschedule]');
+      if (arrivalReschedule) { await rescheduleArrivalV19(arrivalReschedule); return; }
+      const arrivalCancel = target.closest('[data-arrival-cancel]');
+      if (arrivalCancel) { await cancelArrivalV19(arrivalCancel); return; }
+      const cancelAccess = target.closest('[data-cancel-access]');
+      if (cancelAccess) { await resolveCancelAccessV19(cancelAccess); return; }
+      const cancelAsset = target.closest('[data-cancel-asset]');
+      if (cancelAsset) { await resolveCancelAssetV19(cancelAsset); return; }
 
       const moreSummary = target.closest('.task-more > summary');
       if (moreSummary) {

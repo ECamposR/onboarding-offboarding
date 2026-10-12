@@ -524,6 +524,15 @@ function tareaEtiquetaMovimiento_(estado) {
     LISTO_PARA_INGRESO:
       'Listo para ingreso',
 
+    PENDIENTE_CONFIRMACION:
+      'Confirmación de ingreso pendiente',
+
+    INGRESO_NO_REALIZADO:
+      'Ingreso no realizado',
+
+    CANCELACION_EN_PROCESO:
+      'Cancelación en proceso',
+
     POST_INGRESO:
       'Seguimiento posterior al ingreso',
 
@@ -810,14 +819,8 @@ function tareaCalcularEstadoOnboarding_(
   fechaIngresoOverride
 ) {
 
-  if (
-    movimiento.estado ===
-    'CANCELADO'
-  ) {
-
-    return 'CANCELADO';
-
-  }
+  if (movimiento.estado === 'CANCELACION_EN_PROCESO') return 'CANCELACION_EN_PROCESO';
+  if (movimiento.estado === 'CANCELADO') return 'CANCELADO';
 
   const resumen =
     tareaResumenEstados_(
@@ -840,6 +843,15 @@ function tareaCalcularEstadoOnboarding_(
     )
     : fechaIngresoOverride;
 
+  const incorporacion = String(movimiento.estado_incorporacion || 'PENDIENTE').toUpperCase();
+  if (incorporacion === 'NO_SE_PRESENTO') return 'INGRESO_NO_REALIZADO';
+  if (incorporacion === 'CONFIRMADO') {
+    return resumen.obligatorias > 0 && resumen.pendientes_obligatorias === 0
+      ? 'COMPLETADO'
+      : 'POST_INGRESO';
+  }
+  if (fechaIngreso && hoy >= fechaIngreso) return 'PENDIENTE_CONFIRMACION';
+
   /**
    * Todas las tareas obligatorias resueltas.
    */
@@ -847,19 +859,10 @@ function tareaCalcularEstadoOnboarding_(
     resumen.obligatorias > 0 &&
     resumen.pendientes_obligatorias === 0
   ) {
-
-    if (
-      fechaIngreso &&
-      hoy < fechaIngreso
-    ) {
-
-      return 'LISTO_PARA_INGRESO';
-
-    }
-
-    return 'COMPLETADO';
+    return 'LISTO_PARA_INGRESO';
 
   }
+
 
   /**
    * Todavía no se ha realizado ninguna acción.
@@ -1021,6 +1024,7 @@ function tareaRecalcularMovimientoSinLockInternoV18_(
   if (
     movimiento.tipo ===
       'ONBOARDING' &&
+    String(movimiento.estado_incorporacion || 'PENDIENTE').toUpperCase() === 'CONFIRMADO' &&
     fechaEfectiva &&
     hoy >= fechaEfectiva
   ) {
@@ -1462,8 +1466,8 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
 
 
 function tareaValidarCambioEstadoV18_(tarea, movimiento, perfil, nuevoEstado, motivo) {
-  if (movimiento.estado === 'CANCELADO') {
-    throw new Error('No se puede modificar un movimiento cancelado.');
+  if (['CANCELADO', 'CANCELACION_EN_PROCESO'].includes(movimiento.estado)) {
+    throw new Error('No se puede modificar un movimiento cancelado o en cancelación.');
   }
 
   if (movimiento.estado === 'COMPLETADO' && !tareaEsAdminGlobal_(perfil)) {
@@ -1599,7 +1603,7 @@ function tareaPrepararRecalculoContextoV18_(ctx, movimiento, tareas, usuario, mo
       fechaMovimiento
     );
 
-    if (fechaMovimiento && hoy >= fechaMovimiento) {
+    if (String(movimiento.estado_incorporacion || 'PENDIENTE').toUpperCase() === 'CONFIRMADO' && fechaMovimiento && hoy >= fechaMovimiento) {
       const personaCoincidencias = ctxFilasPorIndiceV18_(
         ctx,
         'Personas',
@@ -1656,7 +1660,9 @@ function tareaPrepararRecalculoContextoV18_(ctx, movimiento, tareas, usuario, mo
     }
 
     movimientoActualizado.estado = 'EN_BAJA';
-    if (movimiento.estado === 'CANCELADO') {
+    if (movimiento.estado === 'CANCELACION_EN_PROCESO') {
+      movimientoActualizado.estado = 'CANCELACION_EN_PROCESO';
+    } else if (movimiento.estado === 'CANCELADO') {
       movimientoActualizado.estado = 'CANCELADO';
     } else if (
       resumen.obligatorias > 0 &&

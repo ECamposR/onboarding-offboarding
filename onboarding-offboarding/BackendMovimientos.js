@@ -1625,7 +1625,15 @@ function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
       estado: 'NUEVO',
       ticket_referencia: '',
       cerrado_at: '',
-      observaciones: datos.observaciones
+      observaciones: datos.observaciones,
+      estado_incorporacion: 'PENDIENTE',
+      fecha_incorporacion_real: '',
+      incorporacion_confirmada_por: '',
+      incorporacion_confirmada_at: '',
+      motivo_cancelacion: '',
+      detalle_cancelacion: '',
+      cancelacion_solicitada_por: '',
+      cancelacion_solicitada_at: ''
     };
     const tareas = tareasBase.map(t => ({
       tarea_id: dbNuevoId_(),

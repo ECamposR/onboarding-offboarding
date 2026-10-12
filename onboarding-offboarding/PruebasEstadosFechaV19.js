@@ -29,9 +29,9 @@ function pruebaSincronizacionEstadosV19Pura() {
     return { ctx, sheets };
   };
   const op = (id, timezone) => ({ operacion_id: id, activa: true, zona_horaria: timezone });
-  const movement = (id, state, date, operation = 'SV-SS') => ({
+  const movement = (id, state, date, operation = 'SV-SS', arrival = 'PENDIENTE') => ({
     movimiento_id: id, codigo: id, persona_id: 'P-' + id, tipo: 'ONBOARDING', operacion_id: operation,
-    fecha_efectiva: date, estado: state, cerrado_at: ''
+    fecha_efectiva: date, estado: state, estado_incorporacion: arrival, cerrado_at: ''
   });
   const person = (id, state = 'PREINGRESO') => ({ persona_id: id, nombre_completo: 'Fixture', correo_corporativo: '', estado_laboral: state });
   const task = (id, mov, state = 'COMPLETADA', required = true, category = 'IT') => ({
@@ -58,16 +58,17 @@ function pruebaSincronizacionEstadosV19Pura() {
 
   // B, C and E: same operation date, all dates reached; preserve the V1.8 state engine.
   fixture = ctxFixture({ operations: baseOps, config: config('SI'),
-    movements: [movement('B', 'LISTO_PARA_INGRESO', '2026-10-08'), movement('C', 'PREPARACION', '2026-10-08'), movement('E', 'LISTO_PARA_INGRESO', '2026-10-01')],
-    tasks: [task('TB', 'B'), task('TC', 'C', 'EN_PROCESO'), task('TE', 'E')],
-    persons: [person('P-B'), person('P-C'), person('P-E')] });
+    movements: [movement('B', 'LISTO_PARA_INGRESO', '2026-10-08', 'SV-SS', 'CONFIRMADO'), movement('C', 'PREPARACION', '2026-10-08', 'SV-SS', 'CONFIRMADO'), movement('E', 'LISTO_PARA_INGRESO', '2026-10-01', 'SV-SS', 'CONFIRMADO'), movement('U', 'LISTO_PARA_INGRESO', '2026-10-08')],
+    tasks: [task('TB', 'B'), task('TC', 'C', 'EN_PROCESO'), task('TE', 'E'), task('TU', 'U')],
+    persons: [person('P-B'), person('P-C'), person('P-E'), person('P-U')] });
   const result = sincronizarEstadosPorFechaV19_(fixture.ctx, { aplicar: true, habilitado: true, ahora: now });
   const movs = new Map(ctxLeerTablaV18_(fixture.ctx, 'Movimientos').map(m => [m.movimiento_id, m]));
   const people = new Map(ctxLeerTablaV18_(fixture.ctx, 'Personas').map(p => [p.persona_id, p]));
-  assert(movs.get('B').estado === 'COMPLETADO' && people.get('P-B').estado_laboral === 'ACTIVO', 'B/C: alcanza la fecha, completa y activa según reglas actuales');
-  assert(movs.get('C').estado === 'POST_INGRESO' && people.get('P-C').estado_laboral === 'ACTIVO', 'D: fecha alcanzada con tarea obligatoria no resuelta conserva POST_INGRESO y activa');
-  assert(movs.get('E').estado === 'COMPLETADO' && people.get('P-E').estado_laboral === 'ACTIVO', 'E: recupera fecha pasada varios días');
-  assert(result.auditorias_creadas === 6, 'audita solo cambios reales de persona y movimiento');
+  assert(movs.get('B').estado === 'COMPLETADO' && people.get('P-B').estado_laboral === 'ACTIVO', 'confirmación: tareas completas permiten cierre tras fecha');
+  assert(movs.get('C').estado === 'POST_INGRESO' && people.get('P-C').estado_laboral === 'ACTIVO', 'confirmación con tareas pendientes conserva POST_INGRESO');
+  assert(movs.get('E').estado === 'COMPLETADO' && people.get('P-E').estado_laboral === 'ACTIVO', 'recupera confirmación con fecha pasada varios días');
+  assert(movs.get('U').estado === 'PENDIENTE_CONFIRMACION' && people.get('P-U').estado_laboral === 'PREINGRESO', 'fecha alcanzada sin confirmación nunca activa a la persona');
+  assert(result.auditorias_creadas === 7, 'audita activaciones confirmadas y estado pendiente de confirmación');
   const auditCount = ctxLeerTablaV18_(fixture.ctx, 'Auditoria').length;
   const repeat = sincronizarEstadosPorFechaV19_(fixture.ctx, { aplicar: true, habilitado: true, ahora: now });
   assert(repeat.transiciones_previstas === 0 && repeat.movimientos_actualizables === 0 && repeat.personas_actualizables === 0 && repeat.auditorias_creadas === 0 && ctxLeerTablaV18_(fixture.ctx, 'Auditoria').length === auditCount, 'segunda ejecución es idempotente y no agrega Auditoría');
@@ -88,7 +89,7 @@ function pruebaSincronizacionEstadosV19Pura() {
 
   // M: mutate a task while the worker waits for the lock; recalc sees the fresh state.
   fixture = ctxFixture({ operations: baseOps, config: config('SI'),
-    movements: [movement('M', 'PREPARACION', '2026-10-08')],
+    movements: [movement('M', 'PREPARACION', '2026-10-08', 'SV-SS', 'CONFIRMADO')],
     tasks: [task('TM', 'M', 'EN_PROCESO')], persons: [person('P-M')] });
   const lockOriginal = LockService.getScriptLock;
   const taskCol = DB.Tareas.indexOf('estado') + 1;
@@ -115,7 +116,7 @@ function pruebaSincronizacionEstadosV19Pura() {
   } finally { ctxEscribirRangoV18_ = writeRangeOriginal; ctxInsertarFilasV18_ = insertOriginal; }
 
   // J/K/L: daily responsibilities have independent flags.
-  fixture = ctxFixture({ operations: baseOps, config: config('SI', 'NO'), movements: [movement('J', 'LISTO_PARA_INGRESO', '2026-10-08')], tasks: [task('TJ', 'J')], persons: [person('P-J')] });
+  fixture = ctxFixture({ operations: baseOps, config: config('SI', 'NO'), movements: [movement('J', 'LISTO_PARA_INGRESO', '2026-10-08', 'SV-SS', 'CONFIRMADO')], tasks: [task('TJ', 'J')], persons: [person('P-J')] });
   const dailyStates = mantenimientoDiarioV19({ ctx: fixture.ctx, ahora: now });
   assert(dailyStates.estados_laborales.movimientos_actualizados === 1 && dailyStates.alertas.disabled === true, 'J: estados trabajan con alertas apagadas');
   fixture = ctxFixture({ operations: baseOps, config: config('NO', 'SI') });

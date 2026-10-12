@@ -2,6 +2,7 @@
 const NOTIFICACION_V19_EVENTOS = Object.freeze([
   'ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO',
   'FECHA_EFECTIVA_CAMBIADA', 'MOVIMIENTO_BLOQUEADO_CRITICO',
+  'INGRESO_CONFIRMADO', 'INGRESO_NO_REALIZADO', 'CANCELACION_INICIADA',
   'ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS',
   'TAREA_OBLIGATORIA_VENCIDA'
 ]);
@@ -16,8 +17,12 @@ const NOTIFICACION_V19_MAX_INTENTOS = 3;
 const NOTIFICACION_V19_MAX_LOTE = 20;
 const NOTIFICACION_V19_UMBRAL_INCIERTA_MS = 20 * 60 * 1000;
 const NOTIFICACION_V19_DATOS = Object.freeze({
-  ALTA_CREADA: [], BAJA_CREADA: [], MOVIMIENTO_CANCELADO: [],
+  ALTA_CREADA: [], BAJA_CREADA: [],
   FECHA_EFECTIVA_CAMBIADA: ['fecha_anterior', 'fecha_nueva'],
+  INGRESO_CONFIRMADO: ['fecha_programada', 'fecha_real'],
+  INGRESO_NO_REALIZADO: [],
+  CANCELACION_INICIADA: ['motivo_codigo', 'accesos_pendientes_count', 'activos_pendientes_count'],
+  MOVIMIENTO_CANCELADO: ['motivo_codigo'],
   MOVIMIENTO_BLOQUEADO_CRITICO: ['tarea_id', 'tarea_codigo'],
   ALTA_PROXIMA_ACCESOS_PENDIENTES: ['accesos_pendientes_count'],
   BAJA_PROXIMA_ACCESOS_ACTIVOS: ['accesos_activos_count'],
@@ -84,7 +89,7 @@ function notificacionV19ValidarEvento_(ctx, entrada) {
   const operacion = notificacionV19Texto_(entrada.operacion_id);
   if (!operacion || !notificacionV19PorId_(ctx, 'Operaciones', 'operacion_id', operacion)) notificacionV19Error_('operación inexistente.');
   const movimiento = notificacionV19Texto_(entrada.movimiento_id);
-  const eventosMovimiento = ['ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'FECHA_EFECTIVA_CAMBIADA', 'MOVIMIENTO_BLOQUEADO_CRITICO', 'ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS', 'TAREA_OBLIGATORIA_VENCIDA'];
+  const eventosMovimiento = ['ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'FECHA_EFECTIVA_CAMBIADA', 'MOVIMIENTO_BLOQUEADO_CRITICO', 'INGRESO_CONFIRMADO', 'INGRESO_NO_REALIZADO', 'CANCELACION_INICIADA', 'ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS', 'TAREA_OBLIGATORIA_VENCIDA'];
   if (eventosMovimiento.includes(codigo) && !movimiento) notificacionV19Error_('movimiento_id es requerido para este evento.');
   const alerta = notificacionV19Texto_(entrada.alerta_id);
   if (['ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS', 'TAREA_OBLIGATORIA_VENCIDA'].includes(codigo) && !alerta) notificacionV19Error_('evento de alerta requiere alerta_id.');
@@ -93,8 +98,9 @@ function notificacionV19ValidarEvento_(ctx, entrada) {
   const permitidos = NOTIFICACION_V19_DATOS[codigo];
   Object.keys(datos).forEach(k => { if (!permitidos.includes(k)) notificacionV19Error_('campo no permitido en datos_json: ' + k); });
   if (codigo === 'FECHA_EFECTIVA_CAMBIADA' && (!notificacionV19FechaISOValida_(datos.fecha_anterior) || !notificacionV19FechaISOValida_(datos.fecha_nueva))) notificacionV19Error_('se requieren fecha_anterior y fecha_nueva válidas (YYYY-MM-DD).');
+  if (codigo === 'INGRESO_CONFIRMADO' && (!notificacionV19FechaISOValida_(datos.fecha_programada) || !notificacionV19FechaISOValida_(datos.fecha_real))) notificacionV19Error_('se requieren fecha_programada y fecha_real válidas.');
   if (codigo === 'TAREA_OBLIGATORIA_VENCIDA' && (!notificacionV19Texto_(entrada.tarea_id) || !notificacionV19FechaISOValida_(datos.fecha_vencimiento))) notificacionV19Error_('evento de tarea requiere tarea_id y fecha_vencimiento válida.');
-  ['accesos_pendientes_count', 'accesos_activos_count'].forEach(k => {
+  ['accesos_pendientes_count', 'accesos_activos_count', 'activos_pendientes_count'].forEach(k => {
     if (datos[k] !== undefined && (!Number.isInteger(Number(datos[k])) || Number(datos[k]) < 0)) notificacionV19Error_('cantidad de accesos inválida.');
   });
   const dedupe = notificacionV19Texto_(entrada.dedupe_key);
@@ -473,6 +479,8 @@ function notificacionV19ConstruirEmail_(ctx, evento, entrega) {
   const tipo = notificacionV19Texto_(movimiento && movimiento.tipo);
   const descripcion = {
     ALTA_CREADA: 'Nueva alta', BAJA_CREADA: 'Nueva baja',
+    INGRESO_CONFIRMADO: 'Incorporación confirmada', INGRESO_NO_REALIZADO: 'Ingreso no realizado',
+    CANCELACION_INICIADA: 'Cancelación de ingreso iniciada',
     MOVIMIENTO_CANCELADO: 'Movimiento cancelado',
     FECHA_EFECTIVA_CAMBIADA: 'Cambio de fecha',
     MOVIMIENTO_BLOQUEADO_CRITICO: 'Atención · Movimiento bloqueado',
@@ -493,6 +501,19 @@ function notificacionV19ConstruirEmail_(ctx, evento, entrega) {
   if (movimiento && movimiento.puesto_id) lineas.push('Puesto: ' + movimiento.puesto_id);
   if (movimiento && movimiento.departamento_id) lineas.push('Departamento: ' + movimiento.departamento_id);
   if (fecha) lineas.push('Fecha efectiva: ' + fecha);
+  if (evento.evento_codigo === 'INGRESO_CONFIRMADO') {
+    const d = notificacionV19DatosEvento_(evento);
+    lineas.push('Fecha programada: ' + notificacionV19FechaTexto_(d.fecha_programada));
+    lineas.push('Fecha real: ' + notificacionV19FechaTexto_(d.fecha_real));
+    lineas.push('Resultado: incorporación efectiva.');
+  }
+  if (evento.evento_codigo === 'INGRESO_NO_REALIZADO') lineas.push('Resultado: la persona no se presentó. El ingreso queda pendiente de reprogramación o cancelación.');
+  if (evento.evento_codigo === 'CANCELACION_INICIADA') {
+    const d = notificacionV19DatosEvento_(evento);
+    lineas.push('Resultado: decisión administrativa registrada; cancelación en proceso de seguridad.');
+    lineas.push('Accesos por resolver: ' + Number(d.accesos_pendientes_count || 0) + '. Activos por resolver: ' + Number(d.activos_pendientes_count || 0) + '.');
+  }
+  if (evento.evento_codigo === 'MOVIMIENTO_CANCELADO') lineas.push('Resultado: la cancelación se cerró después de resolver accesos y activos aplicables.');
   if (evento.evento_codigo === 'FECHA_EFECTIVA_CAMBIADA') {
     const datos = notificacionV19DatosEvento_(evento);
     lineas.push('Fecha anterior: ' + notificacionV19FechaTexto_(datos.fecha_anterior));

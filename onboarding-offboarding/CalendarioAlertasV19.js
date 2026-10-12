@@ -202,7 +202,7 @@ function alertasV19Evaluar_(ctx, opciones) {
   accesos.forEach(a => { if (!accessesByPerson.has(a.persona_id)) accessesByPerson.set(a.persona_id, []); accessesByPerson.get(a.persona_id).push(a); });
   movimientos.forEach(m => {
     const op = opPorId.get(m.operacion_id);
-    if (!op || !m.fecha_efectiva || ['CANCELADO', 'COMPLETADO'].includes(m.estado)) return;
+    if (!op || !m.fecha_efectiva || ['CANCELADO', 'CANCELACION_EN_PROCESO', 'INGRESO_NO_REALIZADO', 'COMPLETADO'].includes(m.estado)) return;
     const zone = op.zona_horaria || Session.getScriptTimeZone();
     const effective = calendarioV19FechaClave_(m.fecha_efectiva, zone);
     const taskRows = taskByMov.get(m.movimiento_id) || [];

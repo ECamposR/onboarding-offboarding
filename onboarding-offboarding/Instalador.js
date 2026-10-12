@@ -79,7 +79,15 @@ const DB = {
     'estado',
     'ticket_referencia',
     'cerrado_at',
-    'observaciones'
+    'observaciones',
+    'estado_incorporacion',
+    'fecha_incorporacion_real',
+    'incorporacion_confirmada_por',
+    'incorporacion_confirmada_at',
+    'motivo_cancelacion',
+    'detalle_cancelacion',
+    'cancelacion_solicitada_por',
+    'cancelacion_solicitada_at'
   ],
 
   Tareas: [
@@ -152,7 +160,8 @@ const DB = {
     'fecha_alta',
     'movimiento_baja_id',
     'fecha_revocacion',
-    'confirmado_por'
+    'confirmado_por',
+    'movimiento_cancelacion_id'
   ],
 
   Activos: [
@@ -165,7 +174,8 @@ const DB = {
     'movimiento_alta_id',
     'estado',
     'fecha_devolucion',
-    'devolucion_confirmada_por'
+    'devolucion_confirmada_por',
+    'movimiento_cancelacion_id'
   ],
 
   Auditoria: [
@@ -352,7 +362,7 @@ function verificarDestino_(ss) {
 
     if (!sh || sh.getLastRow() === 0) return;
 
-    if (sh.getMaxColumns() < columnas.length && !['Notificaciones', 'EventosNotificacion'].includes(nombre)) {
+    if (sh.getMaxColumns() < columnas.length && !['Notificaciones', 'EventosNotificacion', 'Movimientos', 'Accesos', 'Activos'].includes(nombre)) {
       throw new Error(
         'La hoja "' + nombre +
         '" tiene menos columnas de las esperadas.'
@@ -379,6 +389,12 @@ function verificarDestino_(ss) {
       return;
     }
 
+    const legacy = INSTALADOR_SCHEMAS_V19_E_[nombre];
+    if (legacy && JSON.stringify(actuales) === JSON.stringify(legacy)) {
+      migraciones.push(() => instaladorMigrarAppendV19E_(sh, nombre, legacy, columnas));
+      return;
+    }
+
     throw new Error(
       'La estructura de "' + nombre +
       '" no coincide con la versión ' +
@@ -401,6 +417,31 @@ const INSTALADOR_EVENTOS_V19_C_ = [
   'evento_id', 'evento_codigo', 'movimiento_id', 'operacion_id', 'tarea_id', 'alerta_id',
   'datos_json', 'dedupe_key', 'estado', 'intentos', 'creado_en', 'procesado_en', 'ultimo_error'
 ];
+
+const INSTALADOR_SCHEMAS_V19_E_ = Object.freeze({
+  Movimientos: ['movimiento_id','codigo','persona_id','tipo','operacion_id','departamento_id','puesto_id','perfil','jefatura_email','rrhh_email','it_email','fecha_efectiva','registrado_at','creado_por','estado','ticket_referencia','cerrado_at','observaciones'],
+  Accesos: ['acceso_id','persona_id','sistema_id','usuario_sistema','estado','movimiento_alta_id','fecha_alta','movimiento_baja_id','fecha_revocacion','confirmado_por'],
+  Activos: ['asignacion_id','persona_id','tipo_activo','identificador','descripcion','fecha_asignacion','movimiento_alta_id','estado','fecha_devolucion','devolucion_confirmada_por']
+});
+
+function instaladorMigrarAppendV19E_(sh, nombre, legacy, actual) {
+  const headers = instaladorLeerEncabezados_(sh);
+  if (JSON.stringify(headers) === JSON.stringify(actual)) return;
+  if (JSON.stringify(headers) !== JSON.stringify(legacy)) throw new Error('El schema de ' + nombre + ' cambió después del preflight; no se migrará.');
+  if (sh.getMaxColumns() < actual.length) sh.insertColumnsAfter(sh.getMaxColumns(), actual.length - sh.getMaxColumns());
+  sh.getRange(1, 1, 1, actual.length).setValues([actual]);
+  if (nombre === 'Movimientos') {
+    const last = sh.getLastRow();
+    if (last > 1) {
+      const idCol = legacy.indexOf('movimiento_id') + 1;
+      const stateCol = actual.indexOf('estado_incorporacion') + 1;
+      const ids = sh.getRange(2, idCol, last - 1, 1).getValues();
+      const states = sh.getRange(2, stateCol, last - 1, 1).getValues();
+      const rows = states.map((r, i) => [ids[i][0] ? (r[0] || 'PENDIENTE') : r[0]]);
+      sh.getRange(2, stateCol, rows.length, 1).setValues(rows);
+    }
+  }
+}
 
 function instaladorLeerEncabezados_(sh) {
   const ancho = sh.getMaxColumns();
@@ -1583,6 +1624,10 @@ function cargarReglasNotificacionV19_(ss) {
     ['IT', 'ADMINISTRACION'].forEach(codigo => { if (ids[codigo]) agregar(evento, 'AUDIENCIA', ids[codigo]); });
     agregar(evento, 'RESPONSABLE_MOVIMIENTO', '');
   });
+  ['INGRESO_CONFIRMADO', 'INGRESO_NO_REALIZADO', 'FECHA_EFECTIVA_CAMBIADA', 'CANCELACION_INICIADA', 'MOVIMIENTO_CANCELADO'].forEach(evento => {
+    ['IT', 'ADMINISTRACION'].forEach(codigo => { if (ids[codigo]) agregar(evento, 'AUDIENCIA', ids[codigo]); });
+    agregar(evento, 'RESPONSABLE_OPERATIVO', '');
+  });
   ['MOVIMIENTO_BLOQUEADO_CRITICO', 'TAREA_OBLIGATORIA_VENCIDA'].forEach(evento => {
     agregar(evento, 'RESPONSABLE_TAREA', '');
     agregar(evento, 'RESPONSABLE_OPERATIVO', '');
@@ -1757,9 +1802,12 @@ function aplicarValidaciones_(ss) {
     'ESPERANDO_CREDENCIALES',
     'PREPARACION',
     'LISTO_PARA_INGRESO',
+    'PENDIENTE_CONFIRMACION',
+    'INGRESO_NO_REALIZADO',
     'POST_INGRESO',
     'COMPLETADO',
     'EN_BAJA',
+    'CANCELACION_EN_PROCESO',
     'CANCELADO'
   ]);
 
@@ -1802,11 +1850,13 @@ function aplicarValidaciones_(ss) {
     'REVOCADO',
     'POR_VERIFICAR'
   ]);
+  lista('Movimientos', 'estado_incorporacion', ['PENDIENTE', 'CONFIRMADO', 'NO_SE_PRESENTO']);
 
   lista('Activos', 'estado', [
     'ASIGNADO',
     'DEVUELTO',
-    'PENDIENTE'
+    'PENDIENTE',
+    'NO_ENTREGADO'
   ]);
 
   lista('Notificaciones', 'estado', [
@@ -1884,6 +1934,9 @@ function aplicarValidaciones_(ss) {
     ['Movimientos', 'registrado_at', true],
 
     ['Movimientos', 'cerrado_at', true],
+    ['Movimientos', 'fecha_incorporacion_real', false],
+    ['Movimientos', 'incorporacion_confirmada_at', true],
+    ['Movimientos', 'cancelacion_solicitada_at', true],
 
     ['Tareas', 'fecha_limite', false],
 

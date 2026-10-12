@@ -30,7 +30,7 @@ function estadosFechaV19FiltrarYPreparar_(ctx, opciones) {
   const candidatos = [];
   const problemas = [];
   movimientosFiltrados.forEach(m => {
-    if (m.tipo !== 'ONBOARDING' || ['COMPLETADO', 'CANCELADO'].includes(String(m.estado || '').toUpperCase())) return;
+    if (m.tipo !== 'ONBOARDING' || ['COMPLETADO', 'CANCELADO', 'CANCELACION_EN_PROCESO', 'INGRESO_NO_REALIZADO'].includes(String(m.estado || '').toUpperCase())) return;
     const op = operacionPorId.get(String(m.operacion_id));
     if (!op) { problemas.push({ movimiento_id: m.movimiento_id, tipo: 'operacion_inexistente' }); return; }
     let efectiva, hoy;
