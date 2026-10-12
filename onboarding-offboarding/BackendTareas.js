@@ -1466,11 +1466,11 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
 
 
 function tareaValidarCambioEstadoV18_(tarea, movimiento, perfil, nuevoEstado, motivo) {
-  if (['CANCELADO', 'CANCELACION_EN_PROCESO'].includes(movimiento.estado)) {
+  if (movimiento.estado === 'CANCELACION_EN_PROCESO') {
     throw new Error('No se puede modificar un movimiento cancelado o en cancelación.');
   }
 
-  if (movimiento.estado === 'COMPLETADO' && !tareaEsAdminGlobal_(perfil)) {
+  if (movEstadoTerminalV18_(movimiento.estado)) {
     throw new Error('El movimiento ya está cerrado.');
   }
 

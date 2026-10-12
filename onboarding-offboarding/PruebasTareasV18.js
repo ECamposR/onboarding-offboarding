@@ -29,6 +29,11 @@ function pruebaCambioTareaV18Pura() {
     'EN_PROCESO a COMPLETADA'
   );
 
+  let terminalTaskRejected = false;
+  try { tareaValidarCambioEstadoV18_(pendiente, { ...movimiento, estado: 'COMPLETADO' }, { email: 'admin@example.test', permisos: [{ rol: 'ADMIN', operacion_id: '*' }] }, 'COMPLETADA', ''); }
+  catch (error) { terminalTaskRejected = /cerrado/.test(error.message); }
+  tareaPruebaAfirmarV18_(terminalTaskRejected, 'ni ADMIN puede mutar tareas de un movimiento terminal');
+
   let motivoNoAplica = false;
   try {
     tareaValidarCambioEstadoV18_(pendiente, movimiento, usuario, 'NO_APLICA', '');

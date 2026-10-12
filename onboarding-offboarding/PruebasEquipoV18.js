@@ -437,10 +437,10 @@ function pruebaRegistroEquipoV18Pura() {
   const inputValido = { movimiento_id: 'M-EQ', tipo_activo: 'LAPTOP', identificador: 'Test002', descripcion: '', fecha_asignacion: input.fecha_asignacion };
   equipoAfirmarV18_(onbValidarMovimientoEquipoContextoV18_(ctxAuth, inputValido, perfil).tareaAsignacion.data.codigo_catalogo === 'ON-011', 'movimiento y responsable válidos');
   equipoEsperarErrorV18_(() => onbValidarMovimientoEquipoContextoV18_(ctxAuth, { ...inputValido, movimiento_id: 'M-MISSING' }, perfil), 'Movimiento inexistente');
-  equipoAfirmarV18_(onbValidarMovimientoEquipoContextoV18_(equipoContextoV18_({
+  equipoEsperarErrorV18_(() => onbValidarMovimientoEquipoContextoV18_(equipoContextoV18_({
     Operaciones: [{ operacion_id: 'OP-EQ', activa: true, zona_horaria: 'America/El_Salvador' }],
     Movimientos: [{ ...movimiento, estado: 'COMPLETADO' }], Tareas: [tarea011], Activos: [exacto]
-  }), inputValido, perfil).cerrado, 'detecta movimiento cerrado para rechazarlo salvo recuperación exacta');
+  }), inputValido, perfil), 'onboarding ya está cerrado');
   equipoEsperarErrorV18_(() => onbValidarMovimientoEquipoContextoV18_(ctxAuth, inputValido, {
     email: 'rrhh@example.test', permisos: [{ rol: 'RRHH', operacion_id: 'OP-EQ' }]
   }), 'No sos responsable de asignar el equipo');

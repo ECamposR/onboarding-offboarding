@@ -105,8 +105,7 @@ function onbExigirOnboarding_(movimientoId) {
 function onbExigirAbierto_(movimiento) {
 
   if (
-    movimiento.estado === 'COMPLETADO' ||
-    movimiento.estado === 'CANCELADO' ||
+    movEstadoTerminalV18_(movimiento.estado) ||
     movimiento.estado === 'CANCELACION_EN_PROCESO'
   ) {
 
@@ -2274,7 +2273,7 @@ function onbEquipoResolverActivoExistenteV18_(activos, movimiento, input, zona) 
   const exactos = asignados.filter(a => onbEquipoActivoCoincideReintentoV18_(a, movimiento, input, zona));
   if (movimiento.estado === 'CANCELADO') onbExigirAbierto_(movimiento);
   if (asignados.length === 1 && exactos.length === 1) return { activo: exactos[0], recuperado: true };
-  if (['COMPLETADO', 'CANCELADO'].includes(movimiento.estado)) onbExigirAbierto_(movimiento);
+  if (movEstadoTerminalV18_(movimiento.estado)) onbExigirAbierto_(movimiento);
   if (asignados.length) throw new Error('La persona ya tiene una computadora asignada.');
   return { activo: null, recuperado: false };
 }
@@ -2318,13 +2317,7 @@ function onbValidarMovimientoEquipoContextoV18_(ctx, input, perfil) {
   const movimiento = movimientoFila.data;
   if (movimiento.tipo !== 'ONBOARDING') throw new Error('El movimiento indicado no es un onboarding.');
   if (movimiento.estado === 'CANCELACION_EN_PROCESO') throw new Error('No se puede modificar equipo mientras la cancelación está en proceso.');
-  const cerrado = ['COMPLETADO', 'CANCELADO'].includes(movimiento.estado);
-  if (cerrado) {
-    const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movimiento.operacion_id);
-    if (!operacion || operacion.activa !== true) onbExigirAbierto_(movimiento);
-    onbEquipoResolverActivoExistenteV18_(ctxLeerTablaV18_(ctx, 'Activos'), movimiento, input,
-      operacion.zona_horaria || Session.getScriptTimeZone());
-  }
+  onbExigirAbierto_(movimiento);
   tareaExigirAccesoMovimientoContextoV18_(movimiento, perfil, ctx);
   const tareas = ctxFilasPorIndiceV18_(ctx, 'Tareas', 'movimiento_id', input.movimiento_id);
   const asignacion = tareas.filter(f => f.data.codigo_catalogo === 'ON-011');
@@ -2333,7 +2326,7 @@ function onbValidarMovimientoEquipoContextoV18_(ctx, input, perfil) {
   if (!onbEsAdmin_(perfil) && authNormalizarEmail_(asignacion[0].data.responsable_email) !== perfil.email) {
     throw new Error('No sos responsable de asignar el equipo.');
   }
-  return { movimientoFila, movimiento, tareas, tareaAsignacion: asignacion[0], cerrado };
+  return { movimientoFila, movimiento, tareas, tareaAsignacion: asignacion[0], cerrado: false };
 }
 
 
@@ -2410,7 +2403,6 @@ function onbRegistrarEquipoContextoV18_(entrada, medicion) {
     const zonaOperacion = operacion.zona_horaria || Session.getScriptTimeZone();
     const existente = onbEquipoResolverActivoExistenteV18_(todosActivos, movimiento, input, zonaOperacion);
     const recuperado = existente.recuperado;
-    if (validacion.cerrado && !recuperado) onbExigirAbierto_(movimiento);
     let activo = existente.activo;
     if (!recuperado) {
       activo = {
@@ -3224,6 +3216,8 @@ function apiAgregarObservacionOnboarding(
     onbExigirOnboarding_(
       movimientoId
     );
+
+  onbExigirAbierto_(movimiento);
 
   const perfil =
     tareaExigirAccesoMovimiento_(

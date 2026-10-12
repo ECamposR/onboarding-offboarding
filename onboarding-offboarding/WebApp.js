@@ -333,10 +333,7 @@ function webDashboard_(
           operaciones.has(
             m.operacion_id
           ) &&
-          m.estado !==
-            'COMPLETADO' &&
-          m.estado !==
-            'CANCELADO'
+          !movEstadoTerminalV18_(m.estado)
       )
       .map(
         m =>
@@ -708,6 +705,20 @@ function apiWebDashboardInternoV18_() {
 }
 
 
+/** Historial terminal bajo demanda, paginado y limitado a operaciones autorizadas. */
+function apiWebListarHistorialMovimientosV19(filtros) {
+  return perfV18Ejecutar_('apiWebListarHistorialMovimientosV19', () => {
+    const ctx = ctxCrearV18_({ metricas: !!PERF_DIAGNOSTICO_V18_ACTUAL_ });
+    try {
+      const perfil = authPerfilContextoV18_(ctx);
+      return webHistorialMovimientosContextoV19_(ctx, perfil, filtros);
+    } finally {
+      perfV18AdjuntarMetricasDB_(ctx);
+    }
+  });
+}
+
+
 /**
  * ============================================================
  * DETALLE MOVIMIENTO
@@ -978,6 +989,10 @@ function apiWebAgregarObservacionMovimiento(
     tareaMovimiento_(
       movimientoId
     );
+
+  if (movEstadoTerminalV18_(movimiento.estado)) {
+    throw new Error('El movimiento ya está cerrado.');
+  }
 
   const perfil =
     tareaExigirAccesoMovimiento_(

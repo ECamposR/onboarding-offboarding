@@ -246,8 +246,7 @@ function webDashboardV18_(perfil, indices, operacionesVisibles) {
   const movimientos = indices.movimientos
     .filter(m =>
       operaciones.has(m.operacion_id) &&
-      m.estado !== 'COMPLETADO' &&
-      m.estado !== 'CANCELADO'
+      !movEstadoTerminalV18_(m.estado)
     )
     .map(m => webMovimientoResumenV18_(m, perfil, indices));
 
@@ -377,8 +376,7 @@ function webPersonasActivasV18_(indices, operacionesVisibles) {
     ) || [];
 
     const abierto = dePersona.some(m =>
-      m.estado !== 'COMPLETADO' &&
-      m.estado !== 'CANCELADO'
+      !movEstadoTerminalV18_(m.estado)
     );
 
     if (abierto) {

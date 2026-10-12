@@ -761,6 +761,19 @@
     .dashboard-filter[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
     .dashboard-search { min-height: 38px; width: min(100%, 245px); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
     .dashboard-section-head { align-items: flex-end; }
+    .movement-view-tabs { display:flex; gap:8px; margin-bottom:18px; }
+    .movement-view-tabs [aria-selected="true"] { background:var(--primary); color:#fff; }
+    .history-filter-bar { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; margin:14px 0; }
+    .history-filter-bar > input { min-width:min(340px, 100%); }
+    .history-filter-bar details { flex:1; min-width:180px; }
+    .history-filter-bar summary { cursor:pointer; padding:10px 12px; border:1px solid var(--border); border-radius:8px; width:max-content; }
+    .history-filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; padding:12px 0; align-items:end; }
+    .history-filter-grid label { display:grid; gap:5px; font-size:12px; }
+    .history-pagination { display:flex; justify-content:center; align-items:center; gap:14px; margin-top:18px; }
+    .history-card { text-align:left; }
+    .history-card .card-top { align-items:flex-start; }
+    .history-card .history-close { color:var(--muted); font-size:12px; margin-top:8px; }
+    .history-card .history-result { margin-top:8px; }
     .movement-card { display: block; width: 100%; min-width: 0; text-align: left; color: inherit; font: inherit; background: #fff; cursor: pointer; }
     .movement-card:hover { box-shadow: 0 5px 18px rgba(0,0,0,.07); }
     .movement-card .card-title { font-size: 15px; }
@@ -2124,6 +2137,12 @@
 
     <section class="section">
 
+      <div class="movement-view-tabs" role="tablist" aria-label="Vista de movimientos">
+        <button type="button" class="btn btn-secondary" data-movement-view="ACTIVE" aria-selected="true">En curso</button>
+        <button type="button" class="btn btn-secondary" data-movement-view="HISTORY" aria-selected="false">Historial</button>
+      </div>
+
+      <div id="activeMovementsView">
       <div class="section-header dashboard-section-head">
 
         <div>
@@ -2160,6 +2179,30 @@
             <div id="myTasks"></div>
           </section>
         </aside>
+      </div>
+      </div>
+
+      <div id="historyMovementsView" hidden>
+        <div class="section-header dashboard-section-head">
+          <div><h3>Historial</h3><p>Movimientos completados o cancelados en tus operaciones autorizadas.</p></div>
+          <div><strong id="historyTotal">0 movimientos</strong></div>
+        </div>
+        <div class="history-filter-bar">
+          <input id="historySearch" type="search" autocomplete="off" aria-label="Buscar persona o código" placeholder="Buscar persona o código">
+          <button type="button" class="btn btn-small btn-secondary" data-history-apply>Buscar</button>
+          <details><summary>Filtros</summary>
+            <div class="history-filter-grid">
+              <select id="historyType" aria-label="Tipo"><option value="">Todos los tipos</option><option value="ONBOARDING">Ingresos</option><option value="OFFBOARDING">Bajas</option></select>
+              <select id="historyResult" aria-label="Resultado"><option value="">Todos los resultados</option><option value="COMPLETADO">Completados</option><option value="CANCELADO">Cancelados</option></select>
+              <select id="historyOperation" aria-label="Operación"><option value="">Todas mis operaciones</option></select>
+              <label>Cierre desde <input id="historyFrom" type="date"></label>
+              <label>Cierre hasta <input id="historyTo" type="date"></label>
+              <button type="button" class="btn btn-small btn-secondary" data-history-apply>Aplicar filtros</button>
+            </div>
+          </details>
+        </div>
+        <div id="historyMovements" class="grid dashboard-movements"></div>
+        <div class="history-pagination"><button type="button" class="btn btn-small btn-secondary" data-history-page="prev">Anterior</button><span id="historyPageLabel">Página 0 de 0</span><button type="button" class="btn btn-small btn-secondary" data-history-page="next">Siguiente</button></div>
       </div>
 
     </section>
@@ -2213,6 +2256,14 @@
 
     dashboardTaskFocusId:
       '',
+
+    dashboardView: 'ACTIVE',
+
+    history: { items: [], total: 0, page: 1, page_size: 25, total_pages: 0 },
+
+    historyLoaded: false,
+
+    historyFilters: { q: '', tipo: '', resultado: '', operacion_id: '', desde: '', hasta: '' },
 
     taskMutationPending:
       null
@@ -3531,6 +3582,8 @@
     renderMyTasks();
 
     renderMovements();
+    renderMovementViewStateV19_();
+    populateHistoryOperationsV19_();
 
     const name = String(STATE.bootstrap.usuario.nombre || STATE.bootstrap.usuario.email || '').trim();
     document.getElementById('dashboardGreeting').textContent = 'Hola' + (name ? ', ' + name.split(/\s+/)[0] : '');
@@ -3954,6 +4007,102 @@
 
     renderDashboard();
 
+    if (STATE.dashboardView === 'HISTORY' && STATE.historyLoaded) await loadHistoryV19_(STATE.history.page || 1);
+
+  }
+
+
+  function renderMovementViewStateV19_() {
+    const history = STATE.dashboardView === 'HISTORY';
+    document.getElementById('activeMovementsView').hidden = history;
+    document.getElementById('historyMovementsView').hidden = !history;
+    document.querySelectorAll('[data-movement-view]').forEach(button => {
+      button.setAttribute('aria-selected', String(button.dataset.movementView === STATE.dashboardView));
+    });
+  }
+
+
+  function populateHistoryOperationsV19_() {
+    const select = document.getElementById('historyOperation');
+    if (!select || !STATE.bootstrap) return;
+    const selected = STATE.historyFilters.operacion_id || '';
+    const options = (STATE.bootstrap.operaciones || []).map(operation =>
+      '<option value="' + esc(operation.operacion_id) + '"' + (operation.operacion_id === selected ? ' selected' : '') + '>' + esc(operation.nombre || operation.operacion_id) + '</option>'
+    ).join('');
+    select.innerHTML = '<option value="">Todas mis operaciones</option>' + options;
+  }
+
+
+  function renderHistoryV19_() {
+    const root = document.getElementById('historyMovements');
+    const page = STATE.history || { items: [], total: 0, page: 1, total_pages: 0 };
+    document.getElementById('historyTotal').textContent = page.total + (page.total === 1 ? ' movimiento' : ' movimientos');
+    document.getElementById('historyPageLabel').textContent = 'Página ' + page.page + ' de ' + page.total_pages;
+    const prev = document.querySelector('[data-history-page="prev"]');
+    const next = document.querySelector('[data-history-page="next"]');
+    if (prev) prev.disabled = !page.has_previous;
+    if (next) next.disabled = !page.has_next;
+    if (!page.items.length) {
+      root.innerHTML = '<div class="empty dashboard-empty">' + (STATE.historyLoaded ? 'No hay movimientos que coincidan con la búsqueda.' : 'Cargando historial…') + '</div>';
+      return;
+    }
+    const positions = Object.fromEntries((STATE.bootstrap.puestos || []).map(item => [item.codigo, item.nombre]));
+    root.innerHTML = page.items.map(item => {
+      const puesto = positions[item.puesto_id] || item.puesto_id;
+      const sub = [item.codigo, puesto, item.operacion].filter(Boolean).join(' · ');
+      const result = item.estado === 'CANCELADO' ? 'Cancelado' : 'Completado';
+      return '<button type="button" class="card movement-card history-card" data-open-movement="' + esc(item.movimiento_id) + '">' +
+        '<div class="card-top"><div><div class="card-title">' + esc(item.persona) + '</div><div class="card-subtitle">' + esc(sub) + '</div></div></div>' +
+        '<div class="movement-tags"><span class="badge ' + (item.tipo === 'ONBOARDING' ? 'badge-primary' : 'badge-danger') + '">' + (item.tipo === 'ONBOARDING' ? 'Ingreso' : 'Baja') + '</span>' +
+        '<span class="badge ' + (item.estado === 'CANCELADO' ? 'badge-warning' : 'badge-success') + ' history-result">' + result + '</span></div>' +
+        '<div class="card-subtitle">Fecha efectiva: ' + esc(formatDate(item.tipo === 'ONBOARDING' ? item.fecha_efectiva : item.fecha_salida)) + '</div>' +
+        (item.estado === 'CANCELADO' ? '<div class="card-subtitle">Motivo: ' + esc(item.motivo_cancelacion || '—') + (item.detalle_cancelacion ? ' · ' + esc(item.detalle_cancelacion) : '') + '</div>' : '') +
+        '<div class="history-close">Cierre: ' + esc(item.cerrado_at || '—') + '</div></button>';
+    }).join('');
+  }
+
+
+  async function loadHistoryV19_(pageNumber) {
+    const root = document.getElementById('historyMovements');
+    root.innerHTML = '<div class="empty dashboard-empty">Cargando historial…</div>';
+    try {
+      const response = await server('apiWebListarHistorialMovimientosV19', {
+        ...STATE.historyFilters,
+        page: pageNumber || 1,
+        page_size: 25
+      });
+      if (!response || !Array.isArray(response.items) || typeof response.total !== 'number') throw new Error('La respuesta del historial está incompleta.');
+      STATE.history = response;
+      STATE.historyLoaded = true;
+      renderHistoryV19_();
+    } catch (error) {
+      root.innerHTML = '<div class="empty dashboard-empty">No se pudo cargar el historial.</div>';
+      toast(error.message, true);
+    }
+  }
+
+
+  async function setMovementViewV19_(view) {
+    STATE.dashboardView = view === 'HISTORY' ? 'HISTORY' : 'ACTIVE';
+    renderMovementViewStateV19_();
+    if (STATE.dashboardView === 'HISTORY') {
+      populateHistoryOperationsV19_();
+      if (!STATE.historyLoaded) await loadHistoryV19_(1);
+    }
+  }
+
+
+  function applyHistoryFiltersV19_() {
+    STATE.historyFilters = {
+      q: document.getElementById('historySearch').value.trim(),
+      tipo: document.getElementById('historyType').value,
+      resultado: document.getElementById('historyResult').value,
+      operacion_id: document.getElementById('historyOperation').value,
+      desde: document.getElementById('historyFrom').value,
+      hasta: document.getElementById('historyTo').value
+    };
+    STATE.historyLoaded = false;
+    loadHistoryV19_(1);
   }
 
 
@@ -4378,6 +4527,8 @@
     const movement =
       detail.movimiento;
 
+    if (isMovementTerminalV19_(movement)) return renderTerminalSummaryV19_(detail);
+
 
     const onboarding =
       movement.codigo
@@ -4417,6 +4568,29 @@
 
     );
 
+  }
+
+
+  function isMovementTerminalV19_(movement) {
+    return !!movement && ['COMPLETADO', 'CANCELADO'].includes(movement.estado);
+  }
+
+
+  function renderTerminalSummaryV19_(detail) {
+    const movement = detail.movimiento;
+    const onboarding = movement.tipo === 'ONBOARDING';
+    const job = (STATE.bootstrap.puestos || []).find(item => item.codigo === movement.puesto_id);
+    const department = (STATE.bootstrap.departamentos || []).find(item => item.codigo === movement.departamento_id);
+    const position = [job && job.nombre, department && department.nombre].filter(Boolean).join(' · ');
+    const effective = onboarding ? movement.fecha_efectiva : (movement.fecha_salida || movement.fecha_efectiva);
+    return '<section class="info-panel" aria-label="Movimiento en consulta">' +
+      '<strong>' + (movement.estado === 'CANCELADO' ? (onboarding ? 'Onboarding cancelado' : 'Offboarding cancelado') : onboarding ? 'Ingreso completado' : 'Baja completada') + '</strong>' +
+      '<div class="detail-summary">' + detailBox('Resultado', movement.estado === 'CANCELADO' ? 'CANCELADO' : 'COMPLETADO') +
+      detailBox(onboarding ? 'Fecha programada' : 'Fecha efectiva', formatDate(effective)) +
+      (onboarding && movement.fecha_incorporacion_real ? detailBox('Fecha real de incorporación', formatDate(movement.fecha_incorporacion_real)) : '') +
+      (position ? detailBox('Puesto', position) : '') + '</div>' +
+      (movement.estado === 'CANCELADO' ? '<p>Motivo: ' + esc(movement.motivo_cancelacion || '—') + (movement.detalle_cancelacion ? ' · ' + esc(movement.detalle_cancelacion) : '') + '</p>' : '') +
+      '<small>Modo consulta. Este movimiento no admite cambios.</small></section>';
   }
 
   function renderOnboardingLifecycleV19_(detail) {
@@ -4900,7 +5074,9 @@
       '';
 
 
-    if (
+    if (isMovementTerminalV19_(STATE.detalle && STATE.detalle.movimiento)) {
+      actions = '';
+    } else if (
       structured
     ) {
       const guide = isResolved(task.estado)
@@ -5148,6 +5324,7 @@
   function renderResourcesTab(
     detail
   ) {
+    if (isMovementTerminalV19_(detail.movimiento)) return renderTerminalResourcesV19_(detail);
     const onboarding = detail.movimiento.codigo.startsWith('ONB-');
 
     return (
@@ -5178,6 +5355,18 @@
 
     );
 
+  }
+
+
+  function renderTerminalResourcesV19_(detail) {
+    const accesses = (detail.accesos || []).map(access => {
+      const system = systemById(access.sistema_id);
+      return '<div class="data-row"><strong>' + esc(system ? system.nombre : access.sistema_id) + '</strong><span>' + esc(access.estado || '—') + '</span></div>';
+    }).join('') || '<div class="empty">No hay accesos registrados.</div>';
+    const assets = (detail.activos || []).map(asset =>
+      '<div class="data-row"><strong>' + esc([asset.tipo_activo, asset.identificador].filter(Boolean).join(' · ')) + '</strong><span>' + esc(asset.estado || '—') + (asset.fecha_devolucion ? ' · Devuelto: ' + esc(formatDate(asset.fecha_devolucion)) : '') + '</span></div>'
+    ).join('') || '<div class="empty">No hay activos registrados.</div>';
+    return '<div class="split-grid"><div class="subsection"><h4>Accesos</h4><div class="row-list">' + accesses + '</div></div><div class="subsection"><h4>Activos</h4><div class="row-list">' + assets + '</div></div></div>';
   }
 
 
@@ -6167,6 +6356,8 @@
           '</article>'
         ).join('') + '</div>'
       : '<div class="empty">Sin observaciones.</div>';
+
+    if (isMovementTerminalV19_(detail.movimiento)) return '<div class="info-panel"><strong>Observaciones</strong>' + history + '<small>Modo consulta. No se pueden agregar observaciones.</small></div>';
 
     return (
 
@@ -9277,6 +9468,21 @@
     button.addEventListener('click', event => {
       STATE.dashboardFilter = event.currentTarget.dataset.dashboardFilter;
       renderMovements();
+    });
+  });
+
+  document.querySelectorAll('[data-movement-view]').forEach(button => {
+    button.addEventListener('click', () => setMovementViewV19_(button.dataset.movementView));
+  });
+
+  document.querySelectorAll('[data-history-apply]').forEach(button => {
+    button.addEventListener('click', applyHistoryFiltersV19_);
+  });
+
+  document.querySelectorAll('[data-history-page]').forEach(button => {
+    button.addEventListener('click', () => {
+      const nextPage = STATE.history.page + (button.dataset.historyPage === 'next' ? 1 : -1);
+      if (nextPage >= 1 && nextPage <= STATE.history.total_pages) loadHistoryV19_(nextPage);
     });
   });
 

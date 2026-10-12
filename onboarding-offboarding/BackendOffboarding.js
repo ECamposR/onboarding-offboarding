@@ -190,8 +190,7 @@ function offExigirAbierto_(
 ) {
 
   if (
-    movimiento.estado === 'COMPLETADO' ||
-    movimiento.estado === 'CANCELADO'
+    movEstadoTerminalV18_(movimiento.estado)
   ) {
 
     throw new Error(
@@ -480,8 +479,7 @@ function offPreparar_(entrada) {
         }
       ).filter(
         m =>
-          m.estado !== 'COMPLETADO' &&
-          m.estado !== 'CANCELADO'
+          !movEstadoTerminalV18_(m.estado)
       );
 
     if (abiertos.length) {
@@ -1673,8 +1671,7 @@ function apiCrearOffboarding(
           }
         ).filter(
           m =>
-            m.estado !== 'COMPLETADO' &&
-            m.estado !== 'CANCELADO'
+            !movEstadoTerminalV18_(m.estado)
         );
 
       if (

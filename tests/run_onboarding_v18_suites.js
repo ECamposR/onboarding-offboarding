@@ -36,6 +36,7 @@ const files = [
   'DiagnosticoEquipoV19.js',
   'LimpiezaDatosV19.js',
   'WebDataV18.js',
+  'HistorialV19.js',
   'WebDetalleV18.js',
   'WebBatchV173.js',
   'WebApp.js',
@@ -77,7 +78,8 @@ const suites = [
   'pruebaCalendarioAlertasV19Pura',
   'pruebaSincronizacionEstadosV19Pura',
   'pruebaLimpiezaDatosV19Pura',
-  'pruebaOnboardingV19EPura'
+  'pruebaOnboardingV19EPura',
+  'pruebaHistorialMovimientosV19Pura'
 ];
 const requestedSuite = process.env.ONB_SUITE || '';
 const suitesToRun = requestedSuite ? suites.filter(suite => suite === requestedSuite) : suites;
@@ -509,7 +511,7 @@ async function testActualMovementDetailRender() {
   const ui = { modal: '', toasts: [], loading: [], focused: [] };
   const detailContext = vm.createContext({
     STATE: {
-      bootstrap: { usuario: { email: '', admin_global: false, permisos: [] }, operaciones: [{ operacion_id: 'SV-SS', zona_horaria: 'America/El_Salvador' }] },
+      bootstrap: { usuario: { email: '', admin_global: false, permisos: [] }, operaciones: [{ operacion_id: 'SV-SS', zona_horaria: 'America/El_Salvador' }], puestos: [], departamentos: [] },
       detalle: null, activeDetailTab: 'summary', dashboardTaskFocusId: '', completedTasksExpandedMovementId: '', dashboard: { mis_tareas: [] }
     },
     Intl, Date, Object, Set, String, Number, Array, Math, console,
@@ -536,6 +538,7 @@ async function testActualMovementDetailRender() {
   });
   for (const name of ['currentUserEmail', 'isAdmin', 'hasRole', 'structuredTaskType', 'structuredTaskMessage',
     'onboardingGuideV18_', 'renderWorkflowGuideV18_', 'renderOnboardingLifecycleV19_', 'responsibilityBox',
+    'isMovementTerminalV19_', 'renderTerminalSummaryV19_',
     'showModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
     'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19']) {
     vm.runInContext(extractInlineFunction(name), detailContext);
@@ -625,7 +628,7 @@ async function testActualMovementDetailRender() {
 
   resetConfirmation('success');
   await detailContext.confirmArrivalV19(button());
-  if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || detailContext.STATE.detalle.persona.estado_laboral !== 'ACTIVO' || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
+  if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || detailContext.STATE.detalle.persona.estado_laboral !== 'ACTIVO' || detailContext.STATE.detalle.movimiento.fecha_incorporacion_real !== '2026-10-12' || !detailContext.STATE.dashboardDirty || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
     throw new Error('Successful confirmation response must update the detail and display success');
   }
   resetConfirmation('null-after-commit');
@@ -657,7 +660,66 @@ async function testActualMovementDetailRender() {
   console.log('PASS confirmation RPC/update UI, null/lost response recovery, pre/post-commit failure, and double-click guard');
 }
 
-testActualMovementDetailRender().catch(error => { console.error(error); process.exitCode = 1; });
+async function testActualHistoryFrontend() {
+  const calls = [];
+  const nodes = {};
+  const button = () => ({ disabled: false });
+  nodes.historyMovements = { innerHTML: '' };
+  nodes.activeMovementsView = { hidden: false };
+  nodes.historyMovementsView = { hidden: true };
+  nodes.historyTotal = { textContent: '' };
+  nodes.historyPageLabel = { textContent: '' };
+  nodes.historyOperation = { value: '', innerHTML: '' };
+  nodes.historySearch = { value: 'Ada' };
+  nodes.historyType = { value: 'ONBOARDING' };
+  nodes.historyResult = { value: 'COMPLETADO' };
+  nodes.historyFrom = { value: '' };
+  nodes.historyTo = { value: '' };
+  const prev = button(); const next = button();
+  const tabs = [{ dataset: { movementView: 'ACTIVE' }, setAttribute(key, value) { this[key] = value; } }, { dataset: { movementView: 'HISTORY' }, setAttribute(key, value) { this[key] = value; } }];
+  const historyContext = vm.createContext({
+    STATE: { dashboardView: 'ACTIVE', history: { items: [], total: 0, page: 1, total_pages: 0 }, historyLoaded: false,
+      historyFilters: { q: '', tipo: '', resultado: '', operacion_id: '', desde: '', hasta: '' },
+      detalle: null,
+      bootstrap: { operaciones: [{ operacion_id: 'SV-SS', nombre: 'San Salvador' }], puestos: [{ codigo: 'DEV', nombre: 'Desarrolladora' }], departamentos: [] } },
+    document: { getElementById: id => nodes[id], querySelector: selector => selector.includes('prev') ? prev : next,
+      querySelectorAll: selector => selector === '[data-movement-view]' ? tabs : [] },
+    server: async (endpoint, filters) => { calls.push({ endpoint, filters }); return { ok: true, items: [{ movimiento_id: 'M-H', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', estado: 'COMPLETADO', persona: 'Ada Prueba', operacion: 'San Salvador', puesto_id: 'DEV', fecha_efectiva: '2026-10-12', fecha_incorporacion_real: '2026-10-12', cerrado_at: '2026-10-12 12:00' }], total: 51, page: filters.page, page_size: 25, total_pages: 3, has_next: filters.page < 3, has_previous: filters.page > 1 }; },
+    esc: value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
+    formatDate: value => value || '—', detailBox: (label, value) => '<div>' + label + ':' + value + '</div>',
+    systemById: id => ({ nombre: 'Sistema ' + id }), observationHistoryV18_: () => [], observationDateLabelV18_: () => '',
+    currentUserEmail: () => 'hr@example.test', isAdmin: () => true, structuredTaskType: () => '',
+    isResolved: state => ['COMPLETADA', 'NO_APLICA'].includes(state), statusBadge: state => '<span>' + state + '</span>', console
+  });
+  for (const name of ['renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'applyHistoryFiltersV19_',
+    'isMovementTerminalV19_', 'renderTerminalSummaryV19_', 'renderTerminalResourcesV19_', 'renderSummaryTab', 'renderResourcesTab', 'renderNotesTab', 'renderTask']) vm.runInContext(extractInlineFunction(name), historyContext);
+  await historyContext.setMovementViewV19_('HISTORY');
+  if (calls.length !== 1 || calls[0].endpoint !== 'apiWebListarHistorialMovimientosV19' || !nodes.historyMovements.innerHTML.includes('data-open-movement="M-H"') || !nodes.historyMovements.innerHTML.includes('Completado') || !nodes.historyMovements.innerHTML.includes('Desarrolladora') || nodes.historyTotal.textContent !== '51 movimientos') throw new Error('History view must lazily request and render terminal movement cards.');
+  nodes.historyType.value = 'ONBOARDING'; nodes.historyResult.value = 'COMPLETADO';
+  await historyContext.applyHistoryFiltersV19_();
+  if (calls.length !== 2 || calls[1].filters.q !== 'Ada' || calls[1].filters.tipo !== 'ONBOARDING' || calls[1].filters.resultado !== 'COMPLETADO' || calls[1].filters.page !== 1) throw new Error('History search/filter controls must reset paging and pass filters.');
+  await historyContext.loadHistoryV19_(2);
+  if (calls[2].filters.page !== 2 || !nodes.historyMovements.innerHTML.includes('data-open-movement="M-H"')) throw new Error('History pagination must request the selected server-side page.');
+  for (const terminal of ['COMPLETADO', 'CANCELADO']) {
+    const detail = { movimiento: { movimiento_id: 'M-H', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', operacion_id: 'SV-SS', puesto_id: 'DEV', estado: terminal,
+      estado_etiqueta: terminal, fecha_efectiva: '2026-10-12', fecha_incorporacion_real: '2026-10-12', motivo_cancelacion: 'DECISION_EMPRESA', observaciones: '' },
+      persona: { nombre_completo: 'Ada Prueba' }, resumen: { progreso: 100, pendientes_obligatorias: 0 }, tareas: [{ tarea_id: 'T1', estado: 'COMPLETADA', codigo_catalogo: 'ON-012', responsable_email: 'hr@example.test', descripcion: 'Identificador' }],
+      accesos: [{ sistema_id: 'SYS1', estado: 'REVOCADO' }], activos: [{ tipo_activo: 'LAPTOP', identificador: 'EQ-1', estado: 'DEVUELTO' }] };
+    historyContext.STATE.detalle = detail;
+    const summary = historyContext.renderSummaryTab(detail);
+    const resources = historyContext.renderResourcesTab(detail);
+    const notes = historyContext.renderNotesTab(detail);
+    const task = historyContext.renderTask(detail.tareas[0]);
+    if (/data-arrival-|data-save-ticket|data-activate-tech/.test(summary) || /data-batch-|data-revoke-|data-register-equipment|data-cancel-/.test(resources) || /data-add-observation|data-toggle-manual-task/.test(notes) || /data-task-id|data-workflow-go/.test(task)) {
+      throw new Error('Terminal movement detail must render all tabs in consultation mode without mutation controls.');
+    }
+    if (!summary.includes('Modo consulta') || !summary.includes(terminal) || !resources.includes('REVOCADO') || !notes.includes('Observaciones')) throw new Error('Terminal detail must retain the historical result and read-only information.');
+  }
+  console.log('PASS actual history view lazy load, searchable filters, authorized operation choices, and server pagination');
+  console.log('PASS terminal detail summary, tasks, resources, and observations render without mutation controls');
+}
+
+testActualMovementDetailRender().then(testActualHistoryFrontend).catch(error => { console.error(error); process.exitCode = 1; });
 
 const dashboardNextStep = vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNextStepV18_') + ')');
 const onboardingStructuredTaskType = vm.runInNewContext('(' + extractInlineFunction('structuredTaskType') + ')');

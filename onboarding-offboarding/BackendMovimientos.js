@@ -33,6 +33,13 @@
 
 const MOV_VERSION = '1.3.1';
 
+// Únicos estados terminales reconocidos por el modelo de movimientos.
+const MOV_ESTADOS_TERMINALES_V18_ = Object.freeze(['COMPLETADO', 'CANCELADO']);
+
+function movEstadoTerminalV18_(estado) {
+  return MOV_ESTADOS_TERMINALES_V18_.includes(String(estado || '').toUpperCase());
+}
+
 
 /**
  * ============================================================
@@ -453,8 +460,7 @@ function movPrepararOnboarding_(entrada, ctx, perfilContexto) {
       : dbBuscar_('Movimientos', { persona_id: personaId })
     ).filter(
         m =>
-          m.estado !== 'COMPLETADO' &&
-          m.estado !== 'CANCELADO'
+          !movEstadoTerminalV18_(m.estado)
       );
 
     if (
@@ -1234,8 +1240,7 @@ function apiCrearOnboarding(
           }
         ).filter(
           m =>
-            m.estado !== 'COMPLETADO' &&
-            m.estado !== 'CANCELADO'
+            !movEstadoTerminalV18_(m.estado)
         );
 
       if (
