@@ -42,7 +42,8 @@ function pruebaOnboardingV19EPura() {
   const state = {
     operations: [{ operacion_id: 'SV-SS', zona_horaria: 'UTC', activa: true }],
     movements: [baseMove()], people: [{ persona_id: 'P1', estado_laboral: 'PREINGRESO' }],
-    tasks: [fixtureTask], accesses: [], assets: [], templates: [{ plantilla_id: 'TPL1', desfase_dias: -2 }], audits: [], events: [], now: '2026-10-12', authorized: true
+    tasks: [fixtureTask], accesses: [], assets: [], templates: [{ plantilla_id: 'TPL1', desfase_dias: -2 }], audits: [], events: [], now: '2026-10-12', authorized: true,
+    failUpdateTable: '', failDetailOnce: false
   };
   const eventsBefore = () => state.events.length;
   dbBuscar_ = (table, filter) => {
@@ -52,6 +53,7 @@ function pruebaOnboardingV19EPura() {
   dbLeer_ = table => table === 'Plantillas' ? state.templates : [];
   dbPorId_ = (table, key, value) => dbBuscar_(table, { [key]: value })[0] || null;
   tareaActualizarSinLock_ = (table, key, id, changes) => {
+    if (state.failUpdateTable === table) { state.failUpdateTable = ''; throw new Error('simulated pre-commit write failure'); }
     const row = dbPorId_(table, key, id); if (!row) throw new Error('missing row'); Object.assign(row, changes); return row;
   };
   tareaRegistrarAuditoriaSinLock_ = (...args) => { state.audits.push(args); };
@@ -69,7 +71,12 @@ function pruebaOnboardingV19EPura() {
     if (existing) return { ok: true, creado: false, evento_id: existing.evento_id };
     state.events.push(entry); return { ok: true, creado: true };
   };
-  apiWebDetalleMovimiento = id => ({ movimiento: { ...dbPorId_('Movimientos', 'movimiento_id', id) }, persona: { ...state.people[0] }, tareas: state.tasks.map(x => ({ ...x })), accesos: state.accesses.map(x => ({ ...x })), activos: state.assets.map(x => ({ ...x })) });
+  apiWebDetalleMovimiento = id => {
+    if (state.failDetailOnce) { state.failDetailOnce = false; throw new Error('simulated detail build failure after commit'); }
+    const movement = dbPorId_('Movimientos', 'movimiento_id', id);
+    const person = dbPorId_('Personas', 'persona_id', movement.persona_id);
+    return { movimiento: { ...movement }, persona: { ...person }, tareas: dbBuscar_('Tareas', { movimiento_id: id }).map(x => ({ ...x })), accesos: state.accesses.map(x => ({ ...x })), activos: state.assets.map(x => ({ ...x })) };
+  };
   movFechaLimite_ = (date, offset) => offset === '' || offset == null ? '' : '2026-10-08';
   SpreadsheetApp.flush = () => {};
 
@@ -91,6 +98,25 @@ function pruebaOnboardingV19EPura() {
     const auditCount = state.audits.length, eventCount = eventsBefore();
     result = apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-12' });
     assert(result.accion === 'SIN_CAMBIOS' && state.audits.length === auditCount && eventsBefore() === eventCount, 'confirmación repetida idempotente');
+    const confirmedMovementM1 = state.movements[0];
+    state.movements = [baseMove({ movimiento_id: 'M5', codigo: 'ONB-2026-0005', persona_id: 'P5' })];
+    state.people = [{ persona_id: 'P5', estado_laboral: 'PREINGRESO' }];
+    state.tasks = [task('T5', 'COMPLETADA')]; state.tasks[0].movimiento_id = 'M5';
+    state.failUpdateTable = 'Movimientos';
+    let preCommitFailed = false;
+    try { apiWebConfirmarIngresoV19({ movimiento_id: 'M5', fecha_real: '2026-10-12' }); } catch (_) { preCommitFailed = true; }
+    assert(preCommitFailed && state.people[0].estado_laboral === 'PREINGRESO' && state.movements[0].estado_incorporacion === 'PENDIENTE' && !state.events.some(e => e.dedupe_key === 'INGRESO_CONFIRMADO:M5'), 'fallo previo a la primera escritura no activa ni encola');
+    const auditsBeforeM5 = state.audits.length;
+    const eventsBeforeM5 = eventsBefore();
+    state.failDetailOnce = true;
+    let responseFailedAfterCommit = false;
+    try { apiWebConfirmarIngresoV19({ movimiento_id: 'M5', fecha_real: '2026-10-12' }); } catch (_) { responseFailedAfterCommit = true; }
+    assert(responseFailedAfterCommit && state.people[0].estado_laboral === 'ACTIVO' && state.movements[0].estado_incorporacion === 'CONFIRMADO' && state.movements[0].estado === 'COMPLETADO', 'fallo al construir detalle ocurrió después del commit de negocio');
+    assert(state.audits.length === auditsBeforeM5 + 2 && eventsBefore() === eventsBeforeM5 + 1, 'commit posterior conserva una auditoría por persona/movimiento y un evento');
+    result = apiWebConfirmarIngresoV19({ movimiento_id: 'M5', fecha_real: '2026-10-12' });
+    assert(result.accion === 'SIN_CAMBIOS' && result.detalle.movimiento.estado === 'COMPLETADO' && state.audits.length === auditsBeforeM5 + 2 && eventsBefore() === eventsBeforeM5 + 1, 'reintento recupera estado final sin escrituras duplicadas');
+    state.movements = [confirmedMovementM1, state.movements[0]];
+    state.people = [{ persona_id: 'P1', estado_laboral: 'ACTIVO' }, { persona_id: 'P5', estado_laboral: 'ACTIVO' }];
     let cancelConfirmed = false;
     try { apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M1', motivo_codigo: 'DECISION_EMPRESA' }); } catch (_) { cancelConfirmed = true; }
     assert(cancelConfirmed && state.movements[0].estado === 'COMPLETADO', 'onboarding confirmado no se puede cancelar; requiere offboarding');

@@ -521,9 +521,11 @@ async function testActualMovementDetailRender() {
     },
     toast: (message, isError) => ui.toasts.push({ message, isError }),
     requestAnimationFrame: callback => callback(),
-    document: { getElementById: id => id === 'modalRoot'
-      ? { classList: { remove() {} }, set innerHTML(value) { ui.modal = value; } }
-      : { setAttribute() {}, focus() { ui.focused.push(id); }, scrollIntoView() {} } },
+    document: { getElementById: id => id === 'arrivalDateV19'
+      ? { value: '2026-10-12' }
+      : id === 'modalRoot'
+        ? { classList: { remove() {} }, set innerHTML(value) { ui.modal = value; } }
+        : { setAttribute() {}, focus() { ui.focused.push(id); }, scrollIntoView() {} } },
     esc: value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
     operationName: id => id, formatDate: value => value || '—',
     renderOnboardingSummary: () => '<section data-test-onboarding-summary></section>',
@@ -534,7 +536,8 @@ async function testActualMovementDetailRender() {
   });
   for (const name of ['currentUserEmail', 'isAdmin', 'hasRole', 'structuredTaskType', 'structuredTaskMessage',
     'onboardingGuideV18_', 'renderWorkflowGuideV18_', 'renderOnboardingLifecycleV19_', 'responsibilityBox',
-    'showModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement']) {
+    'showModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
+    'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19']) {
     vm.runInContext(extractInlineFunction(name), detailContext);
   }
   const roles = [
@@ -589,7 +592,69 @@ async function testActualMovementDetailRender() {
   if (ui.modal.includes('data-arrival-confirm') || !ui.modal.includes('data-detail-tab="summary"')) throw new Error('Reload after state change retained stale actions or tab');
   if (calls.some(call => call.endpoint !== 'apiWebDetalleMovimiento') || calls.length !== states.length * roles.length + 2 ||
       ui.loading.some((value, index) => value !== (index % 2 === 0))) throw new Error('Rendering made a mutation RPC or failed its loading lifecycle');
+
+  let confirmationMode = 'success';
+  let confirmationWrites = 0;
+  let releaseConfirmation;
+  const persistConfirmation = fecha => {
+    detailContext.fixture.movimiento.estado_incorporacion = 'CONFIRMADO';
+    detailContext.fixture.movimiento.fecha_incorporacion_real = fecha;
+    detailContext.fixture.movimiento.estado = 'COMPLETADO';
+    detailContext.fixture.persona.estado_laboral = 'ACTIVO';
+  };
+  detailContext.server = async (endpoint, data) => {
+    calls.push({ endpoint, id: data && data.movimiento_id });
+    if (endpoint === 'apiWebDetalleMovimiento') return JSON.parse(JSON.stringify(detailContext.fixture));
+    if (endpoint !== 'apiWebConfirmarIngresoV19') throw new Error('Unexpected confirmation mutation: ' + endpoint);
+    confirmationWrites++;
+    if (confirmationMode === 'before-error') throw new Error('simulated failure before commit');
+    if (confirmationMode === 'deferred') return new Promise(resolve => { releaseConfirmation = () => { persistConfirmation(data.fecha_real); resolve({ ok: true, detalle: JSON.parse(JSON.stringify(detailContext.fixture)) }); }; });
+    persistConfirmation(data.fecha_real);
+    if (confirmationMode === 'after-error') throw new Error('simulated response loss after commit');
+    if (confirmationMode === 'null-after-commit') return null;
+    return { ok: true, accion: 'INGRESO_CONFIRMADO', detalle: JSON.parse(JSON.stringify(detailContext.fixture)) };
+  };
+  const resetConfirmation = mode => {
+    confirmationMode = mode;
+    confirmationWrites = 0;
+    ui.toasts.length = 0;
+    detailContext.fixture = fixture('PENDIENTE_CONFIRMACION', 'PENDIENTE', true);
+    detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  };
+  const button = () => ({ disabled: false, dataset: {}, textContent: 'Confirmar incorporación' });
+
+  resetConfirmation('success');
+  await detailContext.confirmArrivalV19(button());
+  if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || detailContext.STATE.detalle.persona.estado_laboral !== 'ACTIVO' || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
+    throw new Error('Successful confirmation response must update the detail and display success');
+  }
+  resetConfirmation('null-after-commit');
+  await detailContext.confirmArrivalV19(button());
+  if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado_incorporacion !== 'CONFIRMADO' || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
+    throw new Error('Null post-commit response must recover persisted confirmation through a read-only detail RPC');
+  }
+  resetConfirmation('after-error');
+  await detailContext.confirmArrivalV19(button());
+  if (detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
+    throw new Error('Transport failure after commit must recover persisted confirmation');
+  }
+  resetConfirmation('before-error');
+  await detailContext.confirmArrivalV19(button());
+  if (detailContext.STATE.detalle.movimiento.estado_incorporacion !== 'PENDIENTE' || ui.toasts.some(t => t.message.includes('Incorporación confirmada')) || !ui.toasts.some(t => t.isError)) {
+    throw new Error('Failure before commit must remain an error and must not report success');
+  }
+  resetConfirmation('deferred');
+  const doubleClickButton = button();
+  const firstConfirmation = detailContext.confirmArrivalV19(doubleClickButton);
+  await Promise.resolve();
+  const secondConfirmation = detailContext.confirmArrivalV19(doubleClickButton);
+  await secondConfirmation;
+  if (confirmationWrites !== 1 || !releaseConfirmation) throw new Error('Double click must reserve the button and issue only one confirmation RPC');
+  releaseConfirmation();
+  await firstConfirmation;
+  if (detailContext.STATE.detalle.movimiento.estado_incorporacion !== 'CONFIRMADO') throw new Error('Serialized double-click confirmation did not apply the server detail');
   console.log('PASS actual openMovement/renderDetail route across lifecycle states, roles, tabs, reloads, and zero mutations');
+  console.log('PASS confirmation RPC/update UI, null/lost response recovery, pre/post-commit failure, and double-click guard');
 }
 
 testActualMovementDetailRender().catch(error => { console.error(error); process.exitCode = 1; });

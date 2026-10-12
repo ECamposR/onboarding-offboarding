@@ -48,7 +48,11 @@ function onbV19Auditar_(usuario, movimiento, accion, anterior, nuevo, motivo) {
 }
 
 function onbV19Detalle_(id, resultado, eventos) {
-  return { ok: true, accion: resultado, eventos: eventos || [], detalle: apiWebDetalleMovimiento(id) };
+  const detalle = apiWebDetalleMovimiento(id);
+  if (!detalle || !detalle.movimiento || detalle.movimiento.movimiento_id !== id) {
+    throw new Error('La operación quedó registrada, pero no se pudo construir su detalle actualizado.');
+  }
+  return { ok: true, accion: resultado, eventos: eventos || [], detalle };
 }
 
 function apiWebConfirmarIngresoV19(entrada) {

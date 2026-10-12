@@ -7767,8 +7767,11 @@
     functionName,
     data,
     busyText,
-    successText
+    successText,
+    recoverPersisted
   ) {
+
+    if (!button || button.disabled) return;
 
     setButtonBusy(
       button,
@@ -7784,6 +7787,10 @@
           functionName,
           data
         );
+
+      if (!response || !response.detalle || !response.detalle.movimiento) {
+        throw new Error('La operación no devolvió el detalle actualizado.');
+      }
 
 
       STATE.detalle =
@@ -7804,6 +7811,22 @@
     } catch (
       error
     ) {
+
+      if (typeof recoverPersisted === 'function' && data && data.movimiento_id) {
+        try {
+          const actual = await server('apiWebDetalleMovimiento', data.movimiento_id);
+          if (!actual || !actual.movimiento) throw new Error('El detalle recuperado no tiene el formato esperado.');
+          STATE.detalle = actual;
+          STATE.dashboardDirty = true;
+          renderDetail();
+          if (recoverPersisted(actual)) {
+            toast(successText);
+            return;
+          }
+        } catch (recoveryError) {
+          // Preserve the original operation error; the recovery read is best effort.
+        }
+      }
 
       setButtonBusy(
         button,
@@ -8019,14 +8042,16 @@
 
   }
 
-  async function runLifecycleActionV19(button, method, data, busy, success) {
-    await detailAction(button, method, { movimiento_id: STATE.detalle.movimiento.movimiento_id, ...data }, busy, success);
+  async function runLifecycleActionV19(button, method, data, busy, success, recoverPersisted) {
+    await detailAction(button, method, { movimiento_id: STATE.detalle.movimiento.movimiento_id, ...data }, busy, success, recoverPersisted);
   }
 
   async function confirmArrivalV19(button) {
     const fecha = document.getElementById('arrivalDateV19').value;
     if (!fecha) return toast('Seleccioná la fecha real de incorporación.', true);
-    await runLifecycleActionV19(button, 'apiWebConfirmarIngresoV19', { fecha_real: fecha }, 'Confirmando…', 'Incorporación confirmada.');
+    await runLifecycleActionV19(button, 'apiWebConfirmarIngresoV19', { fecha_real: fecha }, 'Confirmando…', 'Incorporación confirmada.', detail =>
+      detail.movimiento.estado_incorporacion === 'CONFIRMADO' && detail.movimiento.fecha_incorporacion_real === fecha
+    );
   }
 
   async function noShowArrivalV19(button) {
