@@ -728,17 +728,42 @@ function apiWebListarHistorialMovimientosV19(filtros) {
 function apiWebDetalleMovimiento(
   movimientoId
 ) {
-
-  return perfV18Ejecutar_(
-    'apiWebDetalleMovimiento',
-    () => apiWebDetalleMovimientoInternoV18_(movimientoId)
-  );
+  const traza = movimientoId === '754d3849-fa9e-4513-a045-3410c16c53f6'
+    ? { activa: true, correlacion_id: Utilities.getUuid(), iniciado: Date.now(), hitos: [], movimiento_terminal: false }
+    : null;
+  webDetalleRegistrarHitoV19_(traza, 'DETAIL_RPC_RECEIVED', {
+    estado: 'INICIO',
+    argumento_tipo: typeof movimientoId
+  });
+  try {
+    const respuesta = perfV18Ejecutar_(
+      'apiWebDetalleMovimiento',
+      () => apiWebDetalleMovimientoInternoV18_(movimientoId, traza)
+    );
+    webDetalleRegistrarHitoV19_(traza, 'DETAIL_RESPONSE_BUILT', {
+      estado: respuesta ? 'OK' : 'NULL',
+      tipo_resultado: respuesta === null ? 'null' : typeof respuesta,
+      claves_superiores: respuesta && typeof respuesta === 'object' ? Object.keys(respuesta) : [],
+      problemas_serializacion: respuesta && typeof respuesta === 'object'
+        ? webDetalleProblemasSerializacionV19_(respuesta).slice(0, 10)
+        : []
+    });
+    webDetalleRegistrarHitoV19_(traza, 'DETAIL_RETURNING', { estado: respuesta ? 'OK' : 'NULL' });
+    return respuesta;
+  } catch (error) {
+    webDetalleRegistrarHitoV19_(traza, 'DETAIL_RPC_FAILED', {
+      estado: 'ERROR',
+      error: webDetalleErrorSanitizadoV19_(error)
+    });
+    throw error;
+  }
 
 }
 
 
 function apiWebDetalleMovimientoInternoV18_(
-  movimientoId
+  movimientoId,
+  traza
 ) {
 
   const ctx = ctxCrearV18_({
@@ -746,10 +771,17 @@ function apiWebDetalleMovimientoInternoV18_(
   });
 
   try {
+    webDetalleRegistrarHitoV19_(traza, 'DETAIL_CONTEXT_READY', { estado: 'OK' });
     const movimiento = webExigirMovimientoContextoV18_(
       ctx,
       movimientoId
     );
+    traza && (traza.movimiento_terminal = movEstadoTerminalV18_(movimiento.estado));
+    webDetalleRegistrarHitoV19_(traza, 'DETAIL_MOVEMENT_FOUND', {
+      estado: 'OK',
+      movimiento_terminal: movEstadoTerminalV18_(movimiento.estado),
+      tipo_movimiento: movimiento.tipo
+    });
 
     const perfil = authPerfilContextoV18_(ctx);
 
@@ -757,7 +789,8 @@ function apiWebDetalleMovimientoInternoV18_(
       ctx,
       movimiento,
       movimientoId,
-      perfil
+      perfil,
+      traza
     );
   } finally {
     perfV18AdjuntarMetricasDB_(ctx);

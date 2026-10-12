@@ -1345,7 +1345,7 @@ function webTestAssertErrorV18_(ejecutar, mensajeEsperado) {
 
 function pruebaDetalleTerminalHistorialV19Pura() {
   const datos = webTestDatosV18_(0);
-  const movimientoId = 'MOV-HISTORIAL-TERMINAL';
+  const movimientoId = '754d3849-fa9e-4513-a045-3410c16c53f6';
   const personaId = 'P-HISTORIAL-TERMINAL';
   datos.Personas.push(webTestRegistroV18_('Personas', {
     persona_id: personaId,
@@ -1364,9 +1364,21 @@ function pruebaDetalleTerminalHistorialV19Pura() {
     fecha_efectiva: new Date('2026-10-12T12:00:00Z'),
     fecha_incorporacion_real: new Date('2026-10-12T12:00:00Z'),
     estado_incorporacion: 'CONFIRMADO',
+    incorporacion_confirmada_at: new Date('2026-10-12T18:47:22Z'),
     estado: 'COMPLETADO',
     cerrado_at: new Date('2026-10-12T18:47:22Z'),
     ticket_referencia: 'REQ-1'
+  }));
+  datos.Movimientos.push(webTestRegistroV18_('Movimientos', {
+    movimiento_id: 'MOV-HISTORIAL-ONB-CANCELADO',
+    codigo: 'ONB-2026-0003',
+    persona_id: personaId,
+    tipo: 'ONBOARDING',
+    operacion_id: 'SV1',
+    fecha_efectiva: new Date('2026-10-10T12:00:00Z'),
+    estado_incorporacion: 'NO_SE_PRESENTO',
+    estado: 'CANCELADO',
+    cancelacion_solicitada_at: new Date('2026-10-12T17:30:00Z')
   }));
   datos.Movimientos.push(webTestRegistroV18_('Movimientos', {
     movimiento_id: 'MOV-HISTORIAL-CANCELADO',
@@ -1377,6 +1389,7 @@ function pruebaDetalleTerminalHistorialV19Pura() {
     fecha_efectiva: new Date('2026-10-11T12:00:00Z'),
     estado: 'CANCELADO',
     cerrado_at: new Date('2026-10-12T18:00:00Z'),
+    cancelacion_solicitada_at: new Date('2026-10-12T17:30:00Z'),
     motivo_cancelacion: 'DECISION_EMPRESA'
   }));
   datos.Movimientos.push(webTestRegistroV18_('Movimientos', {
@@ -1435,14 +1448,17 @@ function pruebaDetalleTerminalHistorialV19Pura() {
     perfil: authPerfilContextoV18_,
     perf: perfV18Ejecutar_,
     adjuntar: perfV18AdjuntarMetricasDB_,
-    flag: PERF_DIAGNOSTICO_V18_ACTUAL_
+    flag: PERF_DIAGNOSTICO_V18_ACTUAL_,
+    log: Logger.log
   };
+  const logs = [];
   try {
     ctxCrearV18_ = () => ctx;
     authPerfilContextoV18_ = () => perfil;
     perfV18Ejecutar_ = (endpoint, callback) => callback();
     perfV18AdjuntarMetricasDB_ = () => {};
     PERF_DIAGNOSTICO_V18_ACTUAL_ = false;
+    Logger.log = value => logs.push(String(value));
 
     const dashboard = webDashboardRespuestaV18_(ctx, perfil);
     if (dashboard.dashboard.movimientos.some(item => item.movimiento_id === movimientoId)) {
@@ -1453,14 +1469,23 @@ function pruebaDetalleTerminalHistorialV19Pura() {
     if (!detalle || detalle.ok !== true || detalle.movimiento.movimiento_id !== movimientoId ||
         detalle.movimiento.estado !== 'COMPLETADO' || detalle.persona.estado_laboral !== 'ACTIVO' ||
         detalle.movimiento.fecha_incorporacion_real !== '2026-10-12' || detalle.tareas.length !== 15 ||
+        detalle.movimiento.incorporacion_confirmada_at !== '2026-10-12 12:47:22' ||
         detalle.tareas.some(tarea => tarea.estado !== 'COMPLETADA') || detalle.accesos.length !== 5 ||
         detalle.accesos.some(acceso => acceso.estado !== 'HABILITADO') || detalle.activos.length !== 1 ||
         detalle.activos[0].identificador !== 'V19-LAP-001' || detalle.activos[0].estado !== 'ASIGNADO') {
       throw new Error('El endpoint debe reconstruir íntegramente el detalle terminal por ID, incluidos persona, tareas, accesos, activo y fecha real.');
     }
+    if (webDetalleProblemasSerializacionV19_(detalle).length !== 0) throw new Error('La respuesta de detalle contiene valores que google.script.run no puede serializar.');
+    const expectedMilestones = ['DETAIL_RPC_RECEIVED', 'DETAIL_CONTEXT_READY', 'DETAIL_MOVEMENT_FOUND', 'DETAIL_AUTH_CHECKED', 'DETAIL_RELATIONS_LOADED', 'DETAIL_OBJECT_BUILT', 'DETAIL_RESPONSE_BUILT', 'DETAIL_RETURNING'];
+    const loggedMilestones = logs.map(line => { try { return JSON.parse(line).hito; } catch (error) { return ''; } });
+    if (expectedMilestones.some(hito => !loggedMilestones.includes(hito))) throw new Error('La ruta RPC debe emitir cada hito seguro del diagnóstico runtime.');
     const cancelado = apiWebDetalleMovimiento('MOV-HISTORIAL-CANCELADO');
     if (!cancelado || cancelado.movimiento.movimiento_id !== 'MOV-HISTORIAL-CANCELADO' || cancelado.movimiento.estado !== 'CANCELADO' || cancelado.movimiento.fecha_salida !== '2026-10-11') {
       throw new Error('El endpoint debe permitir consulta del offboarding cancelado sin reactivarlo.');
+    }
+    const onboardingCancelado = apiWebDetalleMovimiento('MOV-HISTORIAL-ONB-CANCELADO');
+    if (onboardingCancelado.movimiento.cancelacion_solicitada_at !== '2026-10-12 11:30:00') {
+      throw new Error('La fecha de inicio de cancelación debe serializarse como texto local.');
     }
     const offboardingCompletado = apiWebDetalleMovimiento('MOV-HISTORIAL-OFF-COMPLETADO');
     if (!offboardingCompletado || offboardingCompletado.movimiento.estado !== 'COMPLETADO' || offboardingCompletado.movimiento.movimiento_id !== 'MOV-HISTORIAL-OFF-COMPLETADO') {
@@ -1477,6 +1502,12 @@ function pruebaDetalleTerminalHistorialV19Pura() {
     try { apiWebDetalleMovimiento('MOV-NO-EXISTE'); } catch (error) { inexistente = /inexistente/.test(error.message); }
     if (!inexistente) throw new Error('El endpoint debe distinguir el movimiento inexistente.');
 
+    authPerfilContextoV18_ = () => ({ email: 'admin@example.test', nombre: 'Admin', roles: ['ADMIN'], permisos: [{ rol: 'ADMIN', operacion_id: '*' }] });
+    const diagnostico = diagnosticarDetalleHistoricoV19();
+    if (diagnostico.estado !== 'COMPLETADO' || diagnostico.solo_lectura !== true || diagnostico.serializable_google_script_run !== true || diagnostico.registros_relacionados.tareas !== 15) {
+      throw new Error('El diagnóstico manual dirigido debe validar el detalle de forma administrativa y de solo lectura.');
+    }
+
     return { ok: true, activo: false, movimientos: detalle.movimiento.estado, tareas: detalle.tareas.length, accesos: detalle.accesos.length, activos: detalle.activos.length };
   } finally {
     ctxCrearV18_ = originales.crear;
@@ -1484,5 +1515,6 @@ function pruebaDetalleTerminalHistorialV19Pura() {
     perfV18Ejecutar_ = originales.perf;
     perfV18AdjuntarMetricasDB_ = originales.adjuntar;
     PERF_DIAGNOSTICO_V18_ACTUAL_ = originales.flag;
+    Logger.log = originales.log;
   }
 }

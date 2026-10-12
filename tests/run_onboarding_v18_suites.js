@@ -35,6 +35,7 @@ const files = [
   'BackendOffboarding.js',
   'DiagnosticoEquipoV19.js',
   'LimpiezaDatosV19.js',
+  'DiagnosticoDetalleV19.js',
   'WebDataV18.js',
   'HistorialV19.js',
   'WebDetalleV18.js',
@@ -697,11 +698,13 @@ async function testActualMovementDetailRender() {
   if (detailContext.STATE.detalle.movimiento.movimiento_id !== 'M-DETAIL') throw new Error('Reloading the page and reopening History must fetch terminal detail again.');
 
   const previousDetail = detailContext.STATE.detalle;
-  detailContext.server = async endpoint => endpoint === 'apiWebDetalleMovimiento' ? null : null;
-  ui.toasts.length = 0;
-  await detailContext.openMovement('M-DETAIL');
-  if (detailContext.STATE.detalle !== null || ui.modal !== '' || !ui.toasts.some(t => t.isError && t.message.includes('detalle completo'))) {
-    throw new Error('Null detail response must produce a readable error without opening a broken modal or retaining stale data.');
+  for (const malformed of [null, undefined, { ok: true }]) {
+    detailContext.server = async endpoint => endpoint === 'apiWebDetalleMovimiento' ? malformed : null;
+    ui.toasts.length = 0;
+    await detailContext.openMovement('M-DETAIL');
+    if (detailContext.STATE.detalle !== null || ui.modal !== '' || !ui.toasts.some(t => t.isError && t.message.includes('detalle completo'))) {
+      throw new Error('Null, undefined, or incomplete detail responses must be rejected without opening a broken modal.');
+    }
   }
   detailContext.server = async () => { throw new Error('No tenés acceso a este movimiento.'); };
   ui.toasts.length = 0;

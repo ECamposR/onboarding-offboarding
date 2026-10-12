@@ -49,13 +49,18 @@ function webDetalleMovimientoContextoV18_(
   ctx,
   movimiento,
   movimientoId,
-  perfil
+  perfil,
+  traza
 ) {
   tareaExigirAccesoMovimientoContextoV18_(
     movimiento,
     perfil,
     ctx
   );
+  webDetalleRegistrarHitoV19_(traza, 'DETAIL_AUTH_CHECKED', {
+    estado: 'OK',
+    movimiento_terminal: movEstadoTerminalV18_(movimiento.estado)
+  });
 
   return perfV18Fase_(
     'reconstruccionDetalle',
@@ -64,7 +69,8 @@ function webDetalleMovimientoContextoV18_(
         return apiDetalleOnboardingContextoV18_(
           ctx,
           movimientoId,
-          perfil
+          perfil,
+          traza
         );
       }
 
@@ -72,7 +78,8 @@ function webDetalleMovimientoContextoV18_(
         return apiDetalleOffboardingContextoV18_(
           ctx,
           movimientoId,
-          perfil
+          perfil,
+          traza
         );
       }
 
@@ -83,7 +90,7 @@ function webDetalleMovimientoContextoV18_(
 }
 
 
-function apiDetalleOnboardingContextoV18_(ctx, movimientoId, perfil) {
+function apiDetalleOnboardingContextoV18_(ctx, movimientoId, perfil, traza) {
   const id = onbTexto_(movimientoId, 100);
   const movimiento = webExigirMovimientoContextoV18_(ctx, id);
 
@@ -101,12 +108,13 @@ function apiDetalleOnboardingContextoV18_(ctx, movimientoId, perfil) {
     ctx,
     movimiento,
     id,
-    'ONBOARDING'
+    'ONBOARDING',
+    traza
   );
 }
 
 
-function apiDetalleOffboardingContextoV18_(ctx, movimientoId, perfil) {
+function apiDetalleOffboardingContextoV18_(ctx, movimientoId, perfil, traza) {
   const id = offTexto_(movimientoId, 100);
   const movimiento = webExigirMovimientoContextoV18_(ctx, id);
 
@@ -124,12 +132,13 @@ function apiDetalleOffboardingContextoV18_(ctx, movimientoId, perfil) {
     ctx,
     movimiento,
     id,
-    'OFFBOARDING'
+    'OFFBOARDING',
+    traza
   );
 }
 
 
-function webDetalleConstruirDesdeContextoV18_(ctx, movimiento, id, tipo) {
+function webDetalleConstruirDesdeContextoV18_(ctx, movimiento, id, tipo, traza) {
   const persona = ctxPorIndiceV18_(
     ctx,
     'Personas',
@@ -172,7 +181,14 @@ function webDetalleConstruirDesdeContextoV18_(ctx, movimiento, id, tipo) {
     movimiento.persona_id
   ).map(registro => registro.data);
 
-  return webDetalleRespuestaDesdeDatosV18_(
+  webDetalleRegistrarHitoV19_(traza, 'DETAIL_RELATIONS_LOADED', {
+    estado: 'OK',
+    tareas: tareas.length,
+    accesos: accesos.length,
+    activos: activos.length
+  });
+
+  const respuesta = webDetalleRespuestaDesdeDatosV18_(
     movimiento,
     persona,
     zona,
@@ -181,6 +197,73 @@ function webDetalleConstruirDesdeContextoV18_(ctx, movimiento, id, tipo) {
     activos,
     tipo
   );
+  webDetalleRegistrarHitoV19_(traza, 'DETAIL_OBJECT_BUILT', {
+    estado: 'OK',
+    claves_superiores: Object.keys(respuesta),
+    serializable: webDetalleProblemasSerializacionV19_(respuesta).length === 0,
+    problemas_serializacion: webDetalleProblemasSerializacionV19_(respuesta).slice(0, 10)
+  });
+  return respuesta;
+}
+
+
+function webDetalleFechaHoraSerializadaV19_(valor, zona) {
+  if (valor instanceof Date) {
+    if (isNaN(valor.getTime())) return '';
+    return Utilities.formatDate(valor, zona, 'yyyy-MM-dd HH:mm:ss');
+  }
+  if (valor == null || valor === '') return '';
+  return typeof valor === 'string' ? valor : '';
+}
+
+
+function webDetalleProblemasSerializacionV19_(valor) {
+  const problemas = [];
+  const visitados = new Set();
+  function revisar(actual, ruta) {
+    if (actual === undefined) { problemas.push(ruta + ':undefined'); return; }
+    if (actual === null || typeof actual === 'string' || typeof actual === 'number' || typeof actual === 'boolean') return;
+    if (actual instanceof Date) { problemas.push(ruta + ':Date'); return; }
+    if (typeof actual === 'function' || typeof actual === 'symbol' || typeof actual === 'bigint') { problemas.push(ruta + ':' + typeof actual); return; }
+    if (typeof actual !== 'object') { problemas.push(ruta + ':' + typeof actual); return; }
+    if (visitados.has(actual)) { problemas.push(ruta + ':circular'); return; }
+    visitados.add(actual);
+    if (!Array.isArray(actual) && Object.getPrototypeOf(actual) !== Object.prototype && Object.getPrototypeOf(actual) !== null) {
+      problemas.push(ruta + ':objeto_no_plano');
+      visitados.delete(actual);
+      return;
+    }
+    Object.keys(actual).forEach(clave => revisar(actual[clave], ruta + '.' + clave));
+    visitados.delete(actual);
+  }
+  revisar(valor, '$');
+  return problemas;
+}
+
+
+function webDetalleRegistrarHitoV19_(traza, hito, datos) {
+  if (!traza || !traza.activa) return;
+  const registro = {
+    diagnostico: 'HISTORICAL_DETAIL_RPC_V19',
+    correlacion_id: traza.correlacion_id,
+    hito: hito,
+    duracion_ms: Date.now() - traza.iniciado,
+    movimiento_terminal: traza.movimiento_terminal === true
+  };
+  Object.keys(datos || {}).forEach(clave => { registro[clave] = datos[clave]; });
+  traza.hitos.push(registro);
+  try { Logger.log(JSON.stringify(registro)); } catch (error) {}
+}
+
+
+function webDetalleErrorSanitizadoV19_(error) {
+  const sanitizar = valor => String(valor || '')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+    .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, '[id]')
+    .replace(/(['"])[^'"\r\n]{1,160}\1/g, '[valor]');
+  const mensaje = sanitizar(error && error.message || 'Error no identificado').slice(0, 240);
+  const stack = sanitizar(error && error.stack || '').slice(0, 1200);
+  return { nombre: String(error && error.name || 'Error').slice(0, 60), mensaje: mensaje, stack: stack };
 }
 
 
@@ -223,10 +306,10 @@ function webDetalleRespuestaDesdeDatosV18_(
       ? tareaFechaISOZona_(movimiento.fecha_incorporacion_real, zona)
       : '';
     datosMovimiento.incorporacion_confirmada_por = movimiento.incorporacion_confirmada_por || '';
-    datosMovimiento.incorporacion_confirmada_at = movimiento.incorporacion_confirmada_at || '';
+    datosMovimiento.incorporacion_confirmada_at = webDetalleFechaHoraSerializadaV19_(movimiento.incorporacion_confirmada_at, zona);
     datosMovimiento.motivo_cancelacion = movimiento.motivo_cancelacion || '';
     datosMovimiento.detalle_cancelacion = movimiento.detalle_cancelacion || '';
-    datosMovimiento.cancelacion_solicitada_at = movimiento.cancelacion_solicitada_at || '';
+    datosMovimiento.cancelacion_solicitada_at = webDetalleFechaHoraSerializadaV19_(movimiento.cancelacion_solicitada_at, zona);
   }
 
   return {
