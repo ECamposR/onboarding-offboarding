@@ -510,6 +510,7 @@ function extractInlineFunction(name) {
 // the Temporal Dead Zone read in onboardingGuideV18_.
 async function testActualMovementDetailRender() {
   const calls = [];
+  const confirmationPrompts = [];
   const ui = { modal: '', toasts: [], loading: [], focused: [], historyNodes: {
     historyMovements: { innerHTML: '' }, historyTotal: { textContent: '' }, historyPageLabel: { textContent: '' },
     historyOperation: { value: '', innerHTML: '' }, activeMovementsView: { hidden: false }, historyMovementsView: { hidden: true }
@@ -521,7 +522,7 @@ async function testActualMovementDetailRender() {
       dashboardView: 'ACTIVE', history: { items: [], total: 0, page: 1, total_pages: 0 }, historyLoaded: false,
       historyFilters: { q: '', tipo: '', resultado: '', operacion_id: '', desde: '', hasta: '' }
     },
-    Intl, Date, Object, Set, String, Number, Array, Math, console,
+    Intl, Date, Object, Set, String, Number, Array, Math, console, confirm: message => { confirmationPrompts.push(message); return true; },
     initialLoading: value => ui.loading.push(value),
     server: async (endpoint, id) => {
       calls.push({ endpoint, id });
@@ -552,7 +553,7 @@ async function testActualMovementDetailRender() {
     'isMovementTerminalV19_', 'renderTerminalSummaryV19_',
     'showModal', 'closeModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
     'renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'handleOpenMovementClickV19_',
-    'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19']) {
+    'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19', 'onboardingPreparationV19_', 'isResolved']) {
     vm.runInContext(extractInlineFunction(name), detailContext);
   }
   const roles = [
@@ -641,9 +642,21 @@ async function testActualMovementDetailRender() {
   const button = () => ({ disabled: false, dataset: {}, textContent: 'Confirmar incorporación' });
 
   resetConfirmation('success');
+  detailContext.fixture.tareas = Array.from({ length: 12 }, (_, index) => ({ tarea_id: 'P-' + index, codigo_catalogo: 'ON-' + index, obligatoria: true, estado: 'PENDIENTE' }));
+  detailContext.fixture.accesos = Array.from({ length: 5 }, (_, index) => ({ acceso_id: 'PA-' + index, movimiento_alta_id: 'M-DETAIL', estado: index === 0 ? 'HABILITADO' : 'RECIBIDO' }));
+  detailContext.fixture.equipo = { asignado: false, completo: false, identificador_pendiente: false, ambigua: false };
+  detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  const pendingSummary = detailContext.renderSummaryTab(detailContext.STATE.detalle);
+  if ((pendingSummary.match(/data-arrival-confirm/g) || []).length !== 1 ||
+      pendingSummary.indexOf('aria-label="Siguiente paso"') > pendingSummary.indexOf('aria-label="Estado de incorporación"')) {
+    throw new Error('Pending onboarding must prioritize its operational next step and expose one primary confirmation action.');
+  }
   await detailContext.confirmArrivalV19(button());
   if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || detailContext.STATE.detalle.persona.estado_laboral !== 'ACTIVO' || detailContext.STATE.detalle.movimiento.fecha_incorporacion_real !== '2026-10-12' || !detailContext.STATE.dashboardDirty || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
     throw new Error('Successful confirmation response must update the detail and display success');
+  }
+  if (!confirmationPrompts.at(-1).includes('12 tareas obligatorias') || !confirmationPrompts.at(-1).includes('1 de 5 accesos habilitados') || (ui.modal.match(/data-arrival-confirm/g) || []).length > 1) {
+    throw new Error('Confirmation must disclose pending preparation before proceeding and render a single primary confirmation action.');
   }
   resetConfirmation('null-after-commit');
   await detailContext.confirmArrivalV19(button());
@@ -774,10 +787,11 @@ async function testActualHistoryFrontend() {
     formatDate: value => value || '—', detailBox: (label, value) => '<div>' + label + ':' + value + '</div>',
     systemById: id => ({ nombre: 'Sistema ' + id }), observationHistoryV18_: () => [], observationDateLabelV18_: () => '',
     currentUserEmail: () => 'hr@example.test', isAdmin: () => true, structuredTaskType: () => '',
+    confirm: () => true,
     isResolved: state => ['COMPLETADA', 'NO_APLICA'].includes(state), statusBadge: state => '<span>' + state + '</span>', console
   });
   for (const name of ['renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'applyHistoryFiltersV19_',
-    'isMovementTerminalV19_', 'renderTerminalSummaryV19_', 'renderTerminalResourcesV19_', 'renderSummaryTab', 'renderResourcesTab', 'renderNotesTab', 'renderTask']) vm.runInContext(extractInlineFunction(name), historyContext);
+    'isMovementTerminalV19_', 'renderTerminalSummaryV19_', 'renderTerminalResourcesV19_', 'renderSummaryTab', 'renderResourcesTab', 'renderNotesTab', 'renderTask', 'onboardingPreparationV19_']) vm.runInContext(extractInlineFunction(name), historyContext);
   await historyContext.setMovementViewV19_('HISTORY');
   if (calls.length !== 1 || calls[0].endpoint !== 'apiWebListarHistorialMovimientosV19' || !nodes.historyMovements.innerHTML.includes('data-open-movement="M-H"') || !nodes.historyMovements.innerHTML.includes('Completado') || !nodes.historyMovements.innerHTML.includes('Desarrolladora') || nodes.historyTotal.textContent !== '51 movimientos') throw new Error('History view must lazily request and render terminal movement cards.');
   nodes.historyType.value = 'ONBOARDING'; nodes.historyResult.value = 'COMPLETADO';

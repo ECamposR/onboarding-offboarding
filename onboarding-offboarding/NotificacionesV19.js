@@ -19,7 +19,7 @@ const NOTIFICACION_V19_UMBRAL_INCIERTA_MS = 20 * 60 * 1000;
 const NOTIFICACION_V19_DATOS = Object.freeze({
   ALTA_CREADA: [], BAJA_CREADA: [],
   FECHA_EFECTIVA_CAMBIADA: ['fecha_anterior', 'fecha_nueva'],
-  INGRESO_CONFIRMADO: ['fecha_programada', 'fecha_real'],
+  INGRESO_CONFIRMADO: ['fecha_programada', 'fecha_real', 'obligatorias_pendientes_count', 'accesos_habilitados_count', 'accesos_total_count', 'equipo_estado'],
   INGRESO_NO_REALIZADO: [],
   CANCELACION_INICIADA: ['motivo_codigo', 'accesos_pendientes_count', 'activos_pendientes_count'],
   MOVIMIENTO_CANCELADO: ['motivo_codigo'],
@@ -99,6 +99,13 @@ function notificacionV19ValidarEvento_(ctx, entrada) {
   Object.keys(datos).forEach(k => { if (!permitidos.includes(k)) notificacionV19Error_('campo no permitido en datos_json: ' + k); });
   if (codigo === 'FECHA_EFECTIVA_CAMBIADA' && (!notificacionV19FechaISOValida_(datos.fecha_anterior) || !notificacionV19FechaISOValida_(datos.fecha_nueva))) notificacionV19Error_('se requieren fecha_anterior y fecha_nueva válidas (YYYY-MM-DD).');
   if (codigo === 'INGRESO_CONFIRMADO' && (!notificacionV19FechaISOValida_(datos.fecha_programada) || !notificacionV19FechaISOValida_(datos.fecha_real))) notificacionV19Error_('se requieren fecha_programada y fecha_real válidas.');
+  if (codigo === 'INGRESO_CONFIRMADO') {
+    ['obligatorias_pendientes_count', 'accesos_habilitados_count', 'accesos_total_count'].forEach(k => {
+      if (datos[k] !== undefined && (!Number.isInteger(Number(datos[k])) || Number(datos[k]) < 0)) notificacionV19Error_('cantidad de preparación inválida.');
+    });
+    if (datos.equipo_estado !== undefined && !['ASIGNADO', 'PENDIENTE', 'IDENTIFICADOR_PENDIENTE', 'INCOMPLETO', 'AMBIGUO', 'NO_REQUERIDO'].includes(datos.equipo_estado)) notificacionV19Error_('estado de equipo inválido.');
+    if (datos.accesos_habilitados_count !== undefined && datos.accesos_total_count !== undefined && Number(datos.accesos_habilitados_count) > Number(datos.accesos_total_count)) notificacionV19Error_('cantidad de accesos habilitados inválida.');
+  }
   if (codigo === 'TAREA_OBLIGATORIA_VENCIDA' && (!notificacionV19Texto_(entrada.tarea_id) || !notificacionV19FechaISOValida_(datos.fecha_vencimiento))) notificacionV19Error_('evento de tarea requiere tarea_id y fecha_vencimiento válida.');
   ['accesos_pendientes_count', 'accesos_activos_count', 'activos_pendientes_count'].forEach(k => {
     if (datos[k] !== undefined && (!Number.isInteger(Number(datos[k])) || Number(datos[k]) < 0)) notificacionV19Error_('cantidad de accesos inválida.');
@@ -506,6 +513,12 @@ function notificacionV19ConstruirEmail_(ctx, evento, entrega) {
     lineas.push('Fecha programada: ' + notificacionV19FechaTexto_(d.fecha_programada));
     lineas.push('Fecha real: ' + notificacionV19FechaTexto_(d.fecha_real));
     lineas.push('Resultado: incorporación efectiva.');
+    if (Number(d.obligatorias_pendientes_count || 0) > 0) {
+      lineas.push('Preparación pendiente: ' + Number(d.obligatorias_pendientes_count) + ' tareas obligatorias.');
+      lineas.push('Accesos habilitados: ' + Number(d.accesos_habilitados_count || 0) + ' de ' + Number(d.accesos_total_count || 0) + '.');
+      lineas.push('Equipo: ' + ({ ASIGNADO: 'asignado', PENDIENTE: 'pendiente', IDENTIFICADOR_PENDIENTE: 'identificador pendiente', INCOMPLETO: 'asignación incompleta', AMBIGUO: 'asignación ambigua', NO_REQUERIDO: 'no requerido' }[d.equipo_estado] || 'pendiente de revisar') + '.');
+      lineas.push('El onboarding continuará abierto hasta resolver las tareas pendientes.');
+    }
   }
   if (evento.evento_codigo === 'INGRESO_NO_REALIZADO') lineas.push('Resultado: la persona no se presentó. El ingreso queda pendiente de reprogramación o cancelación.');
   if (evento.evento_codigo === 'CANCELACION_INICIADA') {

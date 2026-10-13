@@ -33,14 +33,37 @@ function onbV19FechaISO_(valor, zona) {
 function onbV19EventoSeguro_(movimiento, codigo, dedupe, datos) {
   try {
     const ctx = ctxCrearV18_();
+    const datosResueltos = typeof datos === 'function' ? datos(ctx) : datos;
     return notificacionV19EncolarNegocioSeguro_(ctx, {
       evento_codigo: codigo, movimiento_id: movimiento.movimiento_id,
-      operacion_id: movimiento.operacion_id, dedupe_key: dedupe, datos_json: datos || {}
+      operacion_id: movimiento.operacion_id, dedupe_key: dedupe, datos_json: datosResueltos || {}
     });
   } catch (error) {
     notificacionV19RegistrarFalloEncolado_(error);
     return { ok: false };
   }
+}
+
+function onbV19PreparacionResumen_(ctx, movimiento) {
+  const tareas = ctxLeerTablaV18_(ctx, 'Tareas').filter(t => t.movimiento_id === movimiento.movimiento_id);
+  const obligatoriasPendientes = tareas.filter(t => t.obligatoria === true && !tareaEsResuelta_(t.estado)).length;
+  const accesos = ctxLeerTablaV18_(ctx, 'Accesos').filter(a =>
+    a.persona_id === movimiento.persona_id && a.movimiento_alta_id === movimiento.movimiento_id
+  );
+  const habilitados = accesos.filter(a => a.estado === 'HABILITADO').length;
+  const activos = ctxLeerTablaV18_(ctx, 'Activos').filter(a =>
+    a.persona_id === movimiento.persona_id && a.movimiento_alta_id === movimiento.movimiento_id
+  );
+  const equipo = webEquipoEstadoMovimientoV18_(movimiento, activos);
+  const equipoEstado = equipo.ambigua ? 'AMBIGUO' : equipo.completo ? 'ASIGNADO' :
+    equipo.identificador_pendiente ? 'IDENTIFICADOR_PENDIENTE' : equipo.asignado ? 'INCOMPLETO' :
+      tareas.some(t => ['ON-011', 'ON-012'].includes(t.codigo_catalogo) && !tareaEsResuelta_(t.estado)) ? 'PENDIENTE' : 'NO_REQUERIDO';
+  return {
+    obligatorias_pendientes_count: obligatoriasPendientes,
+    accesos_habilitados_count: habilitados,
+    accesos_total_count: accesos.length,
+    equipo_estado: equipoEstado
+  };
 }
 
 function onbV19Auditar_(usuario, movimiento, accion, anterior, nuevo, motivo) {
@@ -94,7 +117,11 @@ function apiWebConfirmarIngresoV19(entrada) {
   } finally { lock.releaseLock(); }
   const movimientoActual = onbV19ObtenerMovimiento_(id);
   const fechaRealRegistrada = onbV19FechaISO_(movimientoActual.fecha_incorporacion_real, operacion.zona_horaria || Session.getScriptTimeZone()).iso;
-  const evento = onbV19EventoSeguro_(movimientoActual, 'INGRESO_CONFIRMADO', 'INGRESO_CONFIRMADO:' + id, { fecha_programada: fechaProgramada, fecha_real: fechaRealRegistrada });
+  const evento = onbV19EventoSeguro_(movimientoActual, 'INGRESO_CONFIRMADO', 'INGRESO_CONFIRMADO:' + id, ctx => ({
+    fecha_programada: fechaProgramada,
+    fecha_real: fechaRealRegistrada,
+    ...onbV19PreparacionResumen_(ctx, movimientoActual)
+  }));
   return onbV19Detalle_(id, yaConfirmado ? 'SIN_CAMBIOS' : 'INGRESO_CONFIRMADO', [evento]);
 }
 

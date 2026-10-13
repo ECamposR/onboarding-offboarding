@@ -36,7 +36,7 @@ function pruebaOnboardingV19EPura() {
   assert(/estructura de "Personas"/.test(preflightError), 'preflight V1.9-E rechaza otra hoja desconocida: ' + preflightError);
   assert(preflightLegacy.getWriteCount() === 0 && badPersonSheet.getWriteCount() === 0, 'preflight global no aplica migración reconocida antes de detectar schema desconocido');
 
-  const names = ['dbBuscar_', 'dbPorId_', 'dbLeer_', 'tareaActualizarSinLock_', 'tareaRegistrarAuditoriaSinLock_', 'tareaRecalcularMovimientoSinLock_', 'authExigirAlguno_', 'ctxCrearV18_', 'notificacionV19EncolarNegocioSeguro_', 'apiWebDetalleMovimiento', 'calendarioV19HoyOperacion_', 'movFechaLimite_'];
+  const names = ['dbBuscar_', 'dbPorId_', 'dbLeer_', 'tareaActualizarSinLock_', 'tareaRegistrarAuditoriaSinLock_', 'tareaRecalcularMovimientoSinLock_', 'authExigirAlguno_', 'ctxCrearV18_', 'ctxLeerTablaV18_', 'notificacionV19EncolarNegocioSeguro_', 'apiWebDetalleMovimiento', 'calendarioV19HoyOperacion_', 'movFechaLimite_'];
   const saved = Object.fromEntries(names.map(n => [n, globalThis[n]]));
   const oldFlush = SpreadsheetApp.flush;
   const state = {
@@ -65,6 +65,7 @@ function pruebaOnboardingV19EPura() {
   };
   authExigirAlguno_ = (roles, operation) => { if (!state.authorized) throw new Error('No tenés permisos suficientes'); return { email: state.actor || 'rrhh@example.test', permisos: [{ rol: roles[0], operacion_id: operation }] }; };
   ctxCrearV18_ = () => ({ fixture: true });
+  ctxLeerTablaV18_ = (_ctx, table) => ({ Tareas: state.tasks, Accesos: state.accesses, Activos: state.assets }[table] || []);
   calendarioV19HoyOperacion_ = () => state.now;
   notificacionV19EncolarNegocioSeguro_ = (_ctx, entry) => {
     const existing = state.events.find(e => e.dedupe_key === entry.dedupe_key);
@@ -99,6 +100,17 @@ function pruebaOnboardingV19EPura() {
     result = apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-12' });
     assert(result.accion === 'SIN_CAMBIOS' && state.audits.length === auditCount && eventsBefore() === eventCount, 'confirmación repetida idempotente');
     const confirmedMovementM1 = state.movements[0];
+    state.movements = [baseMove({ movimiento_id: 'M6', codigo: 'ONB-2026-0006', persona_id: 'P6', estado_incorporacion: 'PENDIENTE' })];
+    state.people = [{ persona_id: 'P6', estado_laboral: 'PREINGRESO' }];
+    state.tasks = Array.from({ length: 12 }, (_, i) => ({ ...task('T6-' + i, 'PENDIENTE'), movimiento_id: 'M6' }));
+    state.accesses = Array.from({ length: 5 }, (_, i) => ({ acceso_id: 'A6-' + i, persona_id: 'P6', movimiento_alta_id: 'M6', estado: i === 0 ? 'HABILITADO' : 'RECIBIDO' }));
+    state.assets = [{ asignacion_id: 'AS6', persona_id: 'P6', movimiento_alta_id: 'M6', tipo_activo: 'LAPTOP', identificador: 'EQ6', estado: 'ASIGNADO' }];
+    result = apiWebConfirmarIngresoV19({ movimiento_id: 'M6', fecha_real: '2026-10-12' });
+    const pendingEvent = state.events.find(e => e.dedupe_key === 'INGRESO_CONFIRMADO:M6');
+    const pendingPayload = pendingEvent && pendingEvent.datos_json;
+    assert(state.people[0].estado_laboral === 'ACTIVO' && state.movements[0].estado === 'POST_INGRESO' && state.movements[0].estado_incorporacion === 'CONFIRMADO', 'ingreso confirmado con obligaciones pendientes conserva POST_INGRESO y activa a la persona');
+    assert(state.tasks.every(t => t.estado === 'PENDIENTE') && pendingPayload.obligatorias_pendientes_count === 12 && pendingPayload.accesos_habilitados_count === 1 && pendingPayload.accesos_total_count === 5 && pendingPayload.equipo_estado === 'ASIGNADO', 'confirmación conserva tareas y añade resumen no sensible de preparación al evento');
+    state.accesses = []; state.assets = [];
     state.movements = [baseMove({ movimiento_id: 'M5', codigo: 'ONB-2026-0005', persona_id: 'P5' })];
     state.people = [{ persona_id: 'P5', estado_laboral: 'PREINGRESO' }];
     state.tasks = [task('T5', 'COMPLETADA')]; state.tasks[0].movimiento_id = 'M5';

@@ -1478,6 +1478,12 @@
 
     .workflow-guide h4 { margin: 0 0 5px; }
     .workflow-guide p { margin: 4px 0 10px; color: var(--muted); }
+    .onboarding-lifecycle { padding: 14px 16px; }
+    .onboarding-lifecycle > strong { display: block; margin-bottom: 4px; }
+    .onboarding-lifecycle > small { display: block; color: var(--muted); }
+    .onboarding-preparation { margin: 6px 0 0; font-size: .92rem; }
+    .onboarding-secondary-actions { margin-top: 8px; }
+    .onboarding-secondary-actions > summary { cursor: pointer; color: var(--muted); }
     .workflow-progress { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
     .workflow-progress span { border-radius: 999px; padding: 4px 9px; background: var(--surface); font-size: 11px; }
     .workflow-progress .done { color: var(--success); }
@@ -4584,7 +4590,7 @@
 
       (
         onboarding
-          ? renderWorkflowGuideV18_(detail) + renderOnboardingLifecycleV19_(detail) + renderOnboardingSummary(detail)
+          ? renderWorkflowGuideV18_(detail) + renderOnboardingSummary(detail) + renderOnboardingLifecycleV19_(detail)
           : renderOffboardingSummary(
               detail
             )
@@ -4659,9 +4665,11 @@
     const canHr = admin || hasRole('RRHH', m.operacion_id);
     const canIt = admin || hasRole('IT', m.operacion_id);
     const canManager = admin || hasRole('GERENCIA', m.operacion_id);
-    let html = '<section class="info-panel" aria-label="Estado de incorporación"><strong>Incorporación: ' + esc(estado === 'CONFIRMADO' ? 'Confirmada' : estado === 'NO_SE_PRESENTO' ? 'No se presentó' : 'Pendiente de confirmación') + '</strong>';
+    let html = '<section class="info-panel onboarding-lifecycle" aria-label="Estado de incorporación"><strong>Incorporación: ' + esc(estado === 'CONFIRMADO' ? 'Confirmada' : estado === 'NO_SE_PRESENTO' ? 'No se presentó' : 'Pendiente de confirmación') + '</strong>';
     if (estado === 'CONFIRMADO') {
-      html += '<small>Fecha programada: ' + esc(formatDate(m.fecha_efectiva)) + ' · Fecha real: ' + esc(formatDate(m.fecha_incorporacion_real)) + '</small>';
+      const preparation = onboardingPreparationV19_(detail);
+      html += '<small>Programada: ' + esc(formatDate(m.fecha_efectiva)) + ' · Real: ' + esc(formatDate(m.fecha_incorporacion_real)) + '</small>';
+      if (preparation.pendingTasks > 0) html += '<p class="onboarding-preparation">' + preparation.pendingTasks + ' tareas obligatorias pendientes · Accesos habilitados: ' + preparation.enabledAccesses + ' de ' + preparation.totalAccesses + ' · Equipo: ' + esc(preparation.equipmentLabel) + '. El onboarding sigue abierto.</p>';
     } else if (m.estado === 'CANCELACION_EN_PROCESO') {
       html += '<small>Cancelación en proceso · Motivo: ' + esc(m.motivo_cancelacion || '—') + '</small>';
       const pendingAccess = (detail.accesos || []).filter(a => a.movimiento_alta_id === m.movimiento_id && ['HABILITADO','BAJA_SOLICITADA','POR_VERIFICAR'].includes(a.estado));
@@ -4673,14 +4681,28 @@
       const op = (STATE.bootstrap.operaciones || []).find(x => x.operacion_id === m.operacion_id);
       let today = '';
       try { today = new Intl.DateTimeFormat('en-CA', { timeZone: op && op.zona_horaria || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); } catch (_) {}
+      html += '<details class="onboarding-secondary-actions"><summary>Otras acciones de ingreso</summary>';
       if (m.fecha_efectiva && today && today >= m.fecha_efectiva && estado === 'PENDIENTE') html += '<button class="btn btn-small btn-secondary" data-arrival-no-show>Registrar que no se presentó</button>';
       if (estado === 'NO_SE_PRESENTO') html += '<p>Se puede reprogramar un nuevo intento o iniciar la cancelación.</p>';
       html += '<div class="form-grid"><div class="field"><label>Nueva fecha de ingreso</label><input type="date" id="arrivalRescheduleDateV19"></div><div class="field"><label>Motivo breve (opcional)</label><input id="arrivalRescheduleReasonV19" maxlength="200"></div><div class="field"><button class="btn btn-small btn-secondary" data-arrival-reschedule>Cambiar fecha</button></div></div>';
-      html += '<details><summary>Cancelar onboarding</summary><div class="form-grid"><div class="field"><label>Motivo</label><select id="cancelReasonV19"><option value="">Seleccionar…</option><option value="DESISTIMIENTO_PERSONA">Desistimiento de la persona</option><option value="DECISION_EMPRESA">Decisión de la empresa</option><option value="NO_SE_PRESENTO">No se presentó</option><option value="OTRO">Otro</option></select></div><div class="field"><label>Detalle breve opcional</label><input id="cancelDetailV19" maxlength="200"></div><button class="btn btn-danger" data-arrival-cancel>Solicitar cancelación</button></div></details>';
+      html += '<details><summary>Cancelar onboarding</summary><div class="form-grid"><div class="field"><label>Motivo</label><select id="cancelReasonV19"><option value="">Seleccionar…</option><option value="DESISTIMIENTO_PERSONA">Desistimiento de la persona</option><option value="DECISION_EMPRESA">Decisión de la empresa</option><option value="NO_SE_PRESENTO">No se presentó</option><option value="OTRO">Otro</option></select></div><div class="field"><label>Detalle breve opcional</label><input id="cancelDetailV19" maxlength="200"></div><button class="btn btn-danger" data-arrival-cancel>Solicitar cancelación</button></div></details></details>';
     } else if (estado !== 'CONFIRMADO') {
       html += '<small>La fecha programada no confirma por sí sola la incorporación. RR. HH. debe registrar el resultado.</small>';
     }
     return html + '</section>';
+  }
+
+  function onboardingPreparationV19_(detail) {
+    const tasks = detail.tareas || [];
+    const pendingTasks = tasks.filter(task => task.obligatoria === true && !isResolved(task.estado)).length;
+    const movementId = detail.movimiento.movimiento_id;
+    const accesses = (detail.accesos || []).filter(access => !access.movimiento_alta_id || access.movimiento_alta_id === movementId);
+    const enabledAccesses = accesses.filter(access => access.estado === 'HABILITADO').length;
+    const equipment = detail.equipo || {};
+    const equipmentLabel = equipment.ambigua ? 'asignación ambigua' : equipment.completo ? 'asignado' :
+      equipment.identificador_pendiente ? 'falta el identificador' : equipment.asignado ? 'asignación incompleta' :
+        tasks.some(task => ['ON-011', 'ON-012'].includes(task.codigo_catalogo) && !isResolved(task.estado)) ? 'pendiente' : 'no requerido';
+    return { pendingTasks, enabledAccesses, totalAccesses: accesses.length, equipmentLabel };
   }
 
 
@@ -8299,6 +8321,11 @@
   async function confirmArrivalV19(button) {
     const fecha = document.getElementById('arrivalDateV19').value;
     if (!fecha) return toast('Seleccioná la fecha real de incorporación.', true);
+    const preparation = onboardingPreparationV19_(STATE.detalle);
+    const pendingMessage = preparation.pendingTasks > 0
+      ? '\n\nPreparación pendiente: ' + preparation.pendingTasks + ' tareas obligatorias; ' + preparation.enabledAccesses + ' de ' + preparation.totalAccesses + ' accesos habilitados; equipo: ' + preparation.equipmentLabel + '. El onboarding seguirá abierto y podrás continuar después de confirmar.'
+      : '\n\nLa preparación obligatoria está resuelta. La confirmación no modificará el estado de las tareas.';
+    if (!confirm('¿Confirmar que la incorporación ocurrió el ' + fecha + '?' + pendingMessage)) return;
     await runLifecycleActionV19(button, 'apiWebConfirmarIngresoV19', { fecha_real: fecha }, 'Confirmando…', 'Incorporación confirmada.', detail =>
       detail.movimiento.estado_incorporacion === 'CONFIRMADO' && detail.movimiento.fecha_incorporacion_real === fecha
     );
