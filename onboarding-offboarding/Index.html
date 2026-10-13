@@ -4625,14 +4625,27 @@
     const job = (STATE.bootstrap.puestos || []).find(item => item.codigo === movement.puesto_id);
     const department = (STATE.bootstrap.departamentos || []).find(item => item.codigo === movement.departamento_id);
     const position = [job && job.nombre, department && department.nombre].filter(Boolean).join(' · ');
+    const historyItem = ((STATE.history && STATE.history.items) || []).find(item => item.movimiento_id === movement.movimiento_id);
+    const closedAt = movement.cerrado_at || (historyItem && historyItem.cerrado_at) || '';
+    const cancelled = movement.estado === 'CANCELADO';
+    const title = onboarding
+      ? (cancelled ? 'Onboarding cancelado' : 'Ingreso completado')
+      : (cancelled ? 'Baja cancelada' : 'Baja completada');
     const effective = onboarding ? movement.fecha_efectiva : (movement.fecha_salida || movement.fecha_efectiva);
+    const incorporationResult = movement.estado_incorporacion === 'CONFIRMADO'
+      ? 'Incorporación confirmada'
+      : movement.estado_incorporacion === 'NO_SE_PRESENTO'
+        ? 'No se presentó'
+        : 'Pendiente de confirmación';
     return '<section class="info-panel" aria-label="Movimiento en consulta">' +
-      '<strong>' + (movement.estado === 'CANCELADO' ? (onboarding ? 'Onboarding cancelado' : 'Offboarding cancelado') : onboarding ? 'Ingreso completado' : 'Baja completada') + '</strong>' +
-      '<div class="detail-summary">' + detailBox('Resultado', movement.estado === 'CANCELADO' ? 'CANCELADO' : 'COMPLETADO') +
-      detailBox(onboarding ? 'Fecha programada' : 'Fecha efectiva', formatDate(effective)) +
+      '<strong>' + title + '</strong>' +
+      '<div class="detail-summary">' + detailBox('Resultado', title) +
+      detailBox(onboarding ? 'Fecha programada de ingreso' : 'Fecha efectiva de baja', formatDate(effective)) +
+      (onboarding && !cancelled ? detailBox('Resultado de incorporación', incorporationResult) : '') +
       (onboarding && movement.fecha_incorporacion_real ? detailBox('Fecha real de incorporación', formatDate(movement.fecha_incorporacion_real)) : '') +
+      detailBox('Fecha de cierre', closedAt || '—') +
       (position ? detailBox('Puesto', position) : '') + '</div>' +
-      (movement.estado === 'CANCELADO' ? '<p>Motivo: ' + esc(movement.motivo_cancelacion || '—') + (movement.detalle_cancelacion ? ' · ' + esc(movement.detalle_cancelacion) : '') + '</p>' : '') +
+      (cancelled ? '<p>Motivo: ' + esc(movement.motivo_cancelacion || '—') + (movement.detalle_cancelacion ? ' · ' + esc(movement.detalle_cancelacion) : '') + '</p>' : '') +
       '<small>Modo consulta. Este movimiento no admite cambios.</small></section>';
   }
 

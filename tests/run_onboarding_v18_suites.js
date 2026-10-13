@@ -756,9 +756,16 @@ async function testActualHistoryFrontend() {
   if (calls.length !== 2 || calls[1].filters.q !== 'Ada' || calls[1].filters.tipo !== 'ONBOARDING' || calls[1].filters.resultado !== 'COMPLETADO' || calls[1].filters.page !== 1) throw new Error('History search/filter controls must reset paging and pass filters.');
   await historyContext.loadHistoryV19_(2);
   if (calls[2].filters.page !== 2 || !nodes.historyMovements.innerHTML.includes('data-open-movement="M-H"')) throw new Error('History pagination must request the selected server-side page.');
-  for (const terminal of ['COMPLETADO', 'CANCELADO']) {
-    const detail = { movimiento: { movimiento_id: 'M-H', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', operacion_id: 'SV-SS', puesto_id: 'DEV', estado: terminal,
-      estado_etiqueta: terminal, fecha_efectiva: '2026-10-12', fecha_incorporacion_real: '2026-10-12', motivo_cancelacion: 'DECISION_EMPRESA', observaciones: '' },
+  const terminalCases = [
+    { tipo: 'ONBOARDING', estado: 'COMPLETADO', incorporacion: 'CONFIRMADO', real: '2026-10-13', title: 'Ingreso completado', result: 'Incorporación confirmada', scheduledLabel: 'Fecha programada de ingreso' },
+    { tipo: 'OFFBOARDING', estado: 'COMPLETADO', title: 'Baja completada', result: 'Baja completada', scheduledLabel: 'Fecha efectiva de baja' },
+    { tipo: 'ONBOARDING', estado: 'CANCELADO', incorporacion: 'PENDIENTE', title: 'Onboarding cancelado', result: 'Onboarding cancelado', scheduledLabel: 'Fecha programada de ingreso' },
+    { tipo: 'OFFBOARDING', estado: 'CANCELADO', title: 'Baja cancelada', result: 'Baja cancelada', scheduledLabel: 'Fecha efectiva de baja' },
+    { tipo: 'ONBOARDING', estado: 'COMPLETADO', incorporacion: 'PENDIENTE', title: 'Ingreso completado', result: 'Pendiente de confirmación', scheduledLabel: 'Fecha programada de ingreso' }
+  ];
+  for (const testCase of terminalCases) {
+    const detail = { movimiento: { movimiento_id: 'M-H', codigo: testCase.tipo === 'ONBOARDING' ? 'ONB-2026-0001' : 'OFF-2026-0001', tipo: testCase.tipo, operacion_id: 'SV-SS', puesto_id: 'DEV', estado: testCase.estado,
+      estado_etiqueta: testCase.estado, estado_incorporacion: testCase.incorporacion, fecha_efectiva: '2026-10-12', fecha_salida: '2026-10-14', fecha_incorporacion_real: testCase.real || '', motivo_cancelacion: 'DECISION_EMPRESA', observaciones: '' },
       persona: { nombre_completo: 'Ada Prueba' }, resumen: { progreso: 100, pendientes_obligatorias: 0 }, tareas: [{ tarea_id: 'T1', estado: 'COMPLETADA', codigo_catalogo: 'ON-012', responsable_email: 'hr@example.test', descripcion: 'Identificador' }],
       accesos: [{ sistema_id: 'SYS1', estado: 'REVOCADO' }], activos: [{ tipo_activo: 'LAPTOP', identificador: 'EQ-1', estado: 'DEVUELTO' }] };
     historyContext.STATE.detalle = detail;
@@ -769,7 +776,15 @@ async function testActualHistoryFrontend() {
     if (/data-arrival-|data-save-ticket|data-activate-tech/.test(summary) || /data-batch-|data-revoke-|data-register-equipment|data-cancel-/.test(resources) || /data-add-observation|data-toggle-manual-task/.test(notes) || /data-task-id|data-workflow-go/.test(task)) {
       throw new Error('Terminal movement detail must render all tabs in consultation mode without mutation controls.');
     }
-    if (!summary.includes('Modo consulta') || !summary.includes(terminal) || !resources.includes('REVOCADO') || !notes.includes('Observaciones')) throw new Error('Terminal detail must retain the historical result and read-only information.');
+    if (!summary.includes('Modo consulta') || !summary.includes(testCase.title) || !summary.includes(testCase.result) ||
+        !summary.includes(testCase.scheduledLabel) || !summary.includes('Fecha de cierre:2026-10-12 12:00') ||
+        (testCase.tipo === 'ONBOARDING' && summary.includes('Fecha efectiva de baja')) ||
+        (testCase.tipo === 'OFFBOARDING' && summary.includes('Fecha programada de ingreso')) ||
+        (testCase.real ? !summary.includes('Fecha real de incorporación:2026-10-13') : summary.includes('Fecha real de incorporación')) ||
+        (testCase.tipo === 'ONBOARDING' && testCase.incorporacion !== 'CONFIRMADO' && summary.includes('Incorporación confirmada')) ||
+        !resources.includes('REVOCADO') || !notes.includes('Observaciones')) {
+      throw new Error('Terminal summary labels/dates or read-only data are incorrect for ' + testCase.tipo + ' / ' + testCase.estado + ' / ' + testCase.incorporacion);
+    }
   }
   console.log('PASS actual history view lazy load, searchable filters, authorized operation choices, and server pagination');
   console.log('PASS terminal detail summary, tasks, resources, and observations render without mutation controls');
