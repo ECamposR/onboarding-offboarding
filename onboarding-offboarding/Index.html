@@ -2207,7 +2207,7 @@
             </div>
           </details>
         </div>
-        <div id="historyMovements" class="grid dashboard-movements"></div>
+        <div id="historyMovements" class="grid dashboard-movements" aria-live="polite"></div>
         <div class="history-pagination"><button type="button" class="btn btn-small btn-secondary" data-history-page="prev">Anterior</button><span id="historyPageLabel">Página 0 de 0</span><button type="button" class="btn btn-small btn-secondary" data-history-page="next">Siguiente</button></div>
       </div>
 
@@ -2268,6 +2268,10 @@
     history: { items: [], total: 0, page: 1, page_size: 25, total_pages: 0 },
 
     historyLoaded: false,
+
+    historyCache: Object.create(null),
+
+    historyCacheGeneration: 0,
 
     historyFilters: { q: '', tipo: '', resultado: '', operacion_id: '', desde: '', hasta: '' },
 
@@ -3993,6 +3997,10 @@
 
   async function refreshDashboard() {
 
+    const reloadHistory = STATE.dashboardView === 'HISTORY' && STATE.historyLoaded;
+    const historyPage = STATE.history && STATE.history.page || 1;
+    invalidateHistoryCacheV19_();
+
     const data =
       await server(
         'apiWebDashboard'
@@ -4013,7 +4021,7 @@
 
     renderDashboard();
 
-    if (STATE.dashboardView === 'HISTORY' && STATE.historyLoaded) await loadHistoryV19_(STATE.history.page || 1);
+    if (reloadHistory) await loadHistoryV19_(historyPage);
 
   }
 
@@ -4068,37 +4076,91 @@
   }
 
 
-  async function loadHistoryV19_(pageNumber) {
+  function historyNowV19_() {
+    return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  }
+
+
+  function historyCacheKeyV19_(filters, pageNumber) {
+    const f = filters || {};
+    return JSON.stringify([f.q || '', f.tipo || '', f.resultado || '', f.operacion_id || '', f.desde || '', f.hasta || '', Number(pageNumber) || 1, 25]);
+  }
+
+
+  function invalidateHistoryCacheV19_() {
+    STATE.historyCache = Object.create(null);
+    STATE.historyCacheGeneration = (STATE.historyCacheGeneration || 0) + 1;
+    STATE.historyLoaded = false;
+  }
+
+
+  async function loadHistoryV19_(pageNumber, interactionAt) {
     const root = document.getElementById('historyMovements');
-    root.innerHTML = '<div class="empty dashboard-empty">Cargando historial…</div>';
-    try {
-      const response = await server('apiWebListarHistorialMovimientosV19', {
-        ...STATE.historyFilters,
-        page: pageNumber || 1,
-        page_size: 25
-      });
-      if (!response || !Array.isArray(response.items) || typeof response.total !== 'number') throw new Error('La respuesta del historial está incompleta.');
-      STATE.history = response;
+    const page = pageNumber || 1;
+    const key = historyCacheKeyV19_(STATE.historyFilters, page);
+    const clickAt = interactionAt == null ? historyNowV19_() : interactionAt;
+    STATE.historyCache = STATE.historyCache || Object.create(null);
+    const generation = STATE.historyCacheGeneration || 0;
+    if (Object.prototype.hasOwnProperty.call(STATE.historyCache, key)) {
+      const renderStart = historyNowV19_();
+      STATE.history = STATE.historyCache[key];
       STATE.historyLoaded = true;
       renderHistoryV19_();
+      if (root && root.removeAttribute) root.removeAttribute('aria-busy');
+      console.debug('HISTORIAL_V19_TIMING', JSON.stringify({ cache: true, click_to_render_ms: Math.round(historyNowV19_() - clickAt), client_render_ms: Math.round(historyNowV19_() - renderStart) }));
+      return;
+    }
+    const indicatorStart = historyNowV19_();
+    STATE.historyLoaded = false;
+    root.innerHTML = '<div class="empty dashboard-empty">Cargando historial…</div>';
+    if (root.setAttribute) root.setAttribute('aria-busy', 'true');
+    document.getElementById('historyTotal').textContent = 'Cargando…';
+    if (typeof requestAnimationFrame === 'function') await new Promise(resolve => requestAnimationFrame(resolve));
+    const indicatorAt = historyNowV19_();
+    const indicatorUpdateMs = indicatorAt - indicatorStart;
+    const clickToIndicatorMs = indicatorAt - clickAt;
+    try {
+      const rpcStart = historyNowV19_();
+      const response = await server('apiWebListarHistorialMovimientosV19', {
+        ...STATE.historyFilters,
+        page,
+        page_size: 25
+      });
+      const rpcMs = historyNowV19_() - rpcStart;
+      if (!response || !Array.isArray(response.items) || typeof response.total !== 'number') throw new Error('La respuesta del historial está incompleta.');
+      if (generation !== (STATE.historyCacheGeneration || 0)) return;
+      STATE.historyCache[key] = response;
+      if (key === historyCacheKeyV19_(STATE.historyFilters, page) && STATE.dashboardView === 'HISTORY') {
+        const renderStart = historyNowV19_();
+        STATE.history = response;
+        STATE.historyLoaded = true;
+        renderHistoryV19_();
+        if (root && root.removeAttribute) root.removeAttribute('aria-busy');
+        console.debug('HISTORIAL_V19_TIMING', JSON.stringify({ cache: false, click_to_indicator_ms: Math.round(clickToIndicatorMs), indicator_update_ms: Math.round(indicatorUpdateMs), rpc_ms: Math.round(rpcMs), client_render_ms: Math.round(historyNowV19_() - renderStart), click_to_render_ms: Math.round(historyNowV19_() - clickAt) }));
+      }
     } catch (error) {
-      root.innerHTML = '<div class="empty dashboard-empty">No se pudo cargar el historial.</div>';
-      toast(error.message, true);
+      if (generation === (STATE.historyCacheGeneration || 0) && key === historyCacheKeyV19_(STATE.historyFilters, page) && STATE.dashboardView === 'HISTORY') {
+        root.innerHTML = '<div class="empty dashboard-empty">No se pudo cargar el historial.</div>';
+        if (root && root.removeAttribute) root.removeAttribute('aria-busy');
+        toast(error.message, true);
+      }
     }
   }
 
 
   async function setMovementViewV19_(view) {
+    const interactionAt = historyNowV19_();
     STATE.dashboardView = view === 'HISTORY' ? 'HISTORY' : 'ACTIVE';
     renderMovementViewStateV19_();
     if (STATE.dashboardView === 'HISTORY') {
       populateHistoryOperationsV19_();
-      if (!STATE.historyLoaded) await loadHistoryV19_(1);
+      if (!STATE.historyLoaded) await loadHistoryV19_(1, interactionAt);
     }
   }
 
 
   function applyHistoryFiltersV19_() {
+    const interactionAt = historyNowV19_();
     STATE.historyFilters = {
       q: document.getElementById('historySearch').value.trim(),
       tipo: document.getElementById('historyType').value,
@@ -4107,8 +4169,7 @@
       desde: document.getElementById('historyFrom').value,
       hasta: document.getElementById('historyTo').value
     };
-    STATE.historyLoaded = false;
-    loadHistoryV19_(1);
+    loadHistoryV19_(1, interactionAt);
   }
 
 
@@ -4310,6 +4371,8 @@
 
 
   function renderDetail() {
+
+    if (STATE.dashboardDirty) invalidateHistoryCacheV19_();
 
     const detail =
       STATE.detalle;
@@ -9548,7 +9611,7 @@
   document.querySelectorAll('[data-history-page]').forEach(button => {
     button.addEventListener('click', () => {
       const nextPage = STATE.history.page + (button.dataset.historyPage === 'next' ? 1 : -1);
-      if (nextPage >= 1 && nextPage <= STATE.history.total_pages) loadHistoryV19_(nextPage);
+      if (nextPage >= 1 && nextPage <= STATE.history.total_pages) loadHistoryV19_(nextPage, historyNowV19_());
     });
   });
 

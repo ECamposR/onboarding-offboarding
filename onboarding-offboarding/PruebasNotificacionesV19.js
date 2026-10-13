@@ -67,6 +67,9 @@ function pruebaNotificacionesV19Pura() {
   invalid(() => notificacionV19CrearEvento_(ctx, { ...evento, evento_codigo: 'COMPLETADO', dedupe_key: 'BAD' }));
   invalid(() => notificacionV19CrearEvento_(ctx, { ...evento, evento_codigo: 'FECHA_EFECTIVA_CAMBIADA', dedupe_key: 'BAD2', datos_json: { fecha_anterior: '2026-01-01', fecha_nueva: '2026-01-02', extra: true } }));
   invalid(() => notificacionV19CrearEvento_(ctx, { ...evento, evento_codigo: 'FECHA_EFECTIVA_CAMBIADA', dedupe_key: 'BAD3', datos_json: { fecha_anterior: 'not-a-date', fecha_nueva: '2026-01-02' } }));
+  const arrivalPayload = notificacionV19ValidarEvento_(ctx, { ...evento, evento_codigo: 'INGRESO_CONFIRMADO', dedupe_key: 'INGRESO_CONFIRMADO:M1', datos_json: { fecha_programada: '2026-10-12', fecha_real: '2026-10-12', obligatorias_pendientes_count: 12, accesos_habilitados_count: 1, accesos_total_count: 5, equipo_estado: 'ASIGNADO' } });
+  afirmar(JSON.parse(arrivalPayload.datos_json).obligatorias_pendientes_count === 12, 'evento de ingreso admite resumen de preparación con conteos validados');
+  invalid(() => notificacionV19ValidarEvento_(ctx, { ...evento, evento_codigo: 'INGRESO_CONFIRMADO', dedupe_key: 'INGRESO_CONFIRMADO:BAD', datos_json: { fecha_programada: '2026-10-12', fecha_real: '2026-10-12', obligatorias_pendientes_count: -1 } }));
   const diag = diagnosticarNotificacionesV19_(ctx);
   afirmar(diag.configuracion.activas === false && diag.configuracion.modo === 'PRUEBA' && diag.reglas.invalidas >= 1 && diag.miembros.invalidos === 1, 'diagnóstico');
   pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid);

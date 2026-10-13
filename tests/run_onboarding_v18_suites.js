@@ -552,7 +552,7 @@ async function testActualMovementDetailRender() {
     'onboardingGuideV18_', 'renderWorkflowGuideV18_', 'renderOnboardingLifecycleV19_', 'responsibilityBox',
     'isMovementTerminalV19_', 'renderTerminalSummaryV19_',
     'showModal', 'closeModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
-    'renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'handleOpenMovementClickV19_',
+    'renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'historyNowV19_', 'historyCacheKeyV19_', 'invalidateHistoryCacheV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'handleOpenMovementClickV19_',
     'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19', 'onboardingPreparationV19_', 'isResolved']) {
     vm.runInContext(extractInlineFunction(name), detailContext);
   }
@@ -654,6 +654,13 @@ async function testActualMovementDetailRender() {
   await detailContext.confirmArrivalV19(button());
   if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || detailContext.STATE.detalle.persona.estado_laboral !== 'ACTIVO' || detailContext.STATE.detalle.movimiento.fecha_incorporacion_real !== '2026-10-12' || !detailContext.STATE.dashboardDirty || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
     throw new Error('Successful confirmation response must update the detail and display success');
+  }
+  const postIngresoDetail = fixture('POST_INGRESO', 'CONFIRMADO', 'pending-task');
+  postIngresoDetail.tareas = Array.from({ length: 12 }, (_, index) => ({ tarea_id: 'POST-' + index, codigo_catalogo: 'ON-' + index, obligatoria: true, estado: 'PENDIENTE' }));
+  postIngresoDetail.accesos = Array.from({ length: 5 }, (_, index) => ({ acceso_id: 'POST-A-' + index, movimiento_alta_id: 'M-DETAIL', estado: index === 0 ? 'HABILITADO' : 'RECIBIDO' }));
+  const postSummary = detailContext.renderSummaryTab(postIngresoDetail);
+  if (!postSummary.includes('12 tareas obligatorias pendientes') || !postSummary.includes('1 de 5') || !postSummary.includes('El onboarding sigue abierto') || postSummary.includes('data-arrival-confirm')) {
+    throw new Error('After confirmation with pending work, the summary must highlight remaining work and must not ask RRHH to confirm again.');
   }
   if (!confirmationPrompts.at(-1).includes('12 tareas obligatorias') || !confirmationPrompts.at(-1).includes('1 de 5 accesos habilitados') || (ui.modal.match(/data-arrival-confirm/g) || []).length > 1) {
     throw new Error('Confirmation must disclose pending preparation before proceeding and render a single primary confirmation action.');
@@ -762,7 +769,7 @@ async function testActualHistoryFrontend() {
   const calls = [];
   const nodes = {};
   const button = () => ({ disabled: false });
-  nodes.historyMovements = { innerHTML: '' };
+  nodes.historyMovements = { innerHTML: '', attributes: {}, setAttribute(key, value) { this.attributes[key] = value; }, removeAttribute(key) { delete this.attributes[key]; } };
   nodes.activeMovementsView = { hidden: false };
   nodes.historyMovementsView = { hidden: true };
   nodes.historyTotal = { textContent: '' };
@@ -775,30 +782,64 @@ async function testActualHistoryFrontend() {
   nodes.historyTo = { value: '' };
   const prev = button(); const next = button();
   const tabs = [{ dataset: { movementView: 'ACTIVE' }, setAttribute(key, value) { this[key] = value; } }, { dataset: { movementView: 'HISTORY' }, setAttribute(key, value) { this[key] = value; } }];
+  let deferredHistoryResolve;
+  let historyDeferred = false;
+  let historyFailure = false;
+  const historyToasts = [];
+  const timingLogs = [];
   const historyContext = vm.createContext({
-    STATE: { dashboardView: 'ACTIVE', history: { items: [], total: 0, page: 1, total_pages: 0 }, historyLoaded: false,
+    STATE: { dashboardView: 'ACTIVE', history: { items: [], total: 0, page: 1, total_pages: 0 }, historyLoaded: false, historyCache: Object.create(null), dashboard: {}, personasActivas: [],
       historyFilters: { q: '', tipo: '', resultado: '', operacion_id: '', desde: '', hasta: '' },
       detalle: null,
       bootstrap: { operaciones: [{ operacion_id: 'SV-SS', nombre: 'San Salvador' }], puestos: [{ codigo: 'DEV', nombre: 'Desarrolladora' }], departamentos: [] } },
     document: { getElementById: id => nodes[id], querySelector: selector => selector.includes('prev') ? prev : next,
       querySelectorAll: selector => selector === '[data-movement-view]' ? tabs : [] },
-    server: async (endpoint, filters) => { calls.push({ endpoint, filters }); return { ok: true, items: [{ movimiento_id: 'M-H', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', estado: 'COMPLETADO', persona: 'Ada Prueba', operacion: 'San Salvador', puesto_id: 'DEV', fecha_efectiva: '2026-10-12', fecha_incorporacion_real: '2026-10-12', cerrado_at: '2026-10-12 12:00' }], total: 51, page: filters.page, page_size: 25, total_pages: 3, has_next: filters.page < 3, has_previous: filters.page > 1 }; },
+    toast: (message, isError) => historyToasts.push({ message, isError }),
+    server: async (endpoint, filters) => {
+      if (endpoint === 'apiWebDashboard') return { dashboard: {}, personas_activas: [] };
+      calls.push({ endpoint, filters });
+      if (historyFailure) throw new Error('fallo de lectura simulado');
+      if (historyDeferred) { historyDeferred = false; return new Promise(resolve => { deferredHistoryResolve = () => resolve({ ok: true, items: [{ movimiento_id: 'M-H', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', estado: 'COMPLETADO', persona: 'Ada Prueba', operacion: 'San Salvador', puesto_id: 'DEV', fecha_efectiva: '2026-10-12', fecha_incorporacion_real: '2026-10-12', cerrado_at: '2026-10-12 12:00' }], total: 51, page: filters.page, page_size: 25, total_pages: 3, has_next: filters.page < 3, has_previous: filters.page > 1 }); }); }
+      return { ok: true, items: [{ movimiento_id: 'M-H', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', estado: 'COMPLETADO', persona: 'Ada Prueba', operacion: 'San Salvador', puesto_id: 'DEV', fecha_efectiva: '2026-10-12', fecha_incorporacion_real: '2026-10-12', cerrado_at: '2026-10-12 12:00' }], total: 51, page: filters.page, page_size: 25, total_pages: 3, has_next: filters.page < 3, has_previous: filters.page > 1 };
+    },
     esc: value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
     formatDate: value => value || '—', detailBox: (label, value) => '<div>' + label + ':' + value + '</div>',
     systemById: id => ({ nombre: 'Sistema ' + id }), observationHistoryV18_: () => [], observationDateLabelV18_: () => '',
-    currentUserEmail: () => 'hr@example.test', isAdmin: () => true, structuredTaskType: () => '',
-    confirm: () => true,
-    isResolved: state => ['COMPLETADA', 'NO_APLICA'].includes(state), statusBadge: state => '<span>' + state + '</span>', console
+    currentUserEmail: () => 'hr@example.test', isAdmin: () => true, structuredTaskType: () => '', renderDashboard: () => {},
+    isResolved: state => ['COMPLETADA', 'NO_APLICA'].includes(state), statusBadge: state => '<span>' + state + '</span>', console: { debug: (...args) => timingLogs.push(args) }
   });
-  for (const name of ['renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'applyHistoryFiltersV19_',
+  for (const name of ['renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'historyNowV19_', 'historyCacheKeyV19_', 'invalidateHistoryCacheV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'applyHistoryFiltersV19_', 'refreshDashboard',
     'isMovementTerminalV19_', 'renderTerminalSummaryV19_', 'renderTerminalResourcesV19_', 'renderSummaryTab', 'renderResourcesTab', 'renderNotesTab', 'renderTask', 'onboardingPreparationV19_']) vm.runInContext(extractInlineFunction(name), historyContext);
   await historyContext.setMovementViewV19_('HISTORY');
   if (calls.length !== 1 || calls[0].endpoint !== 'apiWebListarHistorialMovimientosV19' || !nodes.historyMovements.innerHTML.includes('data-open-movement="M-H"') || !nodes.historyMovements.innerHTML.includes('Completado') || !nodes.historyMovements.innerHTML.includes('Desarrolladora') || nodes.historyTotal.textContent !== '51 movimientos') throw new Error('History view must lazily request and render terminal movement cards.');
+  await historyContext.setMovementViewV19_('ACTIVE');
+  await historyContext.setMovementViewV19_('HISTORY');
+  if (calls.length !== 1) throw new Error('Returning to the same history page must use the in-memory session cache.');
   nodes.historyType.value = 'ONBOARDING'; nodes.historyResult.value = 'COMPLETADO';
   await historyContext.applyHistoryFiltersV19_();
   if (calls.length !== 2 || calls[1].filters.q !== 'Ada' || calls[1].filters.tipo !== 'ONBOARDING' || calls[1].filters.resultado !== 'COMPLETADO' || calls[1].filters.page !== 1) throw new Error('History search/filter controls must reset paging and pass filters.');
   await historyContext.loadHistoryV19_(2);
   if (calls[2].filters.page !== 2 || !nodes.historyMovements.innerHTML.includes('data-open-movement="M-H"')) throw new Error('History pagination must request the selected server-side page.');
+  await historyContext.loadHistoryV19_(1);
+  await historyContext.loadHistoryV19_(2);
+  if (calls.length !== 3) throw new Error('Previously queried filtered pages must be reused without another RPC.');
+  historyContext.STATE.dashboardView = 'HISTORY';
+  await historyContext.refreshDashboard();
+  if (calls.length !== 4 || Object.keys(historyContext.STATE.historyCache).length !== 1 || historyContext.STATE.historyLoaded !== true) throw new Error('Refreshing after a mutation must invalidate cached pages and reload the current history page.');
+  historyContext.invalidateHistoryCacheV19_();
+  historyContext.STATE.historyFilters = { q: '', tipo: '', resultado: '', operacion_id: '', desde: '', hasta: '' };
+  historyContext.STATE.dashboardView = 'HISTORY';
+  historyDeferred = true;
+  let pendingLoad = historyContext.loadHistoryV19_(1);
+  if (!nodes.historyMovements.innerHTML.includes('Cargando historial') || nodes.historyMovements.attributes['aria-busy'] !== 'true' || nodes.historyTotal.textContent !== 'Cargando…') throw new Error('History must show its loading state immediately while the RPC is pending.');
+  deferredHistoryResolve(); await pendingLoad;
+  if (nodes.historyMovements.attributes['aria-busy'] || !nodes.historyMovements.innerHTML.includes('M-H')) throw new Error('A delayed history response must clear busy state and render the page.');
+  historyContext.invalidateHistoryCacheV19_(); historyFailure = true;
+  await historyContext.loadHistoryV19_(1);
+  if (nodes.historyMovements.attributes['aria-busy'] || !nodes.historyMovements.innerHTML.includes('No se pudo cargar') || !historyToasts.some(item => item.isError && item.message === 'fallo de lectura simulado')) throw new Error('A failed history read must clear busy state and show a recoverable error.');
+  historyFailure = false;
+  if (!timingLogs.some(args => args[0] === 'HISTORIAL_V19_TIMING' && args[1].includes('rpc_ms') && args[1].includes('click_to_indicator_ms')) || !timingLogs.some(args => args[1].includes('"cache":true'))) throw new Error('History timing must separate client indicator, RPC round trip, render, and cache hits.');
+  console.log('PASS history cache reuse by filter/page, mutation invalidation, immediate loading state, latency logging, and RPC error recovery');
   const rpcDate = value => vm.runInContext('new Date(' + JSON.stringify(value) + ')', context);
   const terminalCases = [
     { tipo: 'ONBOARDING', estado: 'COMPLETADO', incorporacion: 'CONFIRMADO', real: '2026-10-13', title: 'Incorporación confirmada', result: 'Incorporación confirmada', scheduledLabel: 'Fecha programada de ingreso' },

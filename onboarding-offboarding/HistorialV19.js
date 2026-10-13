@@ -70,24 +70,27 @@ function webHistorialMovimientosContextoV19_(ctx, perfil, filtros) {
     personaMap.set(persona.persona_id, persona);
   });
 
-  const filtrados = movimientos.filter(m => {
-    if (!movEstadoTerminalV18_(m.estado)) return false;
-    if (!operacionesPorId.has(String(m.operacion_id))) return false;
-    if (solicitada && m.operacion_id !== solicitada) return false;
-    if (tipo && m.tipo !== tipo) return false;
-    if (resultado && m.estado !== resultado) return false;
-    const cierre = webHistorialFechaV19_(m.cerrado_at, operacionesPorId.get(String(m.operacion_id)));
-    if (desde && (!cierre || cierre < desde)) return false;
-    if (hasta && (!cierre || cierre > hasta)) return false;
-    const persona = personaMap.get(m.persona_id);
-    if (!persona) return false;
-    if (q && !(String(persona.nombre_completo || '').toLocaleLowerCase().includes(q) || String(m.codigo || '').toLocaleLowerCase().includes(q))) return false;
-    return true;
-  });
-
-  filtrados.sort((a, b) => webHistorialMovimientoCierreV19_(b.cerrado_at) - webHistorialMovimientoCierreV19_(a.cerrado_at) || String(b.codigo || '').localeCompare(String(a.codigo || '')));
+  const filtrados = perfV18Fase_('historial_filtro_y_ordenamiento', () => {
+    const filas = movimientos.filter(m => {
+      if (!movEstadoTerminalV18_(m.estado)) return false;
+      if (!operacionesPorId.has(String(m.operacion_id))) return false;
+      if (solicitada && m.operacion_id !== solicitada) return false;
+      if (tipo && m.tipo !== tipo) return false;
+      if (resultado && m.estado !== resultado) return false;
+      const cierre = webHistorialFechaV19_(m.cerrado_at, operacionesPorId.get(String(m.operacion_id)));
+      if (desde && (!cierre || cierre < desde)) return false;
+      if (hasta && (!cierre || cierre > hasta)) return false;
+      const persona = personaMap.get(m.persona_id);
+      if (!persona) return false;
+      if (q && !(String(persona.nombre_completo || '').toLocaleLowerCase().includes(q) || String(m.codigo || '').toLocaleLowerCase().includes(q))) return false;
+      return true;
+    });
+    filas.sort((a, b) => webHistorialMovimientoCierreV19_(b.cerrado_at) - webHistorialMovimientoCierreV19_(a.cerrado_at) || String(b.codigo || '').localeCompare(String(a.codigo || '')));
+    return filas;
+  }, 'historyFilterMs');
   const total = filtrados.length;
-  const items = filtrados.slice((page - 1) * pageSize, page * pageSize).map(m => {
+  const pagina = perfV18Fase_('historial_paginacion', () => filtrados.slice((page - 1) * pageSize, page * pageSize), 'historyPageMs');
+  const items = perfV18Fase_('historial_construccion_resultado', () => pagina.map(m => {
     const operacion = operacionesPorId.get(String(m.operacion_id));
     const persona = personaMap.get(m.persona_id);
     return {
@@ -108,7 +111,7 @@ function webHistorialMovimientosContextoV19_(ctx, perfil, filtros) {
       motivo_cancelacion: m.estado === 'CANCELADO' ? String(m.motivo_cancelacion || '') : '',
       detalle_cancelacion: m.estado === 'CANCELADO' ? String(m.detalle_cancelacion || '') : ''
     };
-  });
+  }), 'historySerializeMs');
   return { ok: true, items, total, page, page_size: pageSize, total_pages: Math.ceil(total / pageSize), has_next: page * pageSize < total, has_previous: page > 1 };
 }
 
