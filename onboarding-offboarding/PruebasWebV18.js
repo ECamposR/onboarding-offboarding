@@ -1128,6 +1128,11 @@ function pruebaDetalleMovimientoV18Pura() {
   );
 
   webTestAssertV18_(
+    actual.movimiento.tipo === 'ONBOARDING',
+    'El detalle RPC debe incluir el tipo canónico del movimiento para su presentación.'
+  );
+
+  webTestAssertV18_(
     actual.accesos.map(a => a.acceso_id).join(',') === 'A-2,A-1' &&
       actual.activos.map(a => a.asignacion_id).join(',') === 'AS-2,AS-1',
     'Debe conservar el orden físico de accesos y activos.'
@@ -1161,6 +1166,11 @@ function pruebaDetalleMovimientoV18Pura() {
       'OFFBOARDING'
     )),
     'Detalle offboarding debe conservar su respuesta V1.7.3.'
+  );
+
+  webTestAssertV18_(
+    webDetalleMovimientoContextoV18_(ctx, offMovimiento, 'MOV-DETALLE-OFF', detailProfile).movimiento.tipo === 'OFFBOARDING',
+    'El detalle RPC de baja debe conservar OFFBOARDING como tipo canónico.'
   );
 
   const cargas = ctxMetricasV18_(ctx).tables;
@@ -1276,6 +1286,7 @@ function webTestDetalleLegacyV173_(datos, movimientoId, tipo) {
   const movimientoRespuesta = {
     movimiento_id: movimiento.movimiento_id,
     codigo: movimiento.codigo,
+    tipo: movimiento.tipo,
     operacion_id: movimiento.operacion_id,
     departamento_id: movimiento.departamento_id,
     puesto_id: movimiento.puesto_id

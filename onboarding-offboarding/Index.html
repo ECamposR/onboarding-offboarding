@@ -4621,6 +4621,9 @@
 
   function renderTerminalSummaryV19_(detail) {
     const movement = detail.movimiento;
+    if (!['ONBOARDING', 'OFFBOARDING'].includes(movement.tipo)) {
+      return '<section class="info-panel" aria-label="Movimiento en consulta"><strong>No se puede mostrar el resumen</strong><p>El detalle no incluye un tipo de movimiento válido.</p><small>Modo consulta. Este movimiento no admite cambios.</small></section>';
+    }
     const onboarding = movement.tipo === 'ONBOARDING';
     const job = (STATE.bootstrap.puestos || []).find(item => item.codigo === movement.puesto_id);
     const department = (STATE.bootstrap.departamentos || []).find(item => item.codigo === movement.departamento_id);
@@ -4629,7 +4632,7 @@
     const closedAt = movement.cerrado_at || (historyItem && historyItem.cerrado_at) || '';
     const cancelled = movement.estado === 'CANCELADO';
     const title = onboarding
-      ? (cancelled ? 'Onboarding cancelado' : 'Ingreso completado')
+      ? (cancelled ? 'Ingreso cancelado' : movement.estado_incorporacion === 'CONFIRMADO' ? 'Incorporación confirmada' : 'Ingreso completado')
       : (cancelled ? 'Baja cancelada' : 'Baja completada');
     const effective = onboarding ? movement.fecha_efectiva : (movement.fecha_salida || movement.fecha_efectiva);
     const incorporationResult = movement.estado_incorporacion === 'CONFIRMADO'

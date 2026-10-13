@@ -276,11 +276,16 @@ function webDetalleRespuestaDesdeDatosV18_(
   activos,
   tipo
 ) {
-  const esOnboarding = tipo === 'ONBOARDING';
+  if (!['ONBOARDING', 'OFFBOARDING'].includes(movimiento.tipo) || movimiento.tipo !== tipo) {
+    throw new Error('El tipo del movimiento no coincide con el detalle solicitado.');
+  }
+  const tipoCanonico = movimiento.tipo;
+  const esOnboarding = tipoCanonico === 'ONBOARDING';
 
   const datosMovimiento = {
     movimiento_id: movimiento.movimiento_id,
     codigo: movimiento.codigo,
+    tipo: tipoCanonico,
     operacion_id: movimiento.operacion_id,
     departamento_id: movimiento.departamento_id,
     puesto_id: movimiento.puesto_id

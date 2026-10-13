@@ -674,7 +674,30 @@ async function testActualMovementDetailRender() {
   detailContext.STATE.dashboardView = 'ACTIVE';
   detailContext.STATE.historyLoaded = false;
   detailContext.STATE.dashboard.movimientos = [];
-  detailContext.fixture = fixture('COMPLETADO', 'CONFIRMADO', true);
+  const rpcDate = value => vm.runInContext('new Date(' + JSON.stringify(value) + ')', context);
+  const realMovement = {
+    movimiento_id: 'M-DETAIL', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', persona_id: 'P-DETAIL',
+    operacion_id: 'SV-SS', departamento_id: 'D-1', puesto_id: 'DEV', perfil: 'OPERATIVO',
+    fecha_efectiva: rpcDate('2026-10-12T12:00:00Z'), estado: 'COMPLETADO', estado_incorporacion: 'CONFIRMADO',
+    fecha_incorporacion_real: rpcDate('2026-10-12T12:00:00Z'), incorporacion_confirmada_por: 'rrhh@example.test',
+    incorporacion_confirmada_at: rpcDate('2026-10-12T12:00:00Z'), observaciones: ''
+  };
+  const realTasks = Array.from({ length: 15 }, (_, index) => ({
+    tarea_id: 'T-' + index, movimiento_id: 'M-DETAIL', codigo_catalogo: 'ON-' + index,
+    descripcion: 'Tarea ' + index, obligatoria: true, estado: 'COMPLETADA', fecha_limite: rpcDate('2026-10-12T12:00:00Z')
+  }));
+  const realAccesses = Array.from({ length: 5 }, (_, index) => ({
+    acceso_id: 'A-' + index, persona_id: 'P-DETAIL', movimiento_alta_id: 'M-DETAIL',
+    sistema_id: 'SYS-' + index, estado: 'HABILITADO'
+  }));
+  const realAssets = [{ asignacion_id: 'AS-1', persona_id: 'P-DETAIL', tipo_activo: 'LAPTOP', identificador: 'V19-LAP-001',
+    movimiento_alta_id: 'M-DETAIL', estado: 'ASIGNADO' }];
+  detailContext.fixture = JSON.parse(JSON.stringify(context.webDetalleRespuestaDesdeDatosV18_(
+    realMovement,
+    { persona_id: 'P-DETAIL', nombre_completo: 'Test Integral V19', correo_corporativo: '', estado_laboral: 'ACTIVO' },
+    'America/El_Salvador', realTasks, realAccesses, realAssets, 'ONBOARDING'
+  )));
+  if (detailContext.fixture.movimiento.tipo !== 'ONBOARDING') throw new Error('Backend detail RPC contract must return the canonical movement.tipo property.');
   await detailContext.setMovementViewV19_('HISTORY');
   const historyCardMatch = ui.historyNodes.historyMovements.innerHTML.match(/data-open-movement="([^"]+)"/);
   if (!historyCardMatch || detailContext.STATE.dashboard.movimientos.some(item => item.movimiento_id === historyCardMatch[1])) {
@@ -685,6 +708,12 @@ async function testActualMovementDetailRender() {
   const handled = await detailContext.handleOpenMovementClickV19_(clickEvent);
   if (!handled || detailContext.STATE.detalle.movimiento.movimiento_id !== historyCardMatch[1] || !ui.modal.includes('data-detail-tab="summary"') || ui.modal.includes('data-arrival-confirm')) {
     throw new Error('Actual History card click must fetch and render terminal detail in read-only mode by movement ID.');
+  }
+  if (!ui.modal.includes('Incorporación confirmada') || ui.modal.includes('Baja completada') || ui.modal.includes('Fecha efectiva de baja') ||
+      !ui.modal.includes('Fecha programada de ingreso') || !ui.modal.includes('Fecha real de incorporación') ||
+      !ui.modal.includes('Fecha de cierre') || !ui.modal.includes('Modo consulta') ||
+      detailContext.STATE.detalle.tareas.length !== 15 || detailContext.STATE.detalle.accesos.length !== 5 || detailContext.STATE.detalle.activos.length !== 1) {
+    throw new Error('Exact backend-shaped completed onboarding response must render as confirmed entry with its dates and read-only historical data: ' + ui.modal.slice(0, 1800));
   }
   detailContext.STATE.dashboardDirty = false;
   await detailContext.closeModal();
@@ -756,18 +785,35 @@ async function testActualHistoryFrontend() {
   if (calls.length !== 2 || calls[1].filters.q !== 'Ada' || calls[1].filters.tipo !== 'ONBOARDING' || calls[1].filters.resultado !== 'COMPLETADO' || calls[1].filters.page !== 1) throw new Error('History search/filter controls must reset paging and pass filters.');
   await historyContext.loadHistoryV19_(2);
   if (calls[2].filters.page !== 2 || !nodes.historyMovements.innerHTML.includes('data-open-movement="M-H"')) throw new Error('History pagination must request the selected server-side page.');
+  const rpcDate = value => vm.runInContext('new Date(' + JSON.stringify(value) + ')', context);
   const terminalCases = [
-    { tipo: 'ONBOARDING', estado: 'COMPLETADO', incorporacion: 'CONFIRMADO', real: '2026-10-13', title: 'Ingreso completado', result: 'Incorporación confirmada', scheduledLabel: 'Fecha programada de ingreso' },
+    { tipo: 'ONBOARDING', estado: 'COMPLETADO', incorporacion: 'CONFIRMADO', real: '2026-10-13', title: 'Incorporación confirmada', result: 'Incorporación confirmada', scheduledLabel: 'Fecha programada de ingreso' },
     { tipo: 'OFFBOARDING', estado: 'COMPLETADO', title: 'Baja completada', result: 'Baja completada', scheduledLabel: 'Fecha efectiva de baja' },
-    { tipo: 'ONBOARDING', estado: 'CANCELADO', incorporacion: 'PENDIENTE', title: 'Onboarding cancelado', result: 'Onboarding cancelado', scheduledLabel: 'Fecha programada de ingreso' },
+    { tipo: 'ONBOARDING', estado: 'CANCELADO', incorporacion: 'PENDIENTE', title: 'Ingreso cancelado', result: 'Ingreso cancelado', scheduledLabel: 'Fecha programada de ingreso' },
     { tipo: 'OFFBOARDING', estado: 'CANCELADO', title: 'Baja cancelada', result: 'Baja cancelada', scheduledLabel: 'Fecha efectiva de baja' },
-    { tipo: 'ONBOARDING', estado: 'COMPLETADO', incorporacion: 'PENDIENTE', title: 'Ingreso completado', result: 'Pendiente de confirmación', scheduledLabel: 'Fecha programada de ingreso' }
+    { tipo: 'ONBOARDING', estado: 'COMPLETADO', incorporacion: 'PENDIENTE', title: 'Ingreso completado', result: 'Pendiente de confirmación', scheduledLabel: 'Fecha programada de ingreso' },
+    { tipo: 'ONBOARDING', estado: 'COMPLETADO', incorporacion: 'NO_SE_PRESENTO', title: 'Ingreso completado', result: 'No se presentó', scheduledLabel: 'Fecha programada de ingreso' }
   ];
+  const backendDetail = testCase => {
+    const movement = {
+      movimiento_id: 'M-H', codigo: testCase.tipo === 'ONBOARDING' ? 'ONB-2026-0001' : 'OFF-2026-0001',
+      tipo: testCase.tipo, persona_id: 'P-H', operacion_id: 'SV-SS', departamento_id: 'D-1', puesto_id: 'DEV',
+      fecha_efectiva: rpcDate('2026-10-12T12:00:00Z'), estado: testCase.estado,
+      estado_incorporacion: testCase.incorporacion || '',
+      fecha_incorporacion_real: testCase.real ? rpcDate(testCase.real + 'T12:00:00Z') : '',
+      motivo_cancelacion: testCase.estado === 'CANCELADO' ? 'DECISION_EMPRESA' : '', detalle_cancelacion: ''
+    };
+    const taskRows = [{ tarea_id: 'T-H', movimiento_id: 'M-H', codigo_catalogo: 'ON-012', descripcion: 'Tarea histórica', estado: 'COMPLETADA', obligatoria: true }];
+    const accessRows = Array.from({ length: 5 }, (_, index) => ({ acceso_id: 'A-' + index, persona_id: 'P-H', movimiento_alta_id: 'M-H', sistema_id: 'SYS-' + index, estado: 'REVOCADO' }));
+    const assetRows = [{ asignacion_id: 'AS-H', persona_id: 'P-H', tipo_activo: 'LAPTOP', identificador: 'EQ-H', movimiento_alta_id: 'M-H', estado: 'DEVUELTO' }];
+    return JSON.parse(JSON.stringify(context.webDetalleRespuestaDesdeDatosV18_(
+      movement, { persona_id: 'P-H', nombre_completo: 'Ada Prueba', estado_laboral: 'ACTIVO' },
+      'America/El_Salvador', taskRows, accessRows, assetRows, testCase.tipo
+    )));
+  };
   for (const testCase of terminalCases) {
-    const detail = { movimiento: { movimiento_id: 'M-H', codigo: testCase.tipo === 'ONBOARDING' ? 'ONB-2026-0001' : 'OFF-2026-0001', tipo: testCase.tipo, operacion_id: 'SV-SS', puesto_id: 'DEV', estado: testCase.estado,
-      estado_etiqueta: testCase.estado, estado_incorporacion: testCase.incorporacion, fecha_efectiva: '2026-10-12', fecha_salida: '2026-10-14', fecha_incorporacion_real: testCase.real || '', motivo_cancelacion: 'DECISION_EMPRESA', observaciones: '' },
-      persona: { nombre_completo: 'Ada Prueba' }, resumen: { progreso: 100, pendientes_obligatorias: 0 }, tareas: [{ tarea_id: 'T1', estado: 'COMPLETADA', codigo_catalogo: 'ON-012', responsable_email: 'hr@example.test', descripcion: 'Identificador' }],
-      accesos: [{ sistema_id: 'SYS1', estado: 'REVOCADO' }], activos: [{ tipo_activo: 'LAPTOP', identificador: 'EQ-1', estado: 'DEVUELTO' }] };
+    const detail = backendDetail(testCase);
+    if (detail.movimiento.tipo !== testCase.tipo) throw new Error('Summary fixture must use the real apiWebDetalleMovimiento movement.tipo field.');
     historyContext.STATE.detalle = detail;
     const summary = historyContext.renderSummaryTab(detail);
     const resources = historyContext.renderResourcesTab(detail);
@@ -785,6 +831,16 @@ async function testActualHistoryFrontend() {
         !resources.includes('REVOCADO') || !notes.includes('Observaciones')) {
       throw new Error('Terminal summary labels/dates or read-only data are incorrect for ' + testCase.tipo + ' / ' + testCase.estado + ' / ' + testCase.incorporacion);
     }
+  }
+  const unknownTypeDetail = backendDetail(terminalCases[0]);
+  unknownTypeDetail.movimiento.tipo = 'DESCONOCIDO';
+  const unknownSummary = historyContext.renderSummaryTab(unknownTypeDetail);
+  const missingTypeDetail = backendDetail(terminalCases[0]);
+  delete missingTypeDetail.movimiento.tipo;
+  const missingSummary = historyContext.renderSummaryTab(missingTypeDetail);
+  if (!unknownSummary.includes('tipo de movimiento válido') || !missingSummary.includes('tipo de movimiento válido') ||
+      unknownSummary.includes('Baja completada') || missingSummary.includes('Fecha efectiva de baja')) {
+    throw new Error('Unknown or absent movement types must fail explicitly without falling back to offboarding presentation.');
   }
   console.log('PASS actual history view lazy load, searchable filters, authorized operation choices, and server pagination');
   console.log('PASS terminal detail summary, tasks, resources, and observations render without mutation controls');
