@@ -224,12 +224,20 @@ function apiWebReprogramarIngresoV19(entrada) {
   return onbV19Detalle_(id, sinCambios ? 'SIN_CAMBIOS' : 'REPROGRAMADO', evento ? [evento] : []);
 }
 
+function onbV19AccesoRequiereRevocacion_(acceso) {
+  return !!acceso && ['HABILITADO', 'BAJA_SOLICITADA', 'POR_VERIFICAR'].includes(String(acceso.estado || '').toUpperCase());
+}
+
+function onbV19ActivoRequiereResolucion_(activo) {
+  return !!activo && ['ASIGNADO', 'PENDIENTE'].includes(String(activo.estado || '').toUpperCase());
+}
+
 function onbV19AccesosPendientes_(movimientoId) {
-  return dbBuscar_('Accesos').filter(a => a.movimiento_alta_id === movimientoId && ['HABILITADO', 'BAJA_SOLICITADA', 'POR_VERIFICAR'].includes(String(a.estado || '').toUpperCase()));
+  return dbBuscar_('Accesos').filter(a => a.movimiento_alta_id === movimientoId && onbV19AccesoRequiereRevocacion_(a));
 }
 
 function onbV19ActivosPendientes_(movimientoId) {
-  return dbBuscar_('Activos').filter(a => a.movimiento_alta_id === movimientoId && ['ASIGNADO', 'PENDIENTE'].includes(String(a.estado || '').toUpperCase()));
+  return dbBuscar_('Activos').filter(a => a.movimiento_alta_id === movimientoId && onbV19ActivoRequiereResolucion_(a));
 }
 
 function onbV19CerrarCancelacionSiLista_(movimiento, usuario) {

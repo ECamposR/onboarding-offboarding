@@ -93,6 +93,11 @@ for (const suite of suitesToRun) {
 }
 
 const html = fs.readFileSync(path.join(root, 'Index.html'), 'utf8');
+for (const actionName of ['confirmArrivalV19', 'noShowArrivalV19', 'rescheduleArrivalV19', 'cancelArrivalV19']) {
+  if (/\b(?:window\s*\.\s*)?(?:confirm|alert)\s*\(/.test(extractInlineFunction(actionName))) {
+    throw new Error('Onboarding lifecycle action ' + actionName + ' must not use native confirm()/alert().');
+  }
+}
 const taskHandlerStart = html.indexOf('async function changeTask(');
 const taskHandlerEnd = html.indexOf('\n\n  /* ==========================================================\n     EVENTS', taskHandlerStart);
 const taskHandlerSource = html.slice(taskHandlerStart, taskHandlerEnd);
@@ -527,17 +532,58 @@ function extractInlineFunction(name) {
 async function testActualMovementDetailRender() {
   const calls = [];
   const confirmationPrompts = [];
-  const ui = { modal: '', toasts: [], loading: [], focused: [], arrivalInput: { value: '' }, arrivalCheckbox: { checked: false }, arrivalDialogDate: { value: '' }, historyNodes: {
+  const ui = { modal: '', toasts: [], loading: [], focused: [], arrivalInput: { value: '' }, arrivalCheckbox: { checked: false, focus() { ui.activeElement = this; } }, arrivalDialogDate: { value: '' }, lifecycleDate: { value: '', focus() { ui.activeElement = this; } }, lifecycleReason: { value: '', focus() { ui.activeElement = this; } }, cancelReason: { value: '', focus() { ui.activeElement = this; } }, cancelDetail: { value: '', focus() { ui.activeElement = this; } }, lifecyclePreview: { textContent: '' }, activeElement: null, focusables: [], modalNode: null, historyNodes: {
     historyMovements: { innerHTML: '' }, historyTotal: { textContent: '' }, historyPageLabel: { textContent: '' },
     historyOperation: { value: '', innerHTML: '' }, activeMovementsView: { hidden: false }, historyMovementsView: { hidden: true },
-    modalRoot: { classList: { remove() {}, add() {} }, set innerHTML(value) {
+    modalRoot: null
+  } };
+  ui.lifecycleTrigger = { focus() { ui.focused.push('lifecycle-trigger'); }, parentElement: { open: false } };
+  ui.noShowTrigger = { focus() { ui.focused.push('no-show-trigger'); } };
+  ui.rescheduleTrigger = { focus() { ui.focused.push('reschedule-trigger'); } };
+  ui.cancelTrigger = { focus() { ui.focused.push('cancel-trigger'); } };
+  ui.historyNodes.modalRoot = { classList: { remove() {}, add() {} }, querySelector(selector) {
+    if (selector === '.modal') return ui.modalNode || (ui.modalNode = { attributes: {}, setAttribute(key, value) { this.attributes[key] = value; }, focus() { ui.focused.push('modal'); ui.activeElement = this; } });
+    if (selector.includes('data-arrival-different-date')) return ui.arrivalCheckbox;
+    if (selector.includes('data-lifecycle-new-date-preview')) return ui.lifecyclePreview;
+    if (selector.includes('data-lifecycle-new-date')) return ui.lifecycleDate;
+    if (selector.includes('data-lifecycle-reason')) return ui.lifecycleReason;
+    if (selector.includes('data-lifecycle-cancel-reason')) return ui.cancelReason;
+    if (selector.includes('data-lifecycle-cancel-detail')) return ui.cancelDetail;
+    if (selector.includes('data-lifecycle-actions-summary')) return ui.lifecycleTrigger;
+    if (selector.includes('data-arrival-no-show')) return ui.noShowTrigger;
+    if (selector.includes('data-arrival-reschedule]')) return ui.rescheduleTrigger;
+    if (selector.includes('data-arrival-cancel]')) return ui.cancelTrigger;
+    if (selector.includes('data-lifecycle-initial-focus')) return ui.initialFocus;
+    if (selector.includes('data-lifecycle-dialog-submit')) return ui.submitFocus;
+    if (selector.includes('data-arrival-confirm')) return ui.confirmTrigger;
+    return null;
+  }, querySelectorAll() { return ui.focusables; }, set innerHTML(value) {
       ui.modal = value;
-      const checked = String(value).match(/data-arrival-different-date(?:\s+checked| checked)/);
+      ui.lifecycleDate.value = '';
+      ui.lifecycleReason.value = '';
+      ui.cancelReason.value = '';
+      ui.cancelDetail.value = '';
+      const checked = String(value).match(/<input[^>]*data-arrival-different-date[^>]*\schecked(?:[ >])/);
       ui.arrivalCheckbox.checked = !!checked;
       const date = String(value).match(/id="arrivalConfirmationDateV19" value="([^"]*)"/);
       if (date) ui.arrivalDialogDate.value = date[1];
-    } }
-  } };
+      const newDate = String(value).match(/data-lifecycle-new-date value="([^"]*)"/);
+      if (newDate) ui.lifecycleDate.value = newDate[1];
+      const reason = String(value).match(/data-lifecycle-reason maxlength="200" value="([^"]*)"/);
+      if (reason) ui.lifecycleReason.value = reason[1];
+      const cancelReason = String(value).match(/data-lifecycle-cancel-reason[^>]*><option value="[^"]*"[^>]*>[^<]*<\/option><option value="([^"]*)"/);
+      if (cancelReason) ui.cancelReason.value = cancelReason[1];
+      const selectedReason = String(value).match(/<option value="(DESISTIMIENTO_PERSONA|DECISION_EMPRESA|NO_SE_PRESENTO|OTRO)" selected>/);
+      if (selectedReason) ui.cancelReason.value = selectedReason[1];
+      const cancelDetail = String(value).match(/data-lifecycle-cancel-detail maxlength="200" value="([^"]*)"/);
+      if (cancelDetail) ui.cancelDetail.value = cancelDetail[1];
+      ui.initialFocus = String(value).includes('data-lifecycle-initial-focus') ? (String(value).includes('data-lifecycle-new-date') ? ui.lifecycleDate : String(value).includes('data-lifecycle-cancel-reason') ? ui.cancelReason : ui.arrivalCheckbox) : null;
+      ui.submitFocus = String(value).includes('data-lifecycle-dialog-submit') ? { focus() { ui.focused.push('submit'); ui.activeElement = this; } } : null;
+      ui.focusables = [ui.initialFocus, ui.submitFocus].filter(Boolean);
+    } };
+  const FixedDate = class extends Date {
+    constructor(...args) { super(...(args.length ? args : ['2026-10-13T12:00:00Z'])); }
+  };
   const detailContext = vm.createContext({
     STATE: {
       bootstrap: { usuario: { email: '', admin_global: false, permisos: [] }, operaciones: [{ operacion_id: 'SV-SS', zona_horaria: 'America/El_Salvador' }], puestos: [], departamentos: [] },
@@ -545,7 +591,11 @@ async function testActualMovementDetailRender() {
       dashboardView: 'ACTIVE', history: { items: [], total: 0, page: 1, total_pages: 0 }, historyLoaded: false,
       historyFilters: { q: '', tipo: '', resultado: '', operacion_id: '', desde: '', hasta: '' }
     },
-    Intl, Date, Object, Set, String, Number, Array, Math, console, confirm: message => { confirmationPrompts.push(message); return true; },
+    Intl, Date: FixedDate, Object, Set, String, Number, Array, Math, console, confirm: message => { confirmationPrompts.push(message); return true; },
+    document: { activeElement: null, addEventListener() {}, getElementById: id => ui.historyNodes[id] || (id === 'arrivalConfirmationDateV19'
+      ? (ui.modal.includes('id="arrivalConfirmationDateV19"') ? ui.arrivalDialogDate : null)
+      : id === 'arrivalDateV19' ? ui.arrivalInput : id === 'lifecycleNewDateV19' ? ui.lifecycleDate : id === 'lifecycleReasonV19' ? ui.lifecycleReason : id === 'lifecycleCancelReasonV19' ? ui.cancelReason : id === 'lifecycleCancelDetailV19' ? ui.cancelDetail : { setAttribute() {}, focus() { ui.focused.push(id); }, scrollIntoView() {} }),
+      querySelector: selector => ui.historyNodes.modalRoot.querySelector(selector), querySelectorAll: () => [] },
     initialLoading: value => ui.loading.push(value),
     server: async (endpoint, id) => {
       calls.push({ endpoint, id });
@@ -555,16 +605,6 @@ async function testActualMovementDetailRender() {
     },
     toast: (message, isError) => ui.toasts.push({ message, isError }),
     requestAnimationFrame: callback => callback(),
-    document: { getElementById: id => ui.historyNodes[id] || (id === 'arrivalConfirmationDateV19'
-      ? (ui.modal.includes('id="arrivalConfirmationDateV19"') ? ui.arrivalDialogDate : null)
-      : id === 'arrivalDateV19'
-      ? ui.arrivalInput
-      : id === 'modalRoot'
-        ? { classList: { remove() {}, add() {} }, set innerHTML(value) { ui.modal = value; } }
-        : { setAttribute() {}, focus() { ui.focused.push(id); }, scrollIntoView() {} }),
-      querySelector: selector => selector.includes('data-arrival-different-date') ? ui.arrivalCheckbox : ({ disabled: false, setAttribute() {} }),
-      querySelectorAll: () => [],
-    },
     esc: value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
     operationName: id => id, formatDate: value => {
       const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -581,7 +621,7 @@ async function testActualMovementDetailRender() {
     'isMovementTerminalV19_', 'renderTerminalSummaryV19_',
     'showModal', 'closeModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
     'renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'historyNowV19_', 'historyCacheKeyV19_', 'invalidateHistoryCacheV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'handleOpenMovementClickV19_',
-    'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19', 'submitArrivalConfirmationV19', 'arrivalConfirmationDialogCurrentV19_', 'renderArrivalConfirmationDialogV19_', 'toggleArrivalDifferentDateV19_', 'onboardingPreparationV19_', 'isResolved']) {
+    'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19', 'submitArrivalConfirmationV19', 'arrivalConfirmationDialogCurrentV19_', 'renderArrivalConfirmationDialogV19_', 'toggleArrivalDifferentDateV19_', 'lifecycleCancellationCountsV19_', 'lifecycleDialogCaptureV19_', 'lifecycleDialogFocusV19_', 'renderLifecycleDialogV19_', 'openLifecycleDialogV19_', 'closeLifecycleDialogV19_', 'closeArrivalConfirmationDialogV19_', 'handleLifecycleDialogKeydownV19_', 'handleLifecycleDialogInputV19_', 'handleLifecycleDialogChangeV19_', 'noShowArrivalV19', 'rescheduleArrivalV19', 'cancelArrivalV19', 'onboardingPreparationV19_', 'isResolved']) {
     vm.runInContext(extractInlineFunction(name), detailContext);
   }
   const frontendAccessTasks = Array.from({ length: 5 }, (_, index) => ({ categoria: 'CREDENCIALES', sistema_id: 'SYS-' + index, obligatoria: true, estado: 'PENDIENTE' }));
@@ -615,7 +655,8 @@ async function testActualMovementDetailRender() {
     resumen: { total: withTasks ? 1 : 0, progreso: withTasks === 'pending-task' ? 0 : (withTasks ? 100 : 0), pendientes_obligatorias: withTasks === 'pending-task' ? 1 : 0 },
     tareas: withTasks ? [{ tarea_id: 'T-1', codigo_catalogo: 'ON-001', estado: withTasks === 'pending-task' ? 'PENDIENTE' : 'COMPLETADA', obligatoria: true, responsable_email: 'hr@example.test', descripcion: 'Preparar ingreso' }] : [],
     accesos: [{ acceso_id: 'A-1', movimiento_alta_id: 'M-DETAIL', estado: 'HABILITADO', sistema_id: 'SYS-1', sistema_nombre: 'Sistema' }],
-    activos: [{ asignacion_id: 'AS-1', movimiento_alta_id: 'M-DETAIL', tipo_activo: 'LAPTOP', identificador: 'EQ-1', estado: 'ASIGNADO' }], equipo: { asignado: true, completo: true }
+    activos: [{ asignacion_id: 'AS-1', movimiento_alta_id: 'M-DETAIL', tipo_activo: 'LAPTOP', identificador: 'EQ-1', estado: 'ASIGNADO' }],
+    cancelacion_seguridad: { accesos_pendientes: 1, activos_pendientes: 1 }, equipo: { asignado: true, completo: true }
   });
   for (const [state, arrival, withTasks] of states) {
     for (const role of roles) {
@@ -629,6 +670,10 @@ async function testActualMovementDetailRender() {
       if (ui.modal.includes('data-arrival-confirm') !== confirmExpected) throw new Error('Arrival confirmation role/state gate incorrect for ' + state + ' / ' + role.name);
       const rescheduleExpected = !!role.hr && !['CANCELACION_EN_PROCESO', 'CANCELADO', 'COMPLETADO'].includes(state) && ['PENDIENTE', 'NO_SE_PRESENTO'].includes(arrival);
       if (ui.modal.includes('data-arrival-reschedule') !== rescheduleExpected) throw new Error('Reprogramming role/state gate incorrect for ' + state + ' / ' + role.name);
+      const lifecycleCancelExpected = !!role.hr && arrival !== 'CONFIRMADO' && !['CANCELACION_EN_PROCESO', 'CANCELADO', 'COMPLETADO'].includes(state);
+      if (ui.modal.includes('data-arrival-cancel') !== lifecycleCancelExpected) throw new Error('Onboarding cancellation dialog action role/state gate incorrect for ' + state + ' / ' + role.name);
+      const noShowExpected = lifecycleCancelExpected && arrival === 'PENDIENTE';
+      if (ui.modal.includes('data-arrival-no-show') !== noShowExpected) throw new Error('No-show dialog action role/date/state gate incorrect for ' + state + ' / ' + role.name);
       if (state === 'CANCELACION_EN_PROCESO' && (ui.modal.includes('data-cancel-access="A-1"') !== !!role.it || ui.modal.includes('data-cancel-asset="AS-1"') !== !!role.manager)) {
         throw new Error('Cancellation follow-up role gates incorrect for ' + role.name);
       }
@@ -717,7 +762,7 @@ async function testActualMovementDetailRender() {
   if (ui.arrivalDialogDate.value !== '2026-10-14') throw new Error('A dialog rerender must preserve the alternate date selected by RRHH.');
   await detailContext.submitArrivalConfirmationV19(button());
   if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || detailContext.STATE.detalle.persona.estado_laboral !== 'ACTIVO' || detailContext.STATE.detalle.movimiento.fecha_incorporacion_real !== '2026-10-14' || detailContext.STATE.detalle.movimiento.fecha_efectiva !== '2026-10-16' || !detailContext.STATE.dashboardDirty || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
-    throw new Error('Successful confirmation response must update the detail and display success');
+    throw new Error('Successful confirmation response must update the detail and display success: writes=' + confirmationWrites + ', state=' + detailContext.STATE.detalle.movimiento.estado + ', arrival=' + detailContext.STATE.detalle.movimiento.estado_incorporacion + ', real=' + detailContext.STATE.detalle.movimiento.fecha_incorporacion_real + ', scheduled=' + detailContext.STATE.detalle.movimiento.fecha_efectiva + ', dirty=' + detailContext.STATE.dashboardDirty + ', toasts=' + JSON.stringify(ui.toasts));
   }
   if (calls.filter(call => call.endpoint === 'apiWebConfirmarIngresoV19').at(-1).fecha_real !== '2026-10-14' ||
       calls.filter(call => call.endpoint === 'apiWebConfirmarIngresoV19').at(-1).fecha_programada_esperada !== '2026-10-16') {
@@ -765,6 +810,141 @@ async function testActualMovementDetailRender() {
   releaseConfirmation();
   await firstConfirmation;
   if (detailContext.STATE.detalle.movimiento.estado_incorporacion !== 'CONFIRMADO') throw new Error('Serialized double-click confirmation did not apply the server detail');
+
+  const lifecycleBefore = calls.length;
+  detailContext.fixture = fixture('PENDIENTE_CONFIRMACION', 'PENDIENTE', false);
+  detailContext.fixture.movimiento.fecha_efectiva = '2026-10-13';
+  detailContext.fixture.persona.nombre_completo = 'Test Ciclo de Vida';
+  detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  detailContext.STATE.bootstrap.usuario = roles[1].user;
+  detailContext.openLifecycleDialogV19_('no-show');
+  if (!ui.modal.includes('Test Ciclo de Vida') || !ui.modal.includes('Fecha programada: <strong>13/10/2026</strong>') ||
+      !ui.modal.includes('seguirá en PREINGRESO') || !ui.modal.includes('permanecerá abierto') ||
+      !ui.modal.includes('reprogramar el ingreso') || !ui.modal.includes('data-arrival-no-show-submit') ||
+      ui.modalNode.attributes.role !== 'dialog' || ui.modalNode.attributes['aria-modal'] !== 'true') {
+    throw new Error('No-show dialog must clearly state identity, schedule, lifecycle consequences, and explicit choice.');
+  }
+  const initialFocused = ui.focused.at(-1);
+  if (!initialFocused) throw new Error('Lifecycle dialog must place keyboard focus inside the dialog.');
+  let preventedTab = false;
+  detailContext.document.activeElement = ui.focusables.at(-1);
+  detailContext.handleLifecycleDialogKeydownV19_({ key: 'Tab', shiftKey: false, preventDefault() { preventedTab = true; } });
+  if (!preventedTab || ui.activeElement !== ui.focusables[0]) throw new Error('Lifecycle dialog must trap forward keyboard focus at its last control.');
+  detailContext.handleLifecycleDialogKeydownV19_({ key: 'Escape', preventDefault() {} });
+  if (detailContext.STATE.lifecycleDialogV19 || calls.length !== lifecycleBefore || ui.focused.at(-1) !== 'no-show-trigger') throw new Error('Escape must safely cancel without mutation and restore focus to the invoking action.');
+
+  detailContext.openLifecycleDialogV19_('reschedule');
+  if (!ui.modal.includes('Fecha programada actual: <strong>13/10/2026</strong>') || !ui.modal.includes('vencimientos de tareas pendientes de plantilla se recalcularán según el calendario de días hábiles')) throw new Error('Rescheduling dialog must show both the current schedule and the business-day recalculation effect.');
+  ui.lifecycleDate.value = '2026-10-16';
+  ui.lifecycleReason.value = 'prueba UI';
+  detailContext.handleLifecycleDialogInputV19_({ target: { matches: selector => selector.includes('data-lifecycle-new-date') } });
+  if (ui.lifecyclePreview.textContent !== '16/10/2026') throw new Error('Reschedule dialog must preview the selected new date.');
+  let lifecycleWrites = 0;
+  let lifecycleMode = 'success';
+  let releaseLifecycle;
+  const lifecycleRequests = [];
+  detailContext.server = async (endpoint, data) => {
+    if (endpoint === 'apiWebDetalleMovimiento') return JSON.parse(JSON.stringify(detailContext.fixture));
+    lifecycleWrites++;
+    lifecycleRequests.push({ endpoint, data: JSON.parse(JSON.stringify(data || {})) });
+    if (lifecycleMode === 'error') throw new Error('fallo de prueba');
+    if (lifecycleMode === 'deferred') return new Promise(resolve => { releaseLifecycle = () => {
+      detailContext.fixture.movimiento.estado_incorporacion = 'NO_SE_PRESENTO';
+      detailContext.fixture.movimiento.estado = 'INGRESO_NO_REALIZADO';
+      resolve({ ok: true, detalle: JSON.parse(JSON.stringify(detailContext.fixture)) });
+    }; });
+    if (endpoint === 'apiWebRegistrarNoPresentacionV19') {
+      detailContext.fixture.movimiento.estado_incorporacion = 'NO_SE_PRESENTO';
+      detailContext.fixture.movimiento.estado = 'INGRESO_NO_REALIZADO';
+    } else if (endpoint === 'apiWebReprogramarIngresoV19') {
+      detailContext.fixture.movimiento.fecha_efectiva = data.fecha_nueva;
+      detailContext.fixture.movimiento.estado_incorporacion = 'PENDIENTE';
+      detailContext.fixture.movimiento.estado = 'NUEVO';
+    } else if (endpoint === 'apiWebSolicitarCancelacionIngresoV19') {
+      const counts = detailContext.fixture.cancelacion_seguridad || { accesos_pendientes: 0, activos_pendientes: 0 };
+      detailContext.fixture.movimiento.estado = counts.accesos_pendientes || counts.activos_pendientes ? 'CANCELACION_EN_PROCESO' : 'CANCELADO';
+    } else throw new Error('Unexpected lifecycle RPC: ' + endpoint);
+    return { ok: true, detalle: JSON.parse(JSON.stringify(detailContext.fixture)) };
+  };
+  const lifecycleButton = () => ({ disabled: false, dataset: {}, textContent: 'Confirmar' });
+  await detailContext.rescheduleArrivalV19(lifecycleButton());
+  if (lifecycleWrites !== 1 || detailContext.STATE.detalle.movimiento.fecha_efectiva !== '2026-10-16' || !ui.toasts.some(item => item.message.includes('Fecha de ingreso actualizada') && !item.isError)) throw new Error('Reschedule dialog must submit the selected date and report success only after the server response.');
+
+  lifecycleWrites = 0;
+  detailContext.fixture = fixture('PENDIENTE_CONFIRMACION', 'PENDIENTE', false);
+  detailContext.fixture.movimiento.fecha_efectiva = '2026-10-13';
+  detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  detailContext.openLifecycleDialogV19_('no-show');
+  lifecycleMode = 'deferred';
+  const noShowFirst = detailContext.noShowArrivalV19(lifecycleButton());
+  await Promise.resolve();
+  const noShowSecond = detailContext.noShowArrivalV19(lifecycleButton());
+  await noShowSecond;
+  if (lifecycleWrites !== 1 || detailContext.STATE.lifecycleMutationPending !== true || !releaseLifecycle) throw new Error('Repeated no-show submission must be serialized to a single pending RPC.');
+  releaseLifecycle();
+  await noShowFirst;
+  if (detailContext.STATE.detalle.movimiento.estado_incorporacion !== 'NO_SE_PRESENTO' || detailContext.STATE.detalle.persona.estado_laboral !== 'PREINGRESO' || !ui.toasts.some(item => item.message.includes('Resultado registrado') && !item.isError)) throw new Error('No-show result must update only after the RPC response and preserve PREINGRESO.');
+  lifecycleMode = 'success';
+
+  lifecycleWrites = 0;
+  detailContext.fixture = fixture('PENDIENTE_CONFIRMACION', 'PENDIENTE', false);
+  detailContext.fixture.cancelacion_seguridad = { accesos_pendientes: 0, activos_pendientes: 0 };
+  detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  detailContext.openLifecycleDialogV19_('cancel');
+  if (!ui.modal.includes('La cancelación podrá cerrarse inmediatamente') || !ui.modal.includes('no hay accesos ni activos pendientes')) throw new Error('Cancellation with no dependencies must explain immediate closure.');
+  const cancelWithoutSave = lifecycleWrites;
+  detailContext.closeLifecycleDialogV19_();
+  if (lifecycleWrites !== cancelWithoutSave || detailContext.STATE.lifecycleDialogV19) throw new Error('Returning from cancellation dialog must discard the request without a mutation.');
+  detailContext.openLifecycleDialogV19_('cancel');
+  detailContext.STATE.lifecycleDialogV19.motivo_codigo = 'DECISION_EMPRESA';
+  detailContext.STATE.lifecycleDialogV19.detalle = 'motivo de prueba';
+  detailContext.renderLifecycleDialogV19_();
+  ui.cancelReason.value = 'DECISION_EMPRESA';
+  ui.cancelDetail.value = 'motivo de prueba';
+  await detailContext.cancelArrivalV19(lifecycleButton());
+  if (lifecycleWrites !== 1 || detailContext.STATE.detalle.movimiento.estado !== 'CANCELADO' || lifecycleRequests.at(-1).data.motivo_codigo !== 'DECISION_EMPRESA' || lifecycleRequests.at(-1).data.detalle !== 'motivo de prueba') throw new Error('Cancellation confirmation with no dependencies must close the movement and submit the selected reason/detail.');
+
+  lifecycleWrites = 0;
+  detailContext.fixture = fixture('PENDIENTE_CONFIRMACION', 'PENDIENTE', false);
+  detailContext.fixture.accesos = [
+    { acceso_id: 'A1', movimiento_alta_id: 'M-DETAIL', estado: 'HABILITADO' },
+    { acceso_id: 'A2', movimiento_alta_id: 'M-DETAIL', estado: 'BAJA_SOLICITADA' }
+  ];
+  detailContext.fixture.activos = [
+    { asignacion_id: 'AS1', movimiento_alta_id: 'M-DETAIL', estado: 'ASIGNADO' },
+    { asignacion_id: 'AS2', movimiento_alta_id: 'M-DETAIL', estado: 'PENDIENTE' }
+  ];
+  detailContext.fixture.cancelacion_seguridad = { accesos_pendientes: 2, activos_pendientes: 2 };
+  detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  detailContext.openLifecycleDialogV19_('cancel');
+  if (!ui.modal.includes('2 acceso(s)') || !ui.modal.includes('2 activo(s)') || !ui.modal.includes('seguirá en proceso') || !ui.modal.includes('No se registrará una revocación ni devolución')) throw new Error('Cancellation with pending access/assets must explain the pending IT and management actions.');
+  detailContext.STATE.lifecycleDialogV19.motivo_codigo = 'NO_SE_PRESENTO';
+  detailContext.renderLifecycleDialogV19_();
+  if (!ui.modal.includes('Primero registrá formalmente que la persona no se presentó') || !/data-arrival-cancel-submit[^>]*disabled/.test(ui.modal)) throw new Error('NO_SE_PRESENTO cancellation reason must be blocked until inasistencia is recorded.');
+  const writesBeforeInvalidReason = lifecycleWrites;
+  await detailContext.cancelArrivalV19(lifecycleButton());
+  if (lifecycleWrites !== writesBeforeInvalidReason || !ui.toasts.some(item => item.isError && item.message.includes('Registrá primero'))) throw new Error('Invalid no-show reason must guide RRHH without calling the cancellation RPC.');
+
+  detailContext.fixture.movimiento.estado_incorporacion = 'NO_SE_PRESENTO';
+  detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  detailContext.STATE.lifecycleDialogV19.movimiento_id = 'M-DETAIL';
+  detailContext.STATE.lifecycleDialogV19.motivo_codigo = 'NO_SE_PRESENTO';
+  detailContext.renderLifecycleDialogV19_();
+  ui.cancelReason.value = 'NO_SE_PRESENTO';
+  lifecycleMode = 'error';
+  await detailContext.cancelArrivalV19(lifecycleButton());
+  if (lifecycleWrites !== writesBeforeInvalidReason + 1 || !ui.toasts.some(item => item.isError && item.message === 'fallo de prueba') || !detailContext.STATE.lifecycleDialogV19 || detailContext.STATE.lifecycleDialogV19.busy) throw new Error('Registered no-show may proceed to cancellation; RPC errors must keep the dialog open and usable.');
+  lifecycleMode = 'success';
+
+  const mobileStyles = html.includes('@media (max-width: 600px)') && html.includes('.lifecycle-dialog-actions .btn { width: 100%; }');
+  if (!mobileStyles || confirmationPrompts.length) throw new Error('Lifecycle dialogs must be responsive and must not call native confirm() in the covered flows.');
+  console.log('PASS onboarding lifecycle dialogs: no-show, cancel dependencies, no-show reason gate, reschedule, keyboard focus, responsive layout, errors, and zero confirmation RPCs on cancel');
+  detailContext.server = async (endpoint, id) => {
+    calls.push({ endpoint, id });
+    if (endpoint === 'apiWebListarHistorialMovimientosV19') return { ok: true, items: [{ movimiento_id: 'M-DETAIL', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', estado: 'COMPLETADO', persona: 'Persona Fixture', operacion: 'San Salvador', puesto_id: 'DEV', fecha_efectiva: '2020-10-12', fecha_incorporacion_real: '2026-10-12', cerrado_at: '2026-10-12 12:00' }], total: 1, page: 1, page_size: 25, total_pages: 1, has_next: false, has_previous: false };
+    if (endpoint === 'apiWebDetalleMovimiento') return JSON.parse(JSON.stringify(detailContext.fixture));
+    throw new Error('Unexpected lifecycle/history RPC: ' + endpoint);
+  };
 
   detailContext.STATE.dashboardView = 'ACTIVE';
   detailContext.STATE.historyLoaded = false;
@@ -981,7 +1161,8 @@ async function testActualHistoryFrontend() {
   console.log('PASS terminal detail summary, tasks, resources, and observations render without mutation controls');
 }
 
-testActualMovementDetailRender().then(testActualHistoryFrontend).catch(error => { console.error(error); process.exitCode = 1; });
+const runtimeTestsWatchdog = setTimeout(() => { console.error('Runtime UI suite timed out before completion'); process.exitCode = 1; }, 5000);
+testActualMovementDetailRender().then(testActualHistoryFrontend).catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(runtimeTestsWatchdog));
 
 const dashboardNextStep = vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNextStepV18_') + ')');
 const onboardingStructuredTaskType = vm.runInNewContext('(' + extractInlineFunction('structuredTaskType') + ')');

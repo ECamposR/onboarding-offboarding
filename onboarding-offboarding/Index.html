@@ -1123,6 +1123,17 @@
       padding: 22px;
     }
 
+    .lifecycle-dialog-copy { line-height: 1.55; }
+    .lifecycle-dialog-copy .info-panel { margin: 14px 0; }
+    .lifecycle-dialog-form { display: grid; gap: 14px; }
+    .lifecycle-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 20px; }
+    .lifecycle-dialog-warning { border-left: 4px solid var(--warning, #b7791f); padding: 10px 12px; background: var(--surface-soft); }
+    @media (max-width: 600px) {
+      .modal.medium { width: calc(100% - 20px); margin: 10px auto 24px; }
+      .lifecycle-dialog-actions { flex-direction: column-reverse; }
+      .lifecycle-dialog-actions .btn { width: 100%; }
+    }
+
 
     .modal-footer {
 
@@ -2276,7 +2287,13 @@
     historyFilters: { q: '', tipo: '', resultado: '', operacion_id: '', desde: '', hasta: '' },
 
     taskMutationPending:
-      null
+      null,
+
+    lifecycleDialogV19:
+      null,
+
+    lifecycleMutationPending:
+      false
 
   };
 
@@ -4766,11 +4783,11 @@
       const op = (STATE.bootstrap.operaciones || []).find(x => x.operacion_id === m.operacion_id);
       let today = '';
       try { today = new Intl.DateTimeFormat('en-CA', { timeZone: op && op.zona_horaria || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); } catch (_) {}
-      html += '<details class="onboarding-secondary-actions"><summary>Otras acciones de ingreso</summary>';
+      html += '<details class="onboarding-secondary-actions"><summary data-lifecycle-actions-summary>Otras acciones de ingreso</summary>';
       if (m.fecha_efectiva && today && today >= m.fecha_efectiva && estado === 'PENDIENTE') html += '<button class="btn btn-small btn-secondary" data-arrival-no-show>Registrar que no se presentó</button>';
       if (estado === 'NO_SE_PRESENTO') html += '<p>Se puede reprogramar un nuevo intento o iniciar la cancelación.</p>';
-      html += '<div class="form-grid"><div class="field"><label>Nueva fecha de ingreso</label><input type="date" id="arrivalRescheduleDateV19"></div><div class="field"><label>Motivo breve (opcional)</label><input id="arrivalRescheduleReasonV19" maxlength="200"></div><div class="field"><button class="btn btn-small btn-secondary" data-arrival-reschedule>Cambiar fecha</button></div></div>';
-      html += '<details><summary>Cancelar onboarding</summary><div class="form-grid"><div class="field"><label>Motivo</label><select id="cancelReasonV19"><option value="">Seleccionar…</option><option value="DESISTIMIENTO_PERSONA">Desistimiento de la persona</option><option value="DECISION_EMPRESA">Decisión de la empresa</option><option value="NO_SE_PRESENTO">No se presentó</option><option value="OTRO">Otro</option></select></div><div class="field"><label>Detalle breve opcional</label><input id="cancelDetailV19" maxlength="200"></div><button class="btn btn-danger" data-arrival-cancel>Solicitar cancelación</button></div></details></details>';
+      html += '<div class="task-actions"><button type="button" class="btn btn-small btn-secondary" data-arrival-reschedule>Cambiar fecha programada</button>' +
+        '<button type="button" class="btn btn-small btn-danger" data-arrival-cancel>Cancelar onboarding</button></div></details>';
     } else if (estado !== 'CONFIRMADO') {
       html += '<small>La fecha programada no confirma por sí sola la incorporación. RR. HH. debe registrar el resultado.</small>';
     }
@@ -4802,11 +4819,12 @@
     const dateChoice = draft.otra_fecha
       ? '<div class="field"><label for="arrivalConfirmationDateV19">Fecha real de incorporación</label><input type="date" id="arrivalConfirmationDateV19" value="' + esc(draft.fecha_real) + '"></div>'
       : '<p>Fecha real propuesta: <strong>' + esc(formatDate(draft.fecha_programada)) + '</strong></p>';
-    showModal('<div class="modal-header"><h3>Confirmar incorporación</h3><button type="button" class="btn btn-icon" data-arrival-confirm-cancel aria-label="Cerrar">✕</button></div>' +
+    showModal('<div class="modal-header"><h3 id="lifecycleDialogTitleV19">Confirmar incorporación</h3><button type="button" class="btn btn-icon" data-arrival-confirm-cancel aria-label="Cerrar">✕</button></div>' +
       '<div class="modal-body"><p>Fecha programada: <strong>' + esc(formatDate(draft.fecha_programada)) + '</strong></p>' +
-      '<label class="arrival-different-date"><input type="checkbox" data-arrival-different-date' + (draft.otra_fecha ? ' checked' : '') + '> La persona ingresó en otra fecha</label>' +
+      '<label class="arrival-different-date"><input type="checkbox" data-arrival-different-date data-lifecycle-initial-focus' + (draft.otra_fecha ? ' checked' : '') + '> La persona ingresó en otra fecha</label>' +
       dateChoice + pending +
       '<div class="modal-actions"><button type="button" class="btn btn-secondary" data-arrival-confirm-cancel>Cancelar</button><button type="button" class="btn btn-primary" data-arrival-confirm-submit>Confirmar</button></div></div>', true);
+    lifecycleDialogFocusV19_();
   }
 
   function toggleArrivalDifferentDateV19_(checkbox) {
@@ -8449,8 +8467,222 @@
 
   }
 
+  function lifecycleCancellationCountsV19_(detail) {
+    const counts = detail && detail.cancelacion_seguridad;
+    if (!counts || !Number.isInteger(counts.accesos_pendientes) || !Number.isInteger(counts.activos_pendientes)) {
+      return { conocido: false, accesos: 0, activos: 0 };
+    }
+    return { conocido: true, accesos: counts.accesos_pendientes, activos: counts.activos_pendientes };
+  }
+
+  function lifecycleDialogCaptureV19_() {
+    const dialog = STATE.lifecycleDialogV19;
+    if (!dialog) return;
+    const root = document.getElementById('modalRoot');
+    if (!root) return;
+    const value = selector => {
+      const node = root.querySelector(selector);
+      return node ? String(node.value || '') : '';
+    };
+    if (dialog.kind === 'reschedule') {
+      dialog.fecha_nueva = value('[data-lifecycle-new-date]');
+      dialog.motivo = value('[data-lifecycle-reason]');
+    } else if (dialog.kind === 'cancel') {
+      dialog.motivo_codigo = value('[data-lifecycle-cancel-reason]');
+      dialog.detalle = value('[data-lifecycle-cancel-detail]');
+    }
+  }
+
+  function lifecycleDialogFocusV19_() {
+    const root = document.getElementById('modalRoot');
+    if (!root) return;
+    const dialogElement = root.querySelector('.modal');
+    if (dialogElement) {
+      dialogElement.setAttribute('role', 'dialog');
+      dialogElement.setAttribute('aria-modal', 'true');
+      dialogElement.setAttribute('aria-labelledby', 'lifecycleDialogTitleV19');
+    }
+    const initial = root.querySelector('[data-lifecycle-initial-focus]') || root.querySelector('[data-lifecycle-dialog-submit]');
+    if (initial) initial.focus();
+  }
+
+  function renderLifecycleDialogV19_() {
+    const dialog = STATE.lifecycleDialogV19;
+    const detail = STATE.detalle;
+    if (!dialog || !detail || !detail.movimiento || dialog.movimiento_id !== detail.movimiento.movimiento_id) return;
+    const movement = detail.movimiento;
+    const person = detail.persona || {};
+    const personName = esc(person.nombre_completo || 'Persona');
+    const operation = esc(operationName(movement.operacion_id));
+    const scheduled = esc(formatDate(movement.fecha_efectiva));
+    let title = '';
+    let content = '';
+    let submit = '';
+    if (dialog.kind === 'no-show') {
+      title = 'Registrar inasistencia';
+      content = '<p><strong>' + personName + '</strong> · ' + operation + '</p>' +
+        '<p>Fecha programada: <strong>' + scheduled + '</strong></p>' +
+        '<div class="lifecycle-dialog-warning"><p>Confirmá que la persona no se presentó en la fecha programada.</p>' +
+        '<ul><li>La persona seguirá en PREINGRESO.</li><li>El onboarding permanecerá abierto.</li>' +
+        '<li>Luego podrás reprogramar el ingreso o solicitar su cancelación.</li></ul>' +
+        '<p>No se cancelará el onboarding ni se cambiarán tareas, accesos o activos.</p></div>';
+      submit = '<button type="button" class="btn btn-primary" data-arrival-no-show-submit data-lifecycle-dialog-submit' + (dialog.busy ? ' disabled' : '') + '>' + (dialog.busy ? 'Registrando…' : 'Registrar inasistencia') + '</button>';
+    } else if (dialog.kind === 'reschedule') {
+      title = 'Cambiar fecha de ingreso';
+      content = '<p><strong>' + personName + '</strong> · ' + operation + '</p>' +
+        '<p>Fecha programada actual: <strong>' + scheduled + '</strong></p>' +
+        '<div class="lifecycle-dialog-form"><div class="field"><label for="lifecycleNewDateV19">Nueva fecha programada</label>' +
+        '<input type="date" id="lifecycleNewDateV19" data-lifecycle-new-date value="' + esc(dialog.fecha_nueva || '') + '" data-lifecycle-initial-focus' + (dialog.busy ? ' disabled' : '') + '></div>' +
+        '<p>Nueva fecha: <strong data-lifecycle-new-date-preview>' + esc(dialog.fecha_nueva ? formatDate(dialog.fecha_nueva) : 'Seleccioná una fecha') + '</strong></p>' +
+        '<div class="field"><label for="lifecycleReasonV19">Motivo breve (opcional)</label><input id="lifecycleReasonV19" data-lifecycle-reason maxlength="200" value="' + esc(dialog.motivo || '') + '"' + (dialog.busy ? ' disabled' : '') + '></div>' +
+        '<div class="lifecycle-dialog-warning">Los vencimientos de tareas pendientes de plantilla se recalcularán según el calendario de días hábiles. La reprogramación no confirma la incorporación.</div></div>';
+      submit = '<button type="button" class="btn btn-primary" data-arrival-reschedule-submit data-lifecycle-dialog-submit' + (dialog.busy ? ' disabled' : '') + '>' + (dialog.busy ? 'Guardando…' : 'Confirmar nueva fecha') + '</button>';
+    } else if (dialog.kind === 'cancel') {
+      const counts = lifecycleCancellationCountsV19_(detail);
+      const noShowInvalid = dialog.motivo_codigo === 'NO_SE_PRESENTO' && movement.estado_incorporacion !== 'NO_SE_PRESENTO';
+      const dependencies = counts.accesos || counts.activos;
+      const pendingSecurity = [
+        counts.accesos ? counts.accesos + ' acceso(s) pendiente(s) para TI' : '',
+        counts.activos ? counts.activos + ' activo(s) pendiente(s) para Gerencia' : ''
+      ].filter(Boolean).join(' · ');
+      title = 'Solicitar cancelación del onboarding';
+      content = '<p><strong>' + personName + '</strong> · ' + operation + '</p>' +
+        '<div class="lifecycle-dialog-form"><div class="field"><label for="lifecycleCancelReasonV19">Motivo</label><select id="lifecycleCancelReasonV19" data-lifecycle-cancel-reason data-lifecycle-initial-focus' + (dialog.busy ? ' disabled' : '') + '>' +
+        '<option value="">Seleccionar…</option>' +
+        [['DESISTIMIENTO_PERSONA','Desistimiento de la persona'],['DECISION_EMPRESA','Decisión de la empresa'],['NO_SE_PRESENTO','No se presentó'],['OTRO','Otro']].map(option => '<option value="' + option[0] + '"' + (dialog.motivo_codigo === option[0] ? ' selected' : '') + '>' + option[1] + '</option>').join('') +
+        '</select></div><div class="field"><label for="lifecycleCancelDetailV19">Detalle breve opcional</label><input id="lifecycleCancelDetailV19" data-lifecycle-cancel-detail maxlength="200" value="' + esc(dialog.detalle || '') + '"' + (dialog.busy ? ' disabled' : '') + '></div></div>' +
+        (noShowInvalid ? '<div class="lifecycle-dialog-warning" role="alert">Primero registrá formalmente que la persona no se presentó. Esta solicitud no ejecutará ambas acciones.</div>' : '') +
+        (!counts.conocido ? '<div class="lifecycle-dialog-warning" role="alert">No se pudo verificar si quedan accesos o activos por resolver. Actualizá el detalle antes de continuar.</div>' : '') +
+        '<div class="lifecycle-dialog-warning">' + (!counts.conocido
+          ? 'El estado de seguridad del movimiento todavía no está disponible.'
+          : dependencies
+          ? 'La cancelación seguirá en proceso hasta que se resuelvan estas acciones: ' + pendingSecurity + '. No se registrará una revocación ni devolución por adelantado.'
+          : 'La cancelación podrá cerrarse inmediatamente; no hay accesos ni activos pendientes de resolución.') + '</div>' +
+        '<p>La decisión quedará registrada. No se eliminarán tareas ni datos del onboarding.</p>';
+      submit = '<button type="button" class="btn btn-danger" data-arrival-cancel-submit data-lifecycle-dialog-submit' + (dialog.busy || noShowInvalid || !counts.conocido || !dialog.motivo_codigo ? ' disabled' : '') + '>' + (dialog.busy ? 'Registrando…' : 'Solicitar cancelación') + '</button>';
+    }
+    showModal('<div class="modal-header"><h3 id="lifecycleDialogTitleV19">' + title + '</h3><button type="button" class="btn btn-icon" data-lifecycle-dialog-close aria-label="Cerrar"' + (dialog.busy ? ' disabled' : '') + '>✕</button></div>' +
+      '<div class="modal-body lifecycle-dialog-copy"><div class="lifecycle-dialog-content">' + content + '</div><div class="lifecycle-dialog-actions"><button type="button" class="btn btn-secondary" data-lifecycle-dialog-close' + (dialog.busy ? ' disabled' : '') + '>Volver</button>' + submit + '</div></div>', true);
+    lifecycleDialogFocusV19_();
+  }
+
+  function openLifecycleDialogV19_(kind) {
+    const movement = STATE.detalle && STATE.detalle.movimiento;
+    if (!movement || STATE.lifecycleMutationPending) return;
+    STATE.lifecycleDialogV19 = {
+      kind,
+      movimiento_id: movement.movimiento_id,
+      fecha_nueva: '',
+      motivo: '',
+      motivo_codigo: '',
+      detalle: '',
+      busy: false
+    };
+    renderLifecycleDialogV19_();
+  }
+
+  function closeLifecycleDialogV19_() {
+    const dialog = STATE.lifecycleDialogV19;
+    if (!dialog || dialog.busy) return;
+    const kind = dialog.kind;
+    STATE.lifecycleDialogV19 = null;
+    renderDetail();
+    requestAnimationFrame(() => {
+      const root = document.getElementById('modalRoot');
+      const disclosure = root && root.querySelector('[data-lifecycle-actions-summary]');
+      if (disclosure && disclosure.parentElement) disclosure.parentElement.open = true;
+      const selector = kind === 'no-show' ? '[data-arrival-no-show]' : kind === 'reschedule' ? '[data-arrival-reschedule]' : '[data-arrival-cancel]';
+      const trigger = root && root.querySelector(selector);
+      if (trigger) trigger.focus();
+    });
+  }
+
+  function closeArrivalConfirmationDialogV19_() {
+    if (STATE.lifecycleMutationPending) return;
+    STATE.arrivalConfirmationDialogV19 = null;
+    renderDetail();
+    requestAnimationFrame(() => {
+      const root = document.getElementById('modalRoot');
+      const trigger = root && root.querySelector('[data-arrival-confirm]');
+      if (trigger) trigger.focus();
+    });
+  }
+
+  function handleLifecycleDialogKeydownV19_(event) {
+    const dialog = STATE.lifecycleDialogV19;
+    const arrivalDialog = STATE.arrivalConfirmationDialogV19;
+    if (!dialog && !arrivalDialog) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (STATE.lifecycleMutationPending) return;
+      if (dialog) closeLifecycleDialogV19_();
+      else closeArrivalConfirmationDialogV19_();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = document.getElementById('modalRoot');
+    const focusable = root ? Array.from(root.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]')) : [];
+    if (!focusable.length) {
+      event.preventDefault();
+      const dialogElement = root && root.querySelector('.modal');
+      if (dialogElement) dialogElement.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+  document.addEventListener('keydown', handleLifecycleDialogKeydownV19_);
+
+  function handleLifecycleDialogInputV19_(event) {
+    if (!STATE.lifecycleDialogV19 || STATE.lifecycleDialogV19.busy) return;
+    const target = event.target;
+    if (!target || !target.matches || !target.matches('[data-lifecycle-new-date], [data-lifecycle-reason], [data-lifecycle-cancel-detail]')) return;
+    lifecycleDialogCaptureV19_();
+    if (target.matches('[data-lifecycle-new-date]')) {
+      const preview = document.querySelector('[data-lifecycle-new-date-preview]');
+      if (preview) preview.textContent = STATE.lifecycleDialogV19.fecha_nueva ? formatDate(STATE.lifecycleDialogV19.fecha_nueva) : 'Seleccioná una fecha';
+    }
+  }
+  document.addEventListener('input', handleLifecycleDialogInputV19_);
+
+  function handleLifecycleDialogChangeV19_(event) {
+    if (!STATE.lifecycleDialogV19 || STATE.lifecycleDialogV19.busy) return;
+    if (event.target && event.target.matches && event.target.matches('[data-lifecycle-cancel-reason]')) {
+      lifecycleDialogCaptureV19_();
+      renderLifecycleDialogV19_();
+    }
+  }
+  document.addEventListener('change', handleLifecycleDialogChangeV19_);
+
   async function runLifecycleActionV19(button, method, data, busy, success, recoverPersisted) {
-    await detailAction(button, method, { movimiento_id: STATE.detalle.movimiento.movimiento_id, ...data }, busy, success, recoverPersisted);
+    if (STATE.lifecycleMutationPending) return;
+    STATE.lifecycleMutationPending = true;
+    const dialog = STATE.lifecycleDialogV19;
+    if (dialog) {
+      lifecycleDialogCaptureV19_();
+      dialog.busy = true;
+      renderLifecycleDialogV19_();
+    }
+    const before = STATE.detalle;
+    try {
+      await detailAction(button, method, { movimiento_id: STATE.detalle.movimiento.movimiento_id, ...data }, busy, success, recoverPersisted);
+    } finally {
+      STATE.lifecycleMutationPending = false;
+      if (STATE.lifecycleDialogV19) {
+        if (STATE.detalle !== before) STATE.lifecycleDialogV19 = null;
+        else {
+          STATE.lifecycleDialogV19.busy = false;
+          renderLifecycleDialogV19_();
+        }
+      }
+    }
   }
 
   function confirmArrivalV19() {
@@ -8500,19 +8732,32 @@
   }
 
   async function noShowArrivalV19(button) {
-    if (!confirm('¿Registrar que la persona no se presentó en la fecha programada?')) return;
     await runLifecycleActionV19(button, 'apiWebRegistrarNoPresentacionV19', {}, 'Registrando…', 'Resultado registrado.');
   }
 
   async function rescheduleArrivalV19(button) {
-    const fecha = document.getElementById('arrivalRescheduleDateV19').value;
+    lifecycleDialogCaptureV19_();
+    const dialog = STATE.lifecycleDialogV19;
+    if (!dialog || dialog.kind !== 'reschedule') return;
+    const fecha = String(dialog.fecha_nueva || '').trim();
     if (!fecha) return toast('Seleccioná la nueva fecha de ingreso.', true);
-    await runLifecycleActionV19(button, 'apiWebReprogramarIngresoV19', { fecha_nueva: fecha, motivo: document.getElementById('arrivalRescheduleReasonV19').value }, 'Guardando…', 'Fecha de ingreso actualizada.');
+    if (fecha === STATE.detalle.movimiento.fecha_efectiva) return toast('La nueva fecha debe ser diferente de la fecha programada actual.', true);
+    await runLifecycleActionV19(button, 'apiWebReprogramarIngresoV19', { fecha_nueva: fecha, motivo: dialog.motivo || '' }, 'Guardando…', 'Fecha de ingreso actualizada.');
   }
 
   async function cancelArrivalV19(button) {
-    if (!confirm('La cancelación quedará registrada y no se cerrará hasta resolver los accesos y equipos pendientes. ¿Continuar?')) return;
-    await runLifecycleActionV19(button, 'apiWebSolicitarCancelacionIngresoV19', { motivo_codigo: document.getElementById('cancelReasonV19').value, detalle: document.getElementById('cancelDetailV19').value }, 'Registrando…', 'Cancelación registrada.');
+    lifecycleDialogCaptureV19_();
+    const dialog = STATE.lifecycleDialogV19;
+    if (!dialog || dialog.kind !== 'cancel') return;
+    if (!dialog.motivo_codigo) return toast('Seleccioná un motivo para solicitar la cancelación.', true);
+    if (dialog.motivo_codigo === 'NO_SE_PRESENTO' && STATE.detalle.movimiento.estado_incorporacion !== 'NO_SE_PRESENTO') {
+      return toast('Registrá primero que la persona no se presentó.', true);
+    }
+    const counts = lifecycleCancellationCountsV19_(STATE.detalle);
+    const success = counts.accesos || counts.activos
+      ? 'Cancelación registrada; seguirá en proceso hasta resolver accesos y activos.'
+      : 'Onboarding cancelado.';
+    await runLifecycleActionV19(button, 'apiWebSolicitarCancelacionIngresoV19', { motivo_codigo: dialog.motivo_codigo, detalle: dialog.detalle || '' }, 'Registrando…', success);
   }
 
   async function resolveCancelAccessV19(button) {
@@ -9079,15 +9324,23 @@
       const arrivalSubmit = target.closest('[data-arrival-confirm-submit]');
       if (arrivalSubmit) { await submitArrivalConfirmationV19(arrivalSubmit); return; }
       const arrivalConfirmCancel = target.closest('[data-arrival-confirm-cancel]');
-      if (arrivalConfirmCancel) { STATE.arrivalConfirmationDialogV19 = null; renderDetail(); return; }
+      if (arrivalConfirmCancel) { closeArrivalConfirmationDialogV19_(); return; }
       const arrivalRefresh = target.closest('[data-arrival-confirm-refresh]');
       if (arrivalRefresh) { STATE.arrivalConfirmationDialogV19 = null; renderDetail(); return; }
       const arrivalNoShow = target.closest('[data-arrival-no-show]');
-      if (arrivalNoShow) { await noShowArrivalV19(arrivalNoShow); return; }
+      if (arrivalNoShow) { openLifecycleDialogV19_('no-show'); return; }
       const arrivalReschedule = target.closest('[data-arrival-reschedule]');
-      if (arrivalReschedule) { await rescheduleArrivalV19(arrivalReschedule); return; }
+      if (arrivalReschedule) { openLifecycleDialogV19_('reschedule'); return; }
       const arrivalCancel = target.closest('[data-arrival-cancel]');
-      if (arrivalCancel) { await cancelArrivalV19(arrivalCancel); return; }
+      if (arrivalCancel) { openLifecycleDialogV19_('cancel'); return; }
+      const lifecycleClose = target.closest('[data-lifecycle-dialog-close]');
+      if (lifecycleClose) { closeLifecycleDialogV19_(); return; }
+      const noShowSubmit = target.closest('[data-arrival-no-show-submit]');
+      if (noShowSubmit) { await noShowArrivalV19(noShowSubmit); return; }
+      const rescheduleSubmit = target.closest('[data-arrival-reschedule-submit]');
+      if (rescheduleSubmit) { await rescheduleArrivalV19(rescheduleSubmit); return; }
+      const cancelSubmit = target.closest('[data-arrival-cancel-submit]');
+      if (cancelSubmit) { await cancelArrivalV19(cancelSubmit); return; }
       const cancelAccess = target.closest('[data-cancel-access]');
       if (cancelAccess) { await resolveCancelAccessV19(cancelAccess); return; }
       const cancelAsset = target.closest('[data-cancel-asset]');

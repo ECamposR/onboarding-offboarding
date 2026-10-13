@@ -331,6 +331,18 @@ function webDetalleRespuestaDesdeDatosV18_(
     tareas: tareas.map(tarea => tareaSerializarTarea_(tarea, zona)),
     accesos: accesos.map(acceso => onbSerializarAcceso_(acceso, zona)),
     activos: activos.map(activo => onbSerializarActivo_(activo, zona)),
+    cancelacion_seguridad: esOnboarding ? {
+      accesos_pendientes: accesos.filter(acceso =>
+        acceso.persona_id === movimiento.persona_id &&
+        acceso.movimiento_alta_id === movimiento.movimiento_id &&
+        onbV19AccesoRequiereRevocacion_(acceso)
+      ).length,
+      activos_pendientes: activos.filter(activo =>
+        activo.persona_id === movimiento.persona_id &&
+        activo.movimiento_alta_id === movimiento.movimiento_id &&
+        onbV19ActivoRequiereResolucion_(activo)
+      ).length
+    } : null,
     equipo: esOnboarding
       ? webEquipoEstadoMovimientoV18_(movimiento, activos)
       : { asignado: false, completo: false, identificador_pendiente: false, ambigua: false }

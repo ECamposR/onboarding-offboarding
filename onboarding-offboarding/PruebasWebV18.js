@@ -1136,6 +1136,33 @@ function pruebaDetalleMovimientoV18Pura() {
     'Detalle onboarding debe conservar la respuesta semántica V1.7.3.'
   );
 
+  const movimientoCancelacion = {
+    movimiento_id: 'MOV-CANCEL-SUMMARY', persona_id: 'P-CANCEL-SUMMARY', tipo: 'ONBOARDING',
+    operacion_id: 'SV1', fecha_efectiva: new Date('2026-10-13T12:00:00Z'), estado: 'NUEVO'
+  };
+  const detalleCancelacion = webDetalleRespuestaDesdeDatosV18_(
+    movimientoCancelacion,
+    { persona_id: 'P-CANCEL-SUMMARY', nombre_completo: 'Fixture', estado_laboral: 'PREINGRESO' },
+    'UTC', [],
+    [
+      { persona_id: 'P-CANCEL-SUMMARY', movimiento_alta_id: 'MOV-CANCEL-SUMMARY', estado: 'HABILITADO' },
+      { persona_id: 'P-CANCEL-SUMMARY', movimiento_alta_id: 'MOV-CANCEL-SUMMARY', estado: 'BAJA_SOLICITADA' },
+      { persona_id: 'P-CANCEL-SUMMARY', movimiento_alta_id: 'MOV-CANCEL-SUMMARY', estado: 'RECIBIDO' },
+      { persona_id: 'P-CANCEL-SUMMARY', movimiento_alta_id: 'OTRO', estado: 'HABILITADO' }
+    ],
+    [
+      { persona_id: 'P-CANCEL-SUMMARY', movimiento_alta_id: 'MOV-CANCEL-SUMMARY', estado: 'ASIGNADO' },
+      { persona_id: 'P-CANCEL-SUMMARY', movimiento_alta_id: 'MOV-CANCEL-SUMMARY', estado: 'PENDIENTE' },
+      { persona_id: 'P-CANCEL-SUMMARY', movimiento_alta_id: 'MOV-CANCEL-SUMMARY', estado: 'DEVUELTO' },
+      { persona_id: 'P-CANCEL-SUMMARY', movimiento_alta_id: 'OTRO', estado: 'ASIGNADO' }
+    ],
+    'ONBOARDING'
+  );
+  webTestAssertV18_(
+    detalleCancelacion.cancelacion_seguridad.accesos_pendientes === 2 && detalleCancelacion.cancelacion_seguridad.activos_pendientes === 2,
+    'El resumen de cancelación debe usar los mismos estados canónicos del backend y limitarse al movimiento actual.'
+  );
+
   webTestAssertV18_(
     actual.tareas.map(t => t.tarea_id).join(',') ===
       'T-DET-2,T-DET-1,T-DET-3',
@@ -1343,6 +1370,10 @@ function webTestDetalleLegacyV173_(datos, movimientoId, tipo) {
     tareas: tareas.map(tarea => tareaSerializarTarea_(tarea, zona)),
     accesos: accesos.map(acceso => onbSerializarAcceso_(acceso, zona)),
     activos: activos.map(activo => onbSerializarActivo_(activo, zona)),
+    cancelacion_seguridad: tipo === 'ONBOARDING' ? {
+      accesos_pendientes: accesos.filter(acceso => acceso.persona_id === movimiento.persona_id && acceso.movimiento_alta_id === id && onbV19AccesoRequiereRevocacion_(acceso)).length,
+      activos_pendientes: activos.filter(activo => activo.persona_id === movimiento.persona_id && activo.movimiento_alta_id === id && onbV19ActivoRequiereResolucion_(activo)).length
+    } : null,
     equipo: webEquipoEstadoMovimientoV18_(movimiento, activos)
   };
 }
