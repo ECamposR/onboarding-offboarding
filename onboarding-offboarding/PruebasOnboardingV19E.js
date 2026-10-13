@@ -92,6 +92,9 @@ function pruebaOnboardingV19EPura() {
     try { apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-12' }); } catch (_) { denied = true; }
     assert(denied, 'usuario sin RRHH/ADMIN no puede confirmar incorporación');
     state.authorized = true;
+    let futureDateRejected = false;
+    try { apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-20' }); } catch (error) { futureDateRejected = /no puede ser futura/.test(error.message); }
+    assert(futureDateRejected && state.movements[0].estado_incorporacion === 'PENDIENTE', 'la validación backend sigue rechazando fechas reales futuras aunque el formulario proponga una fecha');
     let result = apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-12' });
     assert(result.accion === 'INGRESO_CONFIRMADO' && state.people[0].estado_laboral === 'ACTIVO', 'confirmación autorizada activa persona explícitamente');
     assert(state.movements[0].fecha_efectiva instanceof Date && tareaFechaISOZona_(state.movements[0].fecha_efectiva, 'UTC') === '2026-10-12' && state.movements[0].fecha_incorporacion_real instanceof Date, 'fecha programada no se sobrescribe con fecha real');
@@ -103,13 +106,24 @@ function pruebaOnboardingV19EPura() {
     state.movements = [baseMove({ movimiento_id: 'M6', codigo: 'ONB-2026-0006', persona_id: 'P6', estado_incorporacion: 'PENDIENTE' })];
     state.people = [{ persona_id: 'P6', estado_laboral: 'PREINGRESO' }];
     state.tasks = Array.from({ length: 12 }, (_, i) => ({ ...task('T6-' + i, 'PENDIENTE'), movimiento_id: 'M6' }));
-    state.accesses = Array.from({ length: 5 }, (_, i) => ({ acceso_id: 'A6-' + i, persona_id: 'P6', movimiento_alta_id: 'M6', estado: i === 0 ? 'HABILITADO' : 'RECIBIDO' }));
+    state.tasks.slice(0, 5).forEach((t, i) => Object.assign(t, { categoria: 'CREDENCIALES', sistema_id: 'SYS-' + i }));
+    state.accesses = [];
+    const noRowsSummary = onbV19PreparacionResumen_({}, state.movements[0]);
+    assert(noRowsSummary.accesos_habilitados_count === 0 && noRowsSummary.accesos_total_count === 5, 'cinco sistemas requeridos sin filas de Accesos se resumen como 0 de 5');
+    state.accesses = Array.from({ length: 5 }, (_, i) => ({ acceso_id: 'A6-' + i, persona_id: 'P6', movimiento_alta_id: 'M6', sistema_id: 'SYS-' + i, estado: i < 3 ? 'HABILITADO' : 'RECIBIDO' }));
+    const partialAccessSummary = onbV19PreparacionResumen_({}, state.movements[0]);
+    assert(partialAccessSummary.accesos_habilitados_count === 3 && partialAccessSummary.accesos_total_count === 5, 'solo sistemas HABILITADO cuentan: tres de cinco, no credenciales RECIBIDO');
+    const otherProfileSummary = onbV19PreparacionResumen_({}, state.movements[0]);
+    state.tasks = state.tasks.filter(t => t.categoria !== 'CREDENCIALES' || ['SYS-0', 'SYS-1', 'SYS-2'].includes(t.sistema_id));
+    const differentProfileSummary = onbV19PreparacionResumen_({}, state.movements[0]);
+    assert(otherProfileSummary.accesos_total_count === 5 && differentProfileSummary.accesos_total_count === 3, 'total requerido varía según sistemas de credenciales del perfil');
+    state.tasks = Array.from({ length: 12 }, (_, i) => ({ ...task('T6-' + i, 'PENDIENTE'), movimiento_id: 'M6', ...(i < 5 ? { categoria: 'CREDENCIALES', sistema_id: 'SYS-' + i } : {}) }));
     state.assets = [{ asignacion_id: 'AS6', persona_id: 'P6', movimiento_alta_id: 'M6', tipo_activo: 'LAPTOP', identificador: 'EQ6', estado: 'ASIGNADO' }];
     result = apiWebConfirmarIngresoV19({ movimiento_id: 'M6', fecha_real: '2026-10-12' });
     const pendingEvent = state.events.find(e => e.dedupe_key === 'INGRESO_CONFIRMADO:M6');
     const pendingPayload = pendingEvent && pendingEvent.datos_json;
     assert(state.people[0].estado_laboral === 'ACTIVO' && state.movements[0].estado === 'POST_INGRESO' && state.movements[0].estado_incorporacion === 'CONFIRMADO', 'ingreso confirmado con obligaciones pendientes conserva POST_INGRESO y activa a la persona');
-    assert(state.tasks.every(t => t.estado === 'PENDIENTE') && pendingPayload.obligatorias_pendientes_count === 12 && pendingPayload.accesos_habilitados_count === 1 && pendingPayload.accesos_total_count === 5 && pendingPayload.equipo_estado === 'ASIGNADO', 'confirmación conserva tareas y añade resumen no sensible de preparación al evento');
+    assert(state.tasks.every(t => t.estado === 'PENDIENTE') && pendingPayload.obligatorias_pendientes_count === 12 && pendingPayload.accesos_habilitados_count === 3 && pendingPayload.accesos_total_count === 5 && pendingPayload.equipo_estado === 'ASIGNADO', 'confirmación conserva tareas y añade resumen no sensible de preparación al evento');
     state.accesses = []; state.assets = [];
     state.movements = [baseMove({ movimiento_id: 'M5', codigo: 'ONB-2026-0005', persona_id: 'P5' })];
     state.people = [{ persona_id: 'P5', estado_laboral: 'PREINGRESO' }];

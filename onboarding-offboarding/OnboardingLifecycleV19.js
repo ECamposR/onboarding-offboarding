@@ -50,7 +50,16 @@ function onbV19PreparacionResumen_(ctx, movimiento) {
   const accesos = ctxLeerTablaV18_(ctx, 'Accesos').filter(a =>
     a.persona_id === movimiento.persona_id && a.movimiento_alta_id === movimiento.movimiento_id
   );
-  const habilitados = accesos.filter(a => a.estado === 'HABILITADO').length;
+  // La matriz de accesos define el total por sistemas únicos de tareas
+  // CREDENCIALES, no por las filas que ya existan en Accesos.
+  const sistemasRequeridos = [...new Set(tareas
+    .filter(t => t.categoria === 'CREDENCIALES' && t.sistema_id)
+    .map(t => String(t.sistema_id)))];
+  const accesoPorSistema = new Map(accesos.map(a => [String(a.sistema_id || ''), a]));
+  const habilitados = sistemasRequeridos.filter(sistemaId => {
+    const acceso = accesoPorSistema.get(sistemaId);
+    return acceso && acceso.estado === 'HABILITADO';
+  }).length;
   const activos = ctxLeerTablaV18_(ctx, 'Activos').filter(a =>
     a.persona_id === movimiento.persona_id && a.movimiento_alta_id === movimiento.movimiento_id
   );
@@ -61,7 +70,7 @@ function onbV19PreparacionResumen_(ctx, movimiento) {
   return {
     obligatorias_pendientes_count: obligatoriasPendientes,
     accesos_habilitados_count: habilitados,
-    accesos_total_count: accesos.length,
+    accesos_total_count: sistemasRequeridos.length,
     equipo_estado: equipoEstado
   };
 }

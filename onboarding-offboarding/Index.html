@@ -4740,7 +4740,10 @@
       pendingAccess.forEach(a => { html += '<div class="task-actions"><span>Confirmar revocación de acceso · ' + esc(a.sistema_nombre || a.sistema_id || 'Sistema') + '</span>' + (canIt ? '<button class="btn btn-small btn-secondary" data-cancel-access="' + esc(a.acceso_id) + '">Revocación confirmada</button>' : '') + '</div>'; });
       pendingAssets.forEach(a => { html += '<div class="task-actions"><span>Resolver equipo · ' + esc(a.tipo_activo + ' · ' + a.identificador) + '</span>' + (canManager ? '<button class="btn btn-small btn-secondary" data-cancel-asset="' + esc(a.asignacion_id) + '" data-result="RECUPERADO">Recuperado</button> <button class="btn btn-small btn-secondary" data-cancel-asset="' + esc(a.asignacion_id) + '" data-result="NO_ENTREGADO">Nunca se entregó</button>' : '') + '</div>'; });
     } else if (canHr && !['CANCELADO','COMPLETADO'].includes(m.estado)) {
-      if (estado === 'PENDIENTE') html += '<div class="form-grid"><div class="field"><label>Fecha real de ingreso</label><input type="date" id="arrivalDateV19"></div><div class="field" style="justify-content:flex-end"><button class="btn btn-primary" data-arrival-confirm>Confirmar incorporación</button></div></div>';
+      if (estado === 'PENDIENTE') {
+        const arrivalDate = onboardingArrivalDateDraftV19_(m);
+        html += '<div class="form-grid"><div class="field"><label>Fecha real de ingreso</label><input type="date" id="arrivalDateV19" value="' + esc(arrivalDate) + '"></div><div class="field" style="justify-content:flex-end"><button class="btn btn-primary" data-arrival-confirm>Confirmar incorporación</button></div></div>';
+      }
       const op = (STATE.bootstrap.operaciones || []).find(x => x.operacion_id === m.operacion_id);
       let today = '';
       try { today = new Intl.DateTimeFormat('en-CA', { timeZone: op && op.zona_horaria || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); } catch (_) {}
@@ -4755,17 +4758,44 @@
     return html + '</section>';
   }
 
+  function onboardingArrivalDateDraftV19_(movement) {
+    const movementId = String(movement && movement.movimiento_id || '');
+    const previous = STATE.arrivalDateDraftV19;
+    const currentInput = document.getElementById('arrivalDateV19');
+    if (previous && previous.movimiento_id === movementId && currentInput) {
+      previous.value = String(currentInput.value || '');
+    }
+    if (!previous || previous.movimiento_id !== movementId) {
+      // fecha_efectiva ya llega como YYYY-MM-DD serializado en la zona
+      // horaria de la operación. Mantenerla como texto evita conversiones UTC.
+      const scheduledDate = typeof (movement && movement.fecha_efectiva) === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(movement.fecha_efectiva)
+        ? movement.fecha_efectiva
+        : '';
+      STATE.arrivalDateDraftV19 = {
+        movimiento_id: movementId,
+        value: scheduledDate
+      };
+    }
+    return STATE.arrivalDateDraftV19.value;
+  }
+
   function onboardingPreparationV19_(detail) {
     const tasks = detail.tareas || [];
     const pendingTasks = tasks.filter(task => task.obligatoria === true && !isResolved(task.estado)).length;
     const movementId = detail.movimiento.movimiento_id;
     const accesses = (detail.accesos || []).filter(access => !access.movimiento_alta_id || access.movimiento_alta_id === movementId);
-    const enabledAccesses = accesses.filter(access => access.estado === 'HABILITADO').length;
+    const credentialTasks = tasks.filter(task => task.sistema_id && task.categoria === 'CREDENCIALES');
+    const systems = [...new Set(credentialTasks.map(task => String(task.sistema_id)))];
+    const accessMap = new Map(accesses.map(access => [String(access.sistema_id || ''), access]));
+    const enabledAccesses = systems.filter(systemId => {
+      const access = accessMap.get(systemId);
+      return access && access.estado === 'HABILITADO';
+    }).length;
     const equipment = detail.equipo || {};
     const equipmentLabel = equipment.ambigua ? 'asignación ambigua' : equipment.completo ? 'asignado' :
       equipment.identificador_pendiente ? 'falta el identificador' : equipment.asignado ? 'asignación incompleta' :
         tasks.some(task => ['ON-011', 'ON-012'].includes(task.codigo_catalogo) && !isResolved(task.estado)) ? 'pendiente' : 'no requerido';
-    return { pendingTasks, enabledAccesses, totalAccesses: accesses.length, equipmentLabel };
+    return { pendingTasks, enabledAccesses, totalAccesses: systems.length, equipmentLabel };
   }
 
 
