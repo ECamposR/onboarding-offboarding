@@ -188,6 +188,16 @@ function pruebaDashboardBootstrapV18Pura() {
   );
 
   webTestAssertV18_(
+    webFechaZonaContextoV18_(
+      new Date('2026-10-13T05:30:00Z'),
+      'SV1',
+      indices.operacionesPorId,
+      true
+    ) === '2026-10-12 23:30:00',
+    'El timestamp de registro debe serializarse en la zona local de operación antes de comparar vencimientos.'
+  );
+
+  webTestAssertV18_(
     JSON.stringify(webResponsablesContextoV18_(
       'SV1',
       'RRHH',
@@ -825,6 +835,8 @@ function webTestDashboardLegacyV173_(
           false
         ),
 
+        registrado_at: webTestFechaLegacyV173_(m.registrado_at, operacion, true),
+
         estado: m.estado,
 
         estado_etiqueta: tareaEtiquetaMovimiento_(m.estado),
@@ -904,6 +916,8 @@ function webTestDashboardLegacyV173_(
           operacion,
           false
         ),
+
+        registrado_at: movimiento.registrado_at,
 
         obligatoria: tarea.obligatoria === true,
 
@@ -993,6 +1007,7 @@ function pruebaDetalleMovimientoV18Pura() {
       rrhh_email: 'rrhh@example.test',
       it_email: 'it@example.test',
       fecha_efectiva: fechaEfectiva,
+      registrado_at: new Date('2026-10-13T05:30:00Z'),
       estado: 'PREPARACION',
       ticket_referencia: '',
       observaciones: ''
@@ -1295,6 +1310,9 @@ function webTestDetalleLegacyV173_(datos, movimientoId, tipo) {
   movimientoRespuesta[tipo === 'ONBOARDING' ? 'fecha_efectiva' : 'fecha_salida'] =
     tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
   movimientoRespuesta.estado = movimiento.estado;
+  movimientoRespuesta.registrado_at = movimiento.registrado_at instanceof Date
+    ? Utilities.formatDate(movimiento.registrado_at, zona, 'yyyy-MM-dd HH:mm:ss')
+    : (typeof movimiento.registrado_at === 'string' ? movimiento.registrado_at : '');
   movimientoRespuesta.estado_etiqueta = tareaEtiquetaMovimiento_(movimiento.estado);
   movimientoRespuesta.ticket_referencia = movimiento.ticket_referencia || '';
   movimientoRespuesta.rrhh_email = movimiento.rrhh_email;

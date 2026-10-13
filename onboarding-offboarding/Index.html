@@ -2587,6 +2587,23 @@
   }
 
 
+  function taskPlazoAnteriorRegistroV19_(fechaLimite, registradoAt) {
+    const due = String(fechaLimite || '').slice(0, 10);
+    const recorded = String(registradoAt || '');
+    const creationMatch = recorded.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$/);
+    const validDay = value => {
+      const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!match) return false;
+      const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+      return date.toISOString().slice(0, 10) === value;
+    };
+    if (!validDay(due) || !creationMatch || !validDay(creationMatch[1])) return false;
+    const clock = creationMatch[2].split(':').map(Number);
+    if (clock[0] > 23 || clock[1] > 59 || (clock[2] != null && clock[2] > 59)) return false;
+    return due < creationMatch[1];
+  }
+
+
   function taskPresentationGroupsV18_(tasks) {
     const compare = (left, right) => left < right ? -1 : (left > right ? 1 : 0);
     const dateKey = task => String(task.fecha_limite || '9999-99-99');
@@ -3614,6 +3631,7 @@
         days = Math.round((Date.parse(due + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
       }
       const blocked = task.estado === 'BLOQUEADA';
+      const plazoAnteriorRegistro = taskPlazoAnteriorRegistroV19_(due, task.registrado_at);
       const rank = blocked ? 0 : (days !== null && days < 0 ? 1 : (days === 0 ? 2 : (days !== null ? 3 : 4)));
       const urgency = days === null
         ? (due ? formatDate(due) : (blocked ? 'Bloqueada' : 'Sin fecha'))
@@ -3624,7 +3642,7 @@
             : days === 1
               ? 'Mañana'
               : formatDate(due);
-      return { task, rank, days, due, urgency };
+      return { task, rank, days, due, urgency, plazoAnteriorRegistro };
     }).sort((a, b) =>
       a.rank - b.rank ||
       ((a.due || '9999-99-99').localeCompare(b.due || '9999-99-99')) ||
@@ -3856,7 +3874,8 @@
                       task.persona + ' · ' + task.codigo_movimiento
                     ) +
                   '</small>' +
-                '<small class="dashboard-urgency ' + (entry.rank <= 2 ? 'urgent' : '') + '">' + esc(entry.urgency) + '</small>' +
+              '<small class="dashboard-urgency ' + (entry.rank <= 2 ? 'urgent' : '') + '">' + esc(entry.urgency) + '</small>' +
+                (entry.plazoAnteriorRegistro ? '<small class="task-deadline-context" title="El plazo planificado ya había pasado cuando se registró este onboarding.">Plazo anterior al registro · El plazo planificado ya había pasado cuando se registró este onboarding.</small>' : '') +
 
               '</a>';
             }
@@ -4741,8 +4760,8 @@
       pendingAssets.forEach(a => { html += '<div class="task-actions"><span>Resolver equipo · ' + esc(a.tipo_activo + ' · ' + a.identificador) + '</span>' + (canManager ? '<button class="btn btn-small btn-secondary" data-cancel-asset="' + esc(a.asignacion_id) + '" data-result="RECUPERADO">Recuperado</button> <button class="btn btn-small btn-secondary" data-cancel-asset="' + esc(a.asignacion_id) + '" data-result="NO_ENTREGADO">Nunca se entregó</button>' : '') + '</div>'; });
     } else if (canHr && !['CANCELADO','COMPLETADO'].includes(m.estado)) {
       if (estado === 'PENDIENTE') {
-        const arrivalDate = onboardingArrivalDateDraftV19_(m);
-        html += '<div class="form-grid"><div class="field"><label>Fecha real de ingreso</label><input type="date" id="arrivalDateV19" value="' + esc(arrivalDate) + '"></div><div class="field" style="justify-content:flex-end"><button class="btn btn-primary" data-arrival-confirm>Confirmar incorporación</button></div></div>';
+        html += '<p>Fecha programada de ingreso: <strong>' + esc(formatDate(m.fecha_efectiva)) + '</strong></p>' +
+          '<button type="button" class="btn btn-primary" data-arrival-confirm>Confirmar incorporación</button>';
       }
       const op = (STATE.bootstrap.operaciones || []).find(x => x.operacion_id === m.operacion_id);
       let today = '';
@@ -4758,25 +4777,45 @@
     return html + '</section>';
   }
 
-  function onboardingArrivalDateDraftV19_(movement) {
-    const movementId = String(movement && movement.movimiento_id || '');
-    const previous = STATE.arrivalDateDraftV19;
-    const currentInput = document.getElementById('arrivalDateV19');
-    if (previous && previous.movimiento_id === movementId && currentInput) {
-      previous.value = String(currentInput.value || '');
+  function arrivalConfirmationDialogCurrentV19_() {
+    const draft = STATE.arrivalConfirmationDialogV19;
+    const movement = STATE.detalle && STATE.detalle.movimiento;
+    return !!draft && !!movement && draft.movimiento_id === movement.movimiento_id &&
+      draft.fecha_programada === movement.fecha_efectiva;
+  }
+
+  function renderArrivalConfirmationDialogV19_() {
+    const draft = STATE.arrivalConfirmationDialogV19;
+    const movement = STATE.detalle && STATE.detalle.movimiento;
+    if (!draft || !movement) return;
+    const currentDateInput = document.getElementById('arrivalConfirmationDateV19');
+    if (currentDateInput && currentDateInput.value) draft.fecha_real = currentDateInput.value;
+    if (!arrivalConfirmationDialogCurrentV19_()) {
+      showModal('<div class="modal-header"><h3>La fecha programada cambió</h3><button type="button" class="btn btn-icon" data-arrival-confirm-cancel aria-label="Cerrar">✕</button></div>' +
+        '<div class="modal-body"><p>La programación actual es ' + esc(formatDate(movement.fecha_efectiva)) + '. Revisá el movimiento antes de confirmar.</p><button type="button" class="btn btn-primary" data-arrival-confirm-refresh>Revisar movimiento</button></div>', true);
+      return;
     }
-    if (!previous || previous.movimiento_id !== movementId) {
-      // fecha_efectiva ya llega como YYYY-MM-DD serializado en la zona
-      // horaria de la operación. Mantenerla como texto evita conversiones UTC.
-      const scheduledDate = typeof (movement && movement.fecha_efectiva) === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(movement.fecha_efectiva)
-        ? movement.fecha_efectiva
-        : '';
-      STATE.arrivalDateDraftV19 = {
-        movimiento_id: movementId,
-        value: scheduledDate
-      };
-    }
-    return STATE.arrivalDateDraftV19.value;
+    const prepared = onboardingPreparationV19_(STATE.detalle);
+    const pending = prepared.pendingTasks > 0
+      ? '<div class="info-panel"><strong>Preparación pendiente</strong><p>' + prepared.pendingTasks + ' tareas obligatorias · ' + prepared.enabledAccesses + ' de ' + prepared.totalAccesses + ' accesos habilitados · Equipo: ' + esc(prepared.equipmentLabel) + '.</p><small>Confirmar el ingreso no completa ni resuelve estas tareas. El onboarding seguirá abierto mientras haya obligaciones pendientes.</small></div>'
+      : '<p>La confirmación registra el ingreso real; no cambia los estados de las tareas.</p>';
+    const dateChoice = draft.otra_fecha
+      ? '<div class="field"><label for="arrivalConfirmationDateV19">Fecha real de incorporación</label><input type="date" id="arrivalConfirmationDateV19" value="' + esc(draft.fecha_real) + '"></div>'
+      : '<p>Fecha real propuesta: <strong>' + esc(formatDate(draft.fecha_programada)) + '</strong></p>';
+    showModal('<div class="modal-header"><h3>Confirmar incorporación</h3><button type="button" class="btn btn-icon" data-arrival-confirm-cancel aria-label="Cerrar">✕</button></div>' +
+      '<div class="modal-body"><p>Fecha programada: <strong>' + esc(formatDate(draft.fecha_programada)) + '</strong></p>' +
+      '<label class="arrival-different-date"><input type="checkbox" data-arrival-different-date' + (draft.otra_fecha ? ' checked' : '') + '> La persona ingresó en otra fecha</label>' +
+      dateChoice + pending +
+      '<div class="modal-actions"><button type="button" class="btn btn-secondary" data-arrival-confirm-cancel>Cancelar</button><button type="button" class="btn btn-primary" data-arrival-confirm-submit>Confirmar</button></div></div>', true);
+  }
+
+  function toggleArrivalDifferentDateV19_(checkbox) {
+    const draft = STATE.arrivalConfirmationDialogV19;
+    if (!draft) return;
+    const dateInput = document.getElementById('arrivalConfirmationDateV19');
+    if (dateInput && dateInput.value) draft.fecha_real = dateInput.value;
+    draft.otra_fecha = checkbox.checked === true;
+    renderArrivalConfirmationDialogV19_();
   }
 
   function onboardingPreparationV19_(detail) {
@@ -5342,6 +5381,9 @@
 
               : '<span class="badge">Opcional</span>'
           ) +
+          (taskPlazoAnteriorRegistroV19_(task.fecha_limite, STATE.detalle.movimiento.registrado_at)
+            ? '<details class="task-deadline-context"><summary>Plazo anterior al registro</summary><small>El plazo planificado ya había pasado cuando se registró este onboarding.</small></details>'
+            : '') +
 
         '</div>' +
 
@@ -8411,17 +8453,50 @@
     await detailAction(button, method, { movimiento_id: STATE.detalle.movimiento.movimiento_id, ...data }, busy, success, recoverPersisted);
   }
 
-  async function confirmArrivalV19(button) {
-    const fecha = document.getElementById('arrivalDateV19').value;
+  function confirmArrivalV19() {
+    const movement = STATE.detalle && STATE.detalle.movimiento;
+    if (!movement || movement.estado_incorporacion !== 'PENDIENTE' || isMovementTerminalV19_(movement)) return;
+    // fecha_efectiva llega como date-only en la zona horaria de la operación.
+    const scheduled = typeof movement.fecha_efectiva === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(movement.fecha_efectiva)
+      ? movement.fecha_efectiva
+      : '';
+    if (!scheduled) return toast('No se pudo leer la fecha programada actual. Actualizá el movimiento y volvé a intentar.', true);
+    STATE.arrivalConfirmationDialogV19 = {
+      movimiento_id: movement.movimiento_id,
+      fecha_programada: scheduled,
+      fecha_real: scheduled,
+      otra_fecha: false
+    };
+    renderArrivalConfirmationDialogV19_();
+  }
+
+  async function submitArrivalConfirmationV19(button) {
+    const draft = STATE.arrivalConfirmationDialogV19;
+    if (!arrivalConfirmationDialogCurrentV19_()) {
+      renderArrivalConfirmationDialogV19_();
+      return;
+    }
+    const differentDate = document.querySelector('#modalRoot [data-arrival-different-date]');
+    const dateInput = document.getElementById('arrivalConfirmationDateV19');
+    const fecha = differentDate && differentDate.checked
+      ? String(dateInput && dateInput.value || '')
+      : draft.fecha_programada;
     if (!fecha) return toast('Seleccioná la fecha real de incorporación.', true);
-    const preparation = onboardingPreparationV19_(STATE.detalle);
-    const pendingMessage = preparation.pendingTasks > 0
-      ? '\n\nPreparación pendiente: ' + preparation.pendingTasks + ' tareas obligatorias; ' + preparation.enabledAccesses + ' de ' + preparation.totalAccesses + ' accesos habilitados; equipo: ' + preparation.equipmentLabel + '. El onboarding seguirá abierto y podrás continuar después de confirmar.'
-      : '\n\nLa preparación obligatoria está resuelta. La confirmación no modificará el estado de las tareas.';
-    if (!confirm('¿Confirmar que la incorporación ocurrió el ' + fecha + '?' + pendingMessage)) return;
-    await runLifecycleActionV19(button, 'apiWebConfirmarIngresoV19', { fecha_real: fecha }, 'Confirmando…', 'Incorporación confirmada.', detail =>
+    if (!arrivalConfirmationDialogCurrentV19_()) {
+      renderArrivalConfirmationDialogV19_();
+      return;
+    }
+    const movementId = draft.movimiento_id;
+    await runLifecycleActionV19(button, 'apiWebConfirmarIngresoV19', {
+      fecha_real: fecha,
+      fecha_programada_esperada: draft.fecha_programada
+    }, 'Confirmando…', 'Incorporación confirmada.', detail =>
       detail.movimiento.estado_incorporacion === 'CONFIRMADO' && detail.movimiento.fecha_incorporacion_real === fecha
     );
+    if (STATE.detalle && STATE.detalle.movimiento && STATE.detalle.movimiento.movimiento_id === movementId &&
+        STATE.detalle.movimiento.estado_incorporacion === 'CONFIRMADO') {
+      STATE.arrivalConfirmationDialogV19 = null;
+    }
   }
 
   async function noShowArrivalV19(button) {
@@ -8995,7 +9070,18 @@
       }
 
       const arrivalConfirm = target.closest('[data-arrival-confirm]');
-      if (arrivalConfirm) { await confirmArrivalV19(arrivalConfirm); return; }
+      if (arrivalConfirm) { confirmArrivalV19(); return; }
+      const arrivalDifferentDate = target.closest('[data-arrival-different-date]');
+      if (arrivalDifferentDate) {
+        toggleArrivalDifferentDateV19_(arrivalDifferentDate);
+        return;
+      }
+      const arrivalSubmit = target.closest('[data-arrival-confirm-submit]');
+      if (arrivalSubmit) { await submitArrivalConfirmationV19(arrivalSubmit); return; }
+      const arrivalConfirmCancel = target.closest('[data-arrival-confirm-cancel]');
+      if (arrivalConfirmCancel) { STATE.arrivalConfirmationDialogV19 = null; renderDetail(); return; }
+      const arrivalRefresh = target.closest('[data-arrival-confirm-refresh]');
+      if (arrivalRefresh) { STATE.arrivalConfirmationDialogV19 = null; renderDetail(); return; }
       const arrivalNoShow = target.closest('[data-arrival-no-show]');
       if (arrivalNoShow) { await noShowArrivalV19(arrivalNoShow); return; }
       const arrivalReschedule = target.closest('[data-arrival-reschedule]');

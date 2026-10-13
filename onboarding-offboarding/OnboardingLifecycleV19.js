@@ -104,6 +104,10 @@ function apiWebConfirmarIngresoV19(entrada) {
     movimiento = onbV19ObtenerMovimiento_(id);
     if (movimiento.estado === 'CANCELADO' || movimiento.estado === 'CANCELACION_EN_PROCESO') throw new Error('No se puede confirmar un onboarding cancelado o en cancelación.');
     fechaProgramada = onbV19FechaISO_(movimiento.fecha_efectiva, operacion.zona_horaria || Session.getScriptTimeZone()).iso;
+    const fechaProgramadaEsperada = String(entrada.fecha_programada_esperada || '').trim();
+    if (fechaProgramadaEsperada && onbV19FechaISO_(fechaProgramadaEsperada, operacion.zona_horaria || Session.getScriptTimeZone()).iso !== fechaProgramada) {
+      throw new Error('La fecha programada cambió. Actualizá el movimiento antes de confirmar.');
+    }
     if (movimiento.estado_incorporacion === 'CONFIRMADO') {
       yaConfirmado = true;
     } else {

@@ -298,6 +298,7 @@ function webDetalleRespuestaDesdeDatosV18_(
   datosMovimiento[esOnboarding ? 'fecha_efectiva' : 'fecha_salida'] =
     tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
   datosMovimiento.estado = movimiento.estado;
+  datosMovimiento.registrado_at = webDetalleFechaHoraSerializadaV19_(movimiento.registrado_at, zona);
   datosMovimiento.estado_etiqueta =
     tareaEtiquetaMovimiento_(movimiento.estado);
   datosMovimiento.ticket_referencia = movimiento.ticket_referencia || '';

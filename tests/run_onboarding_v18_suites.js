@@ -159,9 +159,10 @@ if (errorMutexFixture.taskMutationPending !== null || errorMutexFixture.detail.c
   throw new Error('Task error release must preserve already-confirmed STATE');
 }
 console.log('PASS rapid-click mutex, disabled rerenders, serialized follow-up, error release, and request sequence');
+const taskBeforeRegistration = vm.runInNewContext('(' + extractInlineFunction('taskPlazoAnteriorRegistroV19_') + ')');
 const dashboardPriority = vm.runInNewContext(
   '(' + extractInlineFunction('dashboardTaskPriorityV18_') + ')',
-  { formatDate: value => 'DATE:' + value }
+  { formatDate: value => 'DATE:' + value, taskPlazoAnteriorRegistroV19_: taskBeforeRegistration }
 );
 const visibleDashboardTasks = vm.runInNewContext(
   '(' + extractInlineFunction('dashboardVisibleTasksV18_') + ')'
@@ -279,6 +280,15 @@ if (urgencyById.blocked !== 'Hoy' || urgencyById.overdue !== 'Vencida · 2 días
     urgencyById.tomorrow !== 'Mañana' || urgencyById.future !== 'DATE:2026-10-12' || urgencyById['no-date'] !== 'Sin fecha') {
   throw new Error('Dashboard due-date urgency labels incorrect');
 }
+if (!taskBeforeRegistration('2026-10-09', '2026-10-13 00:30:00') ||
+    taskBeforeRegistration('2026-10-13', '2026-10-13 00:30:00') ||
+    taskBeforeRegistration('2026-10-14', '2026-10-13 00:30:00') ||
+    taskBeforeRegistration('2026-10-09', '') ||
+    taskBeforeRegistration('2026-02-30', '2026-03-01 00:00:00')) {
+  throw new Error('Late-at-registration label must require valid, sufficient local timestamps and a strictly earlier deadline.');
+}
+const classifiedDue = dashboardPriority([{ tarea_id: 'late-at-registration', fecha_limite: '2026-10-09', registrado_at: '2026-10-13 00:30:00', estado: 'PENDIENTE' }], '2026-10-13')[0];
+if (!classifiedDue.plazoAnteriorRegistro || classifiedDue.urgency !== 'Vencida · 4 días') throw new Error('Late-at-registration context must complement, not replace, normal overdue urgency.');
 if (dashboardPriority([], '2026-10-05').length !== 0 || dashboardPriority([dueFixtures[2]], '2026-10-05').length !== 1) {
   throw new Error('Dashboard priority must support empty and single-task cases');
 }
@@ -376,7 +386,7 @@ const dashboardRenderContext = vm.createContext({
   STATE: { dashboard: { movimientos: [lifecycleActionMovements[0]], mis_tareas: [] }, dashboardTasksExpanded: false },
   bootstrapUser: { email: 'hr@example.test', admin_global: false, permisos: [{ rol: 'RRHH', operacion_id: 'OP-1' }] },
   dashboardTodayISO_: () => '2026-10-12', dashboardMovementActionItemsV19_: movementActionItems,
-  dashboardTaskPriorityV18_: () => [], dashboardAttentionVisibleV18_: entries => entries,
+  dashboardTaskPriorityV18_: dashboardPriority, dashboardAttentionVisibleV18_: entries => entries,
   dashboardAttentionMovementIdsV18_: vm.runInNewContext('(' + extractInlineFunction('dashboardAttentionMovementIdsV18_') + ')', {
     dashboardTaskPriorityV18_: () => [], dashboardMovementNeedsAttentionV18_: vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNeedsAttentionV18_') + ')')
   }),
@@ -391,6 +401,12 @@ if (!dashboardElements.stats.innerHTML.includes('1</div>') || !dashboardElements
     !dashboardElements.myTasks.innerHTML.includes('Confirmar resultado del ingreso') || dashboardElements.myTasks.innerHTML.includes('Sin tareas asignadas')) {
   throw new Error('Dashboard must count and surface pending HR decisions without inventing tasks');
 }
+dashboardRenderContext.STATE.dashboard.mis_tareas = [{ tarea_id: 'TASK-LATE', movimiento_id: 'MOV-LATE', descripcion: 'Solicitar credenciales', persona: 'Persona', codigo_movimiento: 'ONB-TEST', estado: 'PENDIENTE', fecha_limite: '2026-10-09', registrado_at: '2026-10-13 00:30:00' }];
+dashboardRenderContext.renderMyTasks();
+if (!dashboardElements.myTasks.innerHTML.includes('Plazo anterior al registro') || !dashboardElements.myTasks.innerHTML.includes('El plazo planificado ya había pasado cuando se registró este onboarding.') || !dashboardElements.myTasks.innerHTML.includes('Vencida · 3 días')) {
+  throw new Error('Dashboard attention must show the late-at-registration explanation while preserving its overdue label.');
+}
+dashboardRenderContext.STATE.dashboard.mis_tareas = [];
 dashboardRenderContext.STATE.bootstrap.usuario = { email: 'it@example.test', admin_global: false, permisos: [{ rol: 'IT', operacion_id: 'OP-1' }] };
 dashboardRenderContext.renderMyTasks();
 if (!dashboardElements.myTasks.innerHTML.includes('Sin tareas asignadas') || dashboardElements.myTasks.innerHTML.includes('Confirmar resultado del ingreso')) {
@@ -511,9 +527,16 @@ function extractInlineFunction(name) {
 async function testActualMovementDetailRender() {
   const calls = [];
   const confirmationPrompts = [];
-  const ui = { modal: '', toasts: [], loading: [], focused: [], arrivalInput: { value: '' }, historyNodes: {
+  const ui = { modal: '', toasts: [], loading: [], focused: [], arrivalInput: { value: '' }, arrivalCheckbox: { checked: false }, arrivalDialogDate: { value: '' }, historyNodes: {
     historyMovements: { innerHTML: '' }, historyTotal: { textContent: '' }, historyPageLabel: { textContent: '' },
-    historyOperation: { value: '', innerHTML: '' }, activeMovementsView: { hidden: false }, historyMovementsView: { hidden: true }
+    historyOperation: { value: '', innerHTML: '' }, activeMovementsView: { hidden: false }, historyMovementsView: { hidden: true },
+    modalRoot: { classList: { remove() {}, add() {} }, set innerHTML(value) {
+      ui.modal = value;
+      const checked = String(value).match(/data-arrival-different-date(?:\s+checked| checked)/);
+      ui.arrivalCheckbox.checked = !!checked;
+      const date = String(value).match(/id="arrivalConfirmationDateV19" value="([^"]*)"/);
+      if (date) ui.arrivalDialogDate.value = date[1];
+    } }
   } };
   const detailContext = vm.createContext({
     STATE: {
@@ -532,16 +555,21 @@ async function testActualMovementDetailRender() {
     },
     toast: (message, isError) => ui.toasts.push({ message, isError }),
     requestAnimationFrame: callback => callback(),
-    document: { getElementById: id => ui.historyNodes[id] || (id === 'arrivalDateV19'
+    document: { getElementById: id => ui.historyNodes[id] || (id === 'arrivalConfirmationDateV19'
+      ? (ui.modal.includes('id="arrivalConfirmationDateV19"') ? ui.arrivalDialogDate : null)
+      : id === 'arrivalDateV19'
       ? ui.arrivalInput
       : id === 'modalRoot'
         ? { classList: { remove() {}, add() {} }, set innerHTML(value) { ui.modal = value; } }
         : { setAttribute() {}, focus() { ui.focused.push(id); }, scrollIntoView() {} }),
-      querySelector: () => ({ disabled: false, setAttribute() {} }),
+      querySelector: selector => selector.includes('data-arrival-different-date') ? ui.arrivalCheckbox : ({ disabled: false, setAttribute() {} }),
       querySelectorAll: () => [],
     },
     esc: value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
-    operationName: id => id, formatDate: value => value || '—',
+    operationName: id => id, formatDate: value => {
+      const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      return match ? match[3] + '/' + match[2] + '/' + match[1] : (value || '—');
+    },
     renderOnboardingSummary: () => '<section data-test-onboarding-summary></section>',
     renderOffboardingSummary: () => '<section data-test-offboarding-summary></section>',
     renderTaskTab: () => '<section data-test-task-tab></section>',
@@ -553,7 +581,7 @@ async function testActualMovementDetailRender() {
     'isMovementTerminalV19_', 'renderTerminalSummaryV19_',
     'showModal', 'closeModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
     'renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'historyNowV19_', 'historyCacheKeyV19_', 'invalidateHistoryCacheV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'handleOpenMovementClickV19_',
-    'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19', 'onboardingPreparationV19_', 'onboardingArrivalDateDraftV19_', 'isResolved']) {
+    'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19', 'submitArrivalConfirmationV19', 'arrivalConfirmationDialogCurrentV19_', 'renderArrivalConfirmationDialogV19_', 'toggleArrivalDifferentDateV19_', 'onboardingPreparationV19_', 'isResolved']) {
     vm.runInContext(extractInlineFunction(name), detailContext);
   }
   const frontendAccessTasks = Array.from({ length: 5 }, (_, index) => ({ categoria: 'CREDENCIALES', sistema_id: 'SYS-' + index, obligatoria: true, estado: 'PENDIENTE' }));
@@ -607,26 +635,6 @@ async function testActualMovementDetailRender() {
     }
   }
   detailContext.STATE.bootstrap.usuario = roles[1].user;
-  detailContext.STATE.arrivalDateDraftV19 = null;
-  ui.arrivalInput.value = '';
-  const scheduledToday = fixture('PENDIENTE_CONFIRMACION', 'PENDIENTE', false);
-  scheduledToday.movimiento.fecha_efectiva = '2026-10-13';
-  let lifecycleMarkup = detailContext.renderOnboardingLifecycleV19_(scheduledToday);
-  if (!lifecycleMarkup.includes('id="arrivalDateV19" value="2026-10-13"')) throw new Error('Arrival date input must prefill today from the operation date-only value.');
-  if (!lifecycleMarkup.includes('type="date" id="arrivalDateV19"')) throw new Error('Prefilled arrival date must remain editable.');
-  ui.arrivalInput.value = '2026-10-11';
-  lifecycleMarkup = detailContext.renderOnboardingLifecycleV19_(scheduledToday);
-  if (!lifecycleMarkup.includes('id="arrivalDateV19" value="2026-10-11"')) throw new Error('Rerender must preserve the user-edited actual date for the same movement.');
-  const nextMovement = fixture('PENDIENTE_CONFIRMACION', 'PENDIENTE', false);
-  nextMovement.movimiento.movimiento_id = 'M-NEXT';
-  nextMovement.movimiento.fecha_efectiva = '2026-10-10';
-  lifecycleMarkup = detailContext.renderOnboardingLifecycleV19_(nextMovement);
-  if (!lifecycleMarkup.includes('id="arrivalDateV19" value="2026-10-10"')) throw new Error('Opening another movement must initialize its own scheduled date, not reuse a prior draft.');
-  if (!lifecycleMarkup.includes('type="date" id="arrivalDateV19"')) throw new Error('A past scheduled date must remain an editable proposed actual date.');
-  ui.arrivalInput.value = '2026-10-10';
-  nextMovement.movimiento.fecha_efectiva = '2026-10-09';
-  lifecycleMarkup = detailContext.renderOnboardingLifecycleV19_(nextMovement);
-  if (!lifecycleMarkup.includes('id="arrivalDateV19" value="2026-10-10"')) throw new Error('Same-movement updates must not overwrite a user-edited date.');
   detailContext.STATE.bootstrap.usuario = roles[1].user;
   detailContext.fixture = fixture('PENDIENTE_CONFIRMACION', 'PENDIENTE', false);
   await detailContext.openMovement('M-DETAIL', { taskId: 'T-1' });
@@ -647,7 +655,7 @@ async function testActualMovementDetailRender() {
     detailContext.fixture.persona.estado_laboral = 'ACTIVO';
   };
   detailContext.server = async (endpoint, data) => {
-    calls.push({ endpoint, id: data && data.movimiento_id, fecha_real: data && data.fecha_real });
+    calls.push({ endpoint, id: data && data.movimiento_id, fecha_real: data && data.fecha_real, fecha_programada_esperada: data && data.fecha_programada_esperada });
     if (endpoint === 'apiWebListarHistorialMovimientosV19') return { ok: true, items: [{ movimiento_id: 'M-DETAIL', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', estado: 'COMPLETADO', persona: 'Persona Fixture', operacion: 'San Salvador', puesto_id: 'DEV', fecha_efectiva: '2020-10-12', fecha_incorporacion_real: '2026-10-12', cerrado_at: '2026-10-12 12:00' }], total: 1, page: 1, page_size: 25, total_pages: 1, has_next: false, has_previous: false };
     if (endpoint === 'apiWebDetalleMovimiento') return JSON.parse(JSON.stringify(detailContext.fixture));
     if (endpoint !== 'apiWebConfirmarIngresoV19') throw new Error('Unexpected confirmation mutation: ' + endpoint);
@@ -670,9 +678,23 @@ async function testActualMovementDetailRender() {
   const button = () => ({ disabled: false, dataset: {}, textContent: 'Confirmar incorporación' });
 
   resetConfirmation('success');
+  detailContext.fixture.movimiento.movimiento_id = 'M-TEST3';
+  detailContext.fixture.movimiento.codigo = 'ONB-2026-0003';
+  detailContext.fixture.movimiento.fecha_efectiva = '2026-10-15';
+  detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  const writesBeforeStaleSchedule = confirmationWrites;
+  detailContext.confirmArrivalV19();
+  if (!ui.modal.includes('Fecha programada: <strong>15/10/2026</strong>') || !ui.modal.includes('Fecha real propuesta: <strong>15/10/2026</strong>')) throw new Error('Test 3 dialog must initially show its 15 October schedule.');
+  detailContext.STATE.detalle.movimiento.fecha_efectiva = '2026-10-16';
+  await detailContext.submitArrivalConfirmationV19(button());
+  if (confirmationWrites !== writesBeforeStaleSchedule || !ui.modal.includes('La fecha programada cambió') || !ui.modal.includes('16/10/2026')) throw new Error('A reprogramming while the dialog is open must block stale submission and request review.');
+  detailContext.fixture.movimiento.fecha_efectiva = '2026-10-16';
+  detailContext.confirmArrivalV19();
+  if (!ui.modal.includes('Fecha programada: <strong>16/10/2026</strong>') || !ui.modal.includes('Fecha real propuesta: <strong>16/10/2026</strong>')) throw new Error('After reprogramming Test 3, a new dialog must use 16 October and discard the prior proposal.');
   detailContext.fixture.tareas = Array.from({ length: 12 }, (_, index) => ({ tarea_id: 'P-' + index, codigo_catalogo: 'ON-' + index, obligatoria: true, estado: 'PENDIENTE' }));
+  detailContext.fixture.tareas[0].codigo_catalogo = 'ON-012';
   detailContext.fixture.tareas.slice(0, 5).forEach((task, index) => Object.assign(task, { categoria: 'CREDENCIALES', sistema_id: 'SYS-' + index }));
-  detailContext.fixture.accesos = Array.from({ length: 5 }, (_, index) => ({ acceso_id: 'PA-' + index, movimiento_alta_id: 'M-DETAIL', sistema_id: 'SYS-' + index, estado: index < 3 ? 'HABILITADO' : 'RECIBIDO' }));
+  detailContext.fixture.accesos = [];
   detailContext.fixture.equipo = { asignado: false, completo: false, identificador_pendiente: false, ambigua: false };
   detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
   const pendingSummary = detailContext.renderSummaryTab(detailContext.STATE.detalle);
@@ -680,11 +702,27 @@ async function testActualMovementDetailRender() {
       pendingSummary.indexOf('aria-label="Siguiente paso"') > pendingSummary.indexOf('aria-label="Estado de incorporación"')) {
     throw new Error('Pending onboarding must prioritize its operational next step and expose one primary confirmation action.');
   }
-  await detailContext.confirmArrivalV19(button());
-  if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || detailContext.STATE.detalle.persona.estado_laboral !== 'ACTIVO' || detailContext.STATE.detalle.movimiento.fecha_incorporacion_real !== '2026-10-11' || detailContext.STATE.detalle.movimiento.fecha_efectiva !== '2026-10-12' || !detailContext.STATE.dashboardDirty || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
+  detailContext.confirmArrivalV19();
+  if (!ui.modal.includes('Fecha programada: <strong>16/10/2026</strong>') || !ui.modal.includes('Fecha real propuesta: <strong>16/10/2026</strong>') ||
+      ui.modal.includes('id="arrivalConfirmationDateV19"') || !ui.modal.includes('La persona ingresó en otra fecha') ||
+      !ui.modal.includes('12 tareas obligatorias') || !ui.modal.includes('0 de 5 accesos habilitados') || !ui.modal.includes('Equipo: pendiente') ||
+      !ui.modal.includes('no completa ni resuelve estas tareas')) {
+    throw new Error('Arrival dialog must default to the current schedule, hide alternate date input, and explain pending 0/5 access/equipment work.');
+  }
+  ui.arrivalCheckbox.checked = true;
+  detailContext.toggleArrivalDifferentDateV19_(ui.arrivalCheckbox);
+  if (!ui.modal.includes('id="arrivalConfirmationDateV19"') || ui.arrivalDialogDate.value !== '2026-10-16') throw new Error('Choosing another date must reveal an editable selector initialized to the scheduled date.');
+  ui.arrivalDialogDate.value = '2026-10-14';
+  detailContext.renderArrivalConfirmationDialogV19_();
+  if (ui.arrivalDialogDate.value !== '2026-10-14') throw new Error('A dialog rerender must preserve the alternate date selected by RRHH.');
+  await detailContext.submitArrivalConfirmationV19(button());
+  if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || detailContext.STATE.detalle.persona.estado_laboral !== 'ACTIVO' || detailContext.STATE.detalle.movimiento.fecha_incorporacion_real !== '2026-10-14' || detailContext.STATE.detalle.movimiento.fecha_efectiva !== '2026-10-16' || !detailContext.STATE.dashboardDirty || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
     throw new Error('Successful confirmation response must update the detail and display success');
   }
-  if (calls.filter(call => call.endpoint === 'apiWebConfirmarIngresoV19').at(-1).fecha_real !== '2026-10-11') throw new Error('Confirmation RPC must submit the date selected by RRHH without changing the scheduled date.');
+  if (calls.filter(call => call.endpoint === 'apiWebConfirmarIngresoV19').at(-1).fecha_real !== '2026-10-14' ||
+      calls.filter(call => call.endpoint === 'apiWebConfirmarIngresoV19').at(-1).fecha_programada_esperada !== '2026-10-16') {
+    throw new Error('Confirmation RPC must submit the selected date separately from the current scheduled date.');
+  }
   const postIngresoDetail = fixture('POST_INGRESO', 'CONFIRMADO', 'pending-task');
   postIngresoDetail.tareas = Array.from({ length: 12 }, (_, index) => ({ tarea_id: 'POST-' + index, codigo_catalogo: 'ON-' + index, obligatoria: true, estado: 'PENDIENTE' }));
   postIngresoDetail.tareas.slice(0, 5).forEach((task, index) => Object.assign(task, { categoria: 'CREDENCIALES', sistema_id: 'SYS-' + index }));
@@ -693,29 +731,35 @@ async function testActualMovementDetailRender() {
   if (!postSummary.includes('12 tareas obligatorias pendientes') || !postSummary.includes('3 de 5') || !postSummary.includes('El onboarding sigue abierto') || postSummary.includes('data-arrival-confirm')) {
     throw new Error('After confirmation with pending work, the summary must highlight remaining work and must not ask RRHH to confirm again.');
   }
-  if (!confirmationPrompts.at(-1).includes('12 tareas obligatorias') || !confirmationPrompts.at(-1).includes('3 de 5 accesos habilitados') || (ui.modal.match(/data-arrival-confirm/g) || []).length > 1) {
-    throw new Error('Confirmation must disclose pending preparation before proceeding and render a single primary confirmation action.');
-  }
+  if ((ui.modal.match(/data-arrival-confirm/g) || []).length > 1) throw new Error('Confirmation UX must keep a single primary action.');
+  resetConfirmation('success');
+  detailContext.fixture.tareas = Array.from({ length: 12 }, (_, index) => ({ tarea_id: 'P-' + index, codigo_catalogo: 'ON-' + index, obligatoria: true, estado: 'PENDIENTE' }));
+  detailContext.fixture.tareas.slice(0, 5).forEach((task, index) => Object.assign(task, { categoria: 'CREDENCIALES', sistema_id: 'SYS-' + index }));
+  detailContext.fixture.accesos = Array.from({ length: 5 }, (_, index) => ({ acceso_id: 'PA-' + index, movimiento_alta_id: 'M-DETAIL', sistema_id: 'SYS-' + index, estado: index < 3 ? 'HABILITADO' : 'RECIBIDO' }));
+  detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  detailContext.confirmArrivalV19();
+  if (!ui.modal.includes('12 tareas obligatorias') || !ui.modal.includes('3 de 5 accesos habilitados')) throw new Error('Confirmation warning must use the same required-system total as the post-confirmation summary and event.');
   resetConfirmation('null-after-commit');
-  await detailContext.confirmArrivalV19(button());
+  detailContext.confirmArrivalV19(); await detailContext.submitArrivalConfirmationV19(button());
   if (confirmationWrites !== 1 || detailContext.STATE.detalle.movimiento.estado_incorporacion !== 'CONFIRMADO' || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
     throw new Error('Null post-commit response must recover persisted confirmation through a read-only detail RPC');
   }
   resetConfirmation('after-error');
-  await detailContext.confirmArrivalV19(button());
+  detailContext.confirmArrivalV19(); await detailContext.submitArrivalConfirmationV19(button());
   if (detailContext.STATE.detalle.movimiento.estado !== 'COMPLETADO' || !ui.toasts.some(t => t.message.includes('Incorporación confirmada') && !t.isError)) {
     throw new Error('Transport failure after commit must recover persisted confirmation');
   }
   resetConfirmation('before-error');
-  await detailContext.confirmArrivalV19(button());
+  detailContext.confirmArrivalV19(); await detailContext.submitArrivalConfirmationV19(button());
   if (detailContext.STATE.detalle.movimiento.estado_incorporacion !== 'PENDIENTE' || ui.toasts.some(t => t.message.includes('Incorporación confirmada')) || !ui.toasts.some(t => t.isError)) {
     throw new Error('Failure before commit must remain an error and must not report success');
   }
   resetConfirmation('deferred');
   const doubleClickButton = button();
-  const firstConfirmation = detailContext.confirmArrivalV19(doubleClickButton);
+  detailContext.confirmArrivalV19();
+  const firstConfirmation = detailContext.submitArrivalConfirmationV19(doubleClickButton);
   await Promise.resolve();
-  const secondConfirmation = detailContext.confirmArrivalV19(doubleClickButton);
+  const secondConfirmation = detailContext.submitArrivalConfirmationV19(doubleClickButton);
   await secondConfirmation;
   if (confirmationWrites !== 1 || !releaseConfirmation) throw new Error('Double click must reserve the button and issue only one confirmation RPC');
   releaseConfirmation();
@@ -729,7 +773,7 @@ async function testActualMovementDetailRender() {
   const realMovement = {
     movimiento_id: 'M-DETAIL', codigo: 'ONB-2026-0001', tipo: 'ONBOARDING', persona_id: 'P-DETAIL',
     operacion_id: 'SV-SS', departamento_id: 'D-1', puesto_id: 'DEV', perfil: 'OPERATIVO',
-    fecha_efectiva: rpcDate('2026-10-12T12:00:00Z'), estado: 'COMPLETADO', estado_incorporacion: 'CONFIRMADO',
+    fecha_efectiva: rpcDate('2026-10-12T12:00:00Z'), registrado_at: rpcDate('2026-10-13T07:30:00Z'), estado: 'COMPLETADO', estado_incorporacion: 'CONFIRMADO',
     fecha_incorporacion_real: rpcDate('2026-10-12T12:00:00Z'), incorporacion_confirmada_por: 'rrhh@example.test',
     incorporacion_confirmada_at: rpcDate('2026-10-12T12:00:00Z'), observaciones: ''
   };
@@ -840,7 +884,7 @@ async function testActualHistoryFrontend() {
     isResolved: state => ['COMPLETADA', 'NO_APLICA'].includes(state), statusBadge: state => '<span>' + state + '</span>', console: { debug: (...args) => timingLogs.push(args) }
   });
   for (const name of ['renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'historyNowV19_', 'historyCacheKeyV19_', 'invalidateHistoryCacheV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'applyHistoryFiltersV19_', 'refreshDashboard',
-    'isMovementTerminalV19_', 'renderTerminalSummaryV19_', 'renderTerminalResourcesV19_', 'renderSummaryTab', 'renderResourcesTab', 'renderNotesTab', 'renderTask', 'onboardingPreparationV19_']) vm.runInContext(extractInlineFunction(name), historyContext);
+    'isMovementTerminalV19_', 'renderTerminalSummaryV19_', 'renderTerminalResourcesV19_', 'renderSummaryTab', 'renderResourcesTab', 'renderNotesTab', 'renderTask', 'onboardingPreparationV19_', 'taskPlazoAnteriorRegistroV19_']) vm.runInContext(extractInlineFunction(name), historyContext);
   await historyContext.setMovementViewV19_('HISTORY');
   if (calls.length !== 1 || calls[0].endpoint !== 'apiWebListarHistorialMovimientosV19' || !nodes.historyMovements.innerHTML.includes('data-open-movement="M-H"') || !nodes.historyMovements.innerHTML.includes('Completado') || !nodes.historyMovements.innerHTML.includes('Desarrolladora') || nodes.historyTotal.textContent !== '51 movimientos') throw new Error('History view must lazily request and render terminal movement cards.');
   await historyContext.setMovementViewV19_('ACTIVE');
@@ -885,11 +929,11 @@ async function testActualHistoryFrontend() {
       movimiento_id: 'M-H', codigo: testCase.tipo === 'ONBOARDING' ? 'ONB-2026-0001' : 'OFF-2026-0001',
       tipo: testCase.tipo, persona_id: 'P-H', operacion_id: 'SV-SS', departamento_id: 'D-1', puesto_id: 'DEV',
       fecha_efectiva: rpcDate('2026-10-12T12:00:00Z'), estado: testCase.estado,
-      estado_incorporacion: testCase.incorporacion || '',
+      estado_incorporacion: testCase.incorporacion || '', registrado_at: rpcDate('2026-10-13T07:30:00Z'),
       fecha_incorporacion_real: testCase.real ? rpcDate(testCase.real + 'T12:00:00Z') : '',
       motivo_cancelacion: testCase.estado === 'CANCELADO' ? 'DECISION_EMPRESA' : '', detalle_cancelacion: ''
     };
-    const taskRows = [{ tarea_id: 'T-H', movimiento_id: 'M-H', codigo_catalogo: 'ON-012', descripcion: 'Tarea histórica', estado: 'COMPLETADA', obligatoria: true }];
+    const taskRows = [{ tarea_id: 'T-H', movimiento_id: 'M-H', codigo_catalogo: 'ON-012', descripcion: 'Tarea histórica', estado: 'COMPLETADA', obligatoria: true, fecha_limite: rpcDate('2026-10-12T12:00:00Z') }];
     const accessRows = Array.from({ length: 5 }, (_, index) => ({ acceso_id: 'A-' + index, persona_id: 'P-H', movimiento_alta_id: 'M-H', sistema_id: 'SYS-' + index, estado: 'REVOCADO' }));
     const assetRows = [{ asignacion_id: 'AS-H', persona_id: 'P-H', tipo_activo: 'LAPTOP', identificador: 'EQ-H', movimiento_alta_id: 'M-H', estado: 'DEVUELTO' }];
     return JSON.parse(JSON.stringify(context.webDetalleRespuestaDesdeDatosV18_(
@@ -908,6 +952,7 @@ async function testActualHistoryFrontend() {
     if (/data-arrival-|data-save-ticket|data-activate-tech/.test(summary) || /data-batch-|data-revoke-|data-register-equipment|data-cancel-/.test(resources) || /data-add-observation|data-toggle-manual-task/.test(notes) || /data-task-id|data-workflow-go/.test(task)) {
       throw new Error('Terminal movement detail must render all tabs in consultation mode without mutation controls.');
     }
+    if (!task.includes('Plazo anterior al registro') || !task.includes('El plazo planificado ya había pasado cuando se registró este onboarding.')) throw new Error('Detail task must explain a deadline that predates movement registration.');
     if (!summary.includes('Modo consulta') || !summary.includes(testCase.title) || !summary.includes(testCase.result) ||
         !summary.includes(testCase.scheduledLabel) || !summary.includes('Fecha de cierre:2026-10-12 12:00') ||
         (testCase.tipo === 'ONBOARDING' && summary.includes('Fecha efectiva de baja')) ||
@@ -918,6 +963,10 @@ async function testActualHistoryFrontend() {
       throw new Error('Terminal summary labels/dates or read-only data are incorrect for ' + testCase.tipo + ' / ' + testCase.estado + ' / ' + testCase.incorporacion);
     }
   }
+  const noCreationHistory = backendDetail(terminalCases[0]);
+  noCreationHistory.movimiento.registrado_at = '';
+  historyContext.STATE.detalle = noCreationHistory;
+  if (historyContext.renderTask(noCreationHistory.tareas[0]).includes('Plazo anterior al registro')) throw new Error('Missing historical registration timestamp must not invent a late-at-registration classification.');
   const unknownTypeDetail = backendDetail(terminalCases[0]);
   unknownTypeDetail.movimiento.tipo = 'DESCONOCIDO';
   const unknownSummary = historyContext.renderSummaryTab(unknownTypeDetail);

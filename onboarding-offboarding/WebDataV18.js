@@ -171,6 +171,13 @@ function webMovimientoResumenV18_(movimiento, perfil, indices) {
       false
     ),
 
+    registrado_at: webFechaZonaContextoV18_(
+      movimiento.registrado_at,
+      movimiento.operacion_id,
+      indices.operacionesPorId,
+      true
+    ),
+
     estado: movimiento.estado,
 
 
@@ -302,6 +309,8 @@ function webDashboardV18_(perfil, indices, operacionesVisibles) {
           indices.operacionesPorId,
           false
         ),
+
+        registrado_at: mov.registrado_at,
 
         obligatoria: t.obligatoria === true,
 

@@ -95,6 +95,9 @@ function pruebaOnboardingV19EPura() {
     let futureDateRejected = false;
     try { apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-20' }); } catch (error) { futureDateRejected = /no puede ser futura/.test(error.message); }
     assert(futureDateRejected && state.movements[0].estado_incorporacion === 'PENDIENTE', 'la validación backend sigue rechazando fechas reales futuras aunque el formulario proponga una fecha');
+    let staleScheduleRejected = false;
+    try { apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-12', fecha_programada_esperada: '2026-10-11' }); } catch (error) { staleScheduleRejected = /fecha programada cambió/.test(error.message); }
+    assert(staleScheduleRejected && state.movements[0].estado_incorporacion === 'PENDIENTE', 'backend rechaza confirmación basada en fecha programada obsoleta sin escribir');
     let result = apiWebConfirmarIngresoV19({ movimiento_id: 'M1', fecha_real: '2026-10-12' });
     assert(result.accion === 'INGRESO_CONFIRMADO' && state.people[0].estado_laboral === 'ACTIVO', 'confirmación autorizada activa persona explícitamente');
     assert(state.movements[0].fecha_efectiva instanceof Date && tareaFechaISOZona_(state.movements[0].fecha_efectiva, 'UTC') === '2026-10-12' && state.movements[0].fecha_incorporacion_real instanceof Date, 'fecha programada no se sobrescribe con fecha real');
