@@ -81,7 +81,7 @@ function pruebaOnboardingV19EPura() {
     if (state.failDetailOnce) { state.failDetailOnce = false; throw new Error('simulated detail build failure after commit'); }
     const movement = dbPorId_('Movimientos', 'movimiento_id', id);
     const person = dbPorId_('Personas', 'persona_id', movement.persona_id);
-    return { movimiento: { ...movement }, persona: { ...person }, tareas: dbBuscar_('Tareas', { movimiento_id: id }).map(x => ({ ...x })), accesos: state.accesses.map(x => ({ ...x })), activos: state.assets.map(x => ({ ...x })) };
+    return { movimiento: { ...movement, cerrado_at: movement.cerrado_at instanceof Date ? Utilities.formatDate(movement.cerrado_at, 'UTC', 'yyyy-MM-dd HH:mm:ss') : movement.cerrado_at || '' }, persona: { ...person }, tareas: dbBuscar_('Tareas', { movimiento_id: id }).map(x => ({ ...x })), accesos: state.accesses.map(x => ({ ...x })), activos: state.assets.map(x => ({ ...x })) };
   };
   movFechaLimite_ = (date, offset) => offset === '' || offset == null ? '' : '2026-10-08';
   SpreadsheetApp.flush = () => {};
@@ -184,6 +184,7 @@ function pruebaOnboardingV19EPura() {
     state.assets = [{ asignacion_id: 'AS1', persona_id: 'P3', movimiento_alta_id: 'M3', estado: 'ASIGNADO' }];
     result = apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M3', motivo_codigo: 'DECISION_EMPRESA', detalle: 'prueba' });
     assert(result.accion === 'CANCELACION_EN_PROCESO' && state.movements[0].estado === 'CANCELACION_EN_PROCESO', 'solicitud de cancelación permanece en proceso por seguridad');
+    assert(result.detalle.movimiento.cerrado_at === '', 'la cancelación en proceso no presenta una fecha de cierre todavía');
     assert(state.accesses[0].estado === 'BAJA_SOLICITADA' && state.accesses[0].movimiento_cancelacion_id === 'M3' && state.assets[0].estado === 'ASIGNADO', 'solicita revocación sin fingir que el acceso se revocó ni el equipo se devolvió');
     assert(state.accesses.slice(1).every(a => a.estado === 'REPORTADO') && state.tasks.length === 7 && state.tasks.every(t => t.estado === 'PENDIENTE'), 'cancelación conserva cuatro accesos REPORTADO y las siete tareas pendientes como historial');
     assert(state.events.at(-1).evento_codigo === 'CANCELACION_INICIADA', 'notifica solo inicio de cancelación');
@@ -203,6 +204,7 @@ function pruebaOnboardingV19EPura() {
     state.actor = 'gerencia@example.test';
     result = apiWebResolverActivoCancelacionV19({ movimiento_id: 'M3', asignacion_id: 'AS1', resultado: 'NO_ENTREGADO' });
     assert(result.accion === 'CANCELADO' && state.movements[0].estado === 'CANCELADO' && state.people[0].estado_laboral === 'PREINGRESO', 'cierra solo después de resolver acceso y equipo sin crear offboarding');
+    assert(result.detalle.movimiento.cerrado_at === Utilities.formatDate(state.movements[0].cerrado_at, 'UTC', 'yyyy-MM-dd HH:mm:ss'), 'la respuesta inmediata incluye la fecha de cierre persistida y serializada del movimiento cancelado');
     assert(state.assets[0].estado === 'NO_ENTREGADO' && !state.assets[0].fecha_devolucion && state.events.at(-1).evento_codigo === 'MOVIMIENTO_CANCELADO', 'no reporta devolución física para equipo no entregado');
     assert(state.tasks.length === 7 && state.tasks.every(t => t.estado === 'PENDIENTE'), 'cierre preserva los estados históricos de preparación de tareas');
     const finalEvents = eventsBefore();

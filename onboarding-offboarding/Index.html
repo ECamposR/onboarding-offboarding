@@ -5292,6 +5292,7 @@
 
 
     const cancelling = detail.movimiento.estado === 'CANCELACION_EN_PROCESO';
+    const cancelled = detail.movimiento.estado === 'CANCELADO';
     const activeMarkup = groups.active.length
       ? '<div class="task-list">' + groups.active.map(task => renderTask(task)).join('') + '</div>'
       : '<div class="empty task-group-empty">No hay tareas pendientes o activas.</div>';
@@ -5299,10 +5300,10 @@
       ? '<div id="completed-task-group" class="task-list task-list-resolved"' + (completedExpanded ? '' : ' hidden') + '>' + groups.resolved.map(task => renderTask(task)).join('') + '</div>'
       : '';
 
-    return (cancelling ? '<div class="info-panel"><strong>Estado de las tareas al iniciar la cancelación</strong><p>Se conservan como registro histórico. No es necesario continuar estas tareas de preparación durante la cancelación.</p></div>' : '') +
+    return ((cancelling || cancelled) ? '<div class="info-panel"><strong>' + (cancelled ? 'Tareas al cancelar' : 'Estado de las tareas al iniciar la cancelación') + '</strong><p>Se conservan como registro histórico. No es necesario continuar estas tareas de preparación durante la cancelación.</p></div>' : '') +
       '<div class="task-groups">' +
-      '<div class="task-count-summary">' + (cancelling ? groups.active.length + ' sin resolver · ' + groups.resolved.length + ' resueltas al iniciar la cancelación' : groups.active.length + ' activas · ' + groups.resolved.length + ' resueltas') + '</div>' +
-      '<section class="task-group" aria-label="' + (cancelling ? 'Tareas al iniciar la cancelación' : 'Tareas pendientes y activas') + '">' + activeMarkup + '</section>' +
+      '<div class="task-count-summary">' + ((cancelling || cancelled) ? groups.active.length + ' sin completar al cancelar · ' + groups.resolved.length + ' resueltas al iniciar la cancelación' : groups.active.length + ' activas · ' + groups.resolved.length + ' resueltas') + '</div>' +
+      '<section class="task-group" aria-label="' + ((cancelling || cancelled) ? 'Tareas al cancelar' : 'Tareas pendientes y activas') + '">' + activeMarkup + '</section>' +
       (groups.resolved.length
         ? '<section class="task-group task-group-completed" aria-label="Tareas completadas"><button type="button" class="btn btn-small btn-secondary" data-toggle-completed-tasks aria-expanded="' + completedExpanded + '" aria-controls="completed-task-group">' +
           (completedExpanded ? 'Ocultar completadas' : 'Ver completadas (' + groups.resolved.length + ')') + '</button>' + resolvedMarkup + '</section>'
@@ -5405,9 +5406,10 @@
 
           '</div>' +
 
-          statusBadge(
-            task.estado
-          ) +
+          statusBadge(task.estado) +
+          (STATE.detalle && STATE.detalle.movimiento && STATE.detalle.movimiento.estado === 'CANCELADO' && !isResolved(task.estado)
+            ? '<small class="task-cancelled-history-label">Sin completar al cancelar</small>'
+            : '') +
 
         '</div>' +
 
@@ -8300,6 +8302,7 @@
       toast(
         successText
       );
+      return true;
 
     } catch (
       error
@@ -8314,7 +8317,7 @@
           renderDetail();
           if (recoverPersisted(actual)) {
             toast(successText);
-            return;
+            return true;
           }
         } catch (recoveryError) {
           // Preserve the original operation error; the recovery read is best effort.
@@ -8331,6 +8334,7 @@
         error.message,
         true
       );
+      return false;
 
     }
 
@@ -8628,13 +8632,29 @@
           : 'La cancelación podrá cerrarse inmediatamente; no hay accesos ni activos pendientes de resolución.') + '</div>' +
         '<p>La decisión quedará registrada. No se eliminarán tareas ni datos del onboarding.</p>';
       submit = '<button type="button" class="btn btn-danger" data-arrival-cancel-submit data-lifecycle-dialog-submit' + (dialog.busy || noShowInvalid || !counts.conocido || !dialog.motivo_codigo ? ' disabled' : '') + '>' + (dialog.busy ? 'Registrando…' : 'Solicitar cancelación') + '</button>';
+    } else if (dialog.kind === 'cancel-access') {
+      const access = (detail.accesos || []).find(item => item.acceso_id === dialog.acceso_id && item.movimiento_alta_id === movement.movimiento_id);
+      const system = access && systemById(access.sistema_id);
+      title = 'Confirmar revocación de acceso';
+      content = access
+        ? '<p><strong>' + personName + '</strong> · ' + operation + '</p><p>Acceso: <strong>' + esc(system ? system.nombre : access.sistema_nombre || access.sistema_id || 'Sistema') + '</strong></p><p>Estado actual: <strong>' + esc(access.estado || '—') + '</strong></p><div class="lifecycle-dialog-warning">Confirmá únicamente después de verificar que el acceso fue deshabilitado. Esta acción registra la revocación de este acceso; no modifica otros accesos ni activos.</div>'
+        : '<div class="lifecycle-dialog-warning" role="alert">No se encontró el acceso de este movimiento. Actualizá el detalle antes de continuar.</div>';
+      submit = '<button type="button" class="btn btn-primary" data-cancel-resolution-submit data-lifecycle-dialog-submit' + (dialog.busy || !access ? ' disabled' : '') + '>' + (dialog.busy ? 'Registrando…' : 'Confirmar revocación') + '</button>';
+    } else if (dialog.kind === 'cancel-asset') {
+      const asset = (detail.activos || []).find(item => item.asignacion_id === dialog.asignacion_id && item.movimiento_alta_id === movement.movimiento_id);
+      const recovered = dialog.resultado === 'RECUPERADO';
+      title = recovered ? 'Confirmar recuperación del activo' : 'Confirmar que no fue entregado';
+      content = asset
+        ? '<p><strong>' + personName + '</strong> · ' + operation + '</p><p>Activo: <strong>' + esc([asset.tipo_activo, asset.identificador].filter(Boolean).join(' · ') || 'Activo') + '</strong></p><p>Estado actual: <strong>' + esc(asset.estado || '—') + '</strong></p><div class="lifecycle-dialog-warning">' + (recovered ? 'Confirmá que el equipo fue recuperado físicamente. Esta acción no resuelve accesos ni otros activos.' : 'Confirmá que este equipo nunca fue entregado a la persona. No se registrará una devolución física.') + '</div>'
+        : '<div class="lifecycle-dialog-warning" role="alert">No se encontró el activo de este movimiento. Actualizá el detalle antes de continuar.</div>';
+      submit = '<button type="button" class="btn btn-primary" data-cancel-resolution-submit data-lifecycle-dialog-submit' + (dialog.busy || !asset ? ' disabled' : '') + '>' + (dialog.busy ? 'Registrando…' : recovered ? 'Confirmar recuperación' : 'Confirmar no entregado') + '</button>';
     }
     showModal('<div class="modal-header"><h3 id="lifecycleDialogTitleV19">' + title + '</h3><button type="button" class="btn btn-icon" data-lifecycle-dialog-close aria-label="Cerrar"' + (dialog.busy ? ' disabled' : '') + '>✕</button></div>' +
       '<div class="modal-body lifecycle-dialog-copy"><div class="lifecycle-dialog-content">' + content + '</div><div class="lifecycle-dialog-actions"><button type="button" class="btn btn-secondary" data-lifecycle-dialog-close' + (dialog.busy ? ' disabled' : '') + '>Volver</button>' + submit + '</div></div>', true);
     lifecycleDialogFocusV19_();
   }
 
-  function openLifecycleDialogV19_(kind) {
+  function openLifecycleDialogV19_(kind, context) {
     const movement = STATE.detalle && STATE.detalle.movimiento;
     if (!movement || STATE.lifecycleMutationPending) return;
     STATE.lifecycleDialogV19 = {
@@ -8644,6 +8664,9 @@
       motivo: '',
       motivo_codigo: '',
       detalle: '',
+      acceso_id: context && context.acceso_id || '',
+      asignacion_id: context && context.asignacion_id || '',
+      resultado: context && context.resultado || '',
       busy: false
     };
     renderLifecycleDialogV19_();
@@ -8659,8 +8682,12 @@
       const root = document.getElementById('modalRoot');
       const disclosure = root && root.querySelector('[data-lifecycle-actions-summary]');
       if (disclosure && disclosure.parentElement) disclosure.parentElement.open = true;
-      const selector = kind === 'no-show' ? '[data-arrival-no-show]' : kind === 'reschedule' ? '[data-arrival-reschedule]' : '[data-arrival-cancel]';
-      const trigger = root && root.querySelector(selector);
+      let trigger = null;
+      if (kind === 'no-show') trigger = root && root.querySelector('[data-arrival-no-show]');
+      else if (kind === 'reschedule') trigger = root && root.querySelector('[data-arrival-reschedule]');
+      else if (kind === 'cancel') trigger = root && root.querySelector('[data-arrival-cancel]');
+      else if (kind === 'cancel-access') trigger = root && Array.from(root.querySelectorAll('[data-cancel-access]')).find(node => node.dataset.cancelAccess === dialog.acceso_id);
+      else if (kind === 'cancel-asset') trigger = root && Array.from(root.querySelectorAll('[data-cancel-asset]')).find(node => node.dataset.cancelAsset === dialog.asignacion_id && node.dataset.result === dialog.resultado);
       if (trigger) trigger.focus();
     });
   }
@@ -8739,12 +8766,13 @@
       renderLifecycleDialogV19_();
     }
     const before = STATE.detalle;
+    let actionSucceeded = false;
     try {
-      await detailAction(button, method, { movimiento_id: STATE.detalle.movimiento.movimiento_id, ...data }, busy, success, recoverPersisted);
+      actionSucceeded = await detailAction(button, method, { movimiento_id: STATE.detalle.movimiento.movimiento_id, ...data }, busy, success, recoverPersisted);
     } finally {
       STATE.lifecycleMutationPending = false;
       if (STATE.lifecycleDialogV19) {
-        if (STATE.detalle !== before) STATE.lifecycleDialogV19 = null;
+        if (actionSucceeded && STATE.detalle !== before) STATE.lifecycleDialogV19 = null;
         else {
           STATE.lifecycleDialogV19.busy = false;
           renderLifecycleDialogV19_();
@@ -8829,15 +8857,25 @@
   }
 
   async function resolveCancelAccessV19(button) {
-    if (!confirm('Confirmá que el acceso fue realmente deshabilitado.')) return;
-    await runLifecycleActionV19(button, 'apiWebResolverAccesoCancelacionV19', { acceso_id: button.dataset.cancelAccess }, 'Confirmando…', 'Revocación registrada.');
+    const dialog = STATE.lifecycleDialogV19;
+    if (!dialog || dialog.kind !== 'cancel-access' || dialog.movimiento_id !== (STATE.detalle && STATE.detalle.movimiento.movimiento_id)) return;
+    const accesoId = dialog.acceso_id;
+    await runLifecycleActionV19(button, 'apiWebResolverAccesoCancelacionV19', { acceso_id: accesoId }, 'Confirmando…', 'Revocación confirmada.', actual => {
+      const access = (actual.accesos || []).find(item => item.acceso_id === accesoId);
+      return !!access && access.estado === 'REVOCADO' && ['CANCELACION_EN_PROCESO', 'CANCELADO'].includes(actual.movimiento.estado);
+    });
   }
 
   async function resolveCancelAssetV19(button) {
-    const result = button.dataset.result;
-    const message = result === 'RECUPERADO' ? 'Confirmá que el equipo fue recuperado físicamente.' : 'Confirmá que el equipo nunca fue entregado a la persona.';
-    if (!confirm(message)) return;
-    await runLifecycleActionV19(button, 'apiWebResolverActivoCancelacionV19', { asignacion_id: button.dataset.cancelAsset, resultado: result }, 'Confirmando…', 'Estado del equipo registrado.');
+    const dialog = STATE.lifecycleDialogV19;
+    if (!dialog || dialog.kind !== 'cancel-asset' || dialog.movimiento_id !== (STATE.detalle && STATE.detalle.movimiento.movimiento_id)) return;
+    const asignacionId = dialog.asignacion_id;
+    const resultado = dialog.resultado;
+    const expectedState = resultado === 'RECUPERADO' ? 'DEVUELTO' : 'NO_ENTREGADO';
+    await runLifecycleActionV19(button, 'apiWebResolverActivoCancelacionV19', { asignacion_id: asignacionId, resultado }, 'Confirmando…', resultado === 'RECUPERADO' ? 'Recuperación registrada.' : 'Estado de no entregado registrado.', actual => {
+      const asset = (actual.activos || []).find(item => item.asignacion_id === asignacionId);
+      return !!asset && asset.estado === expectedState && ['CANCELACION_EN_PROCESO', 'CANCELADO'].includes(actual.movimiento.estado);
+    });
   }
 
 
@@ -9410,9 +9448,16 @@
       const cancelSubmit = target.closest('[data-arrival-cancel-submit]');
       if (cancelSubmit) { await cancelArrivalV19(cancelSubmit); return; }
       const cancelAccess = target.closest('[data-cancel-access]');
-      if (cancelAccess) { await resolveCancelAccessV19(cancelAccess); return; }
+      if (cancelAccess) { openLifecycleDialogV19_('cancel-access', { acceso_id: cancelAccess.dataset.cancelAccess }); return; }
       const cancelAsset = target.closest('[data-cancel-asset]');
-      if (cancelAsset) { await resolveCancelAssetV19(cancelAsset); return; }
+      if (cancelAsset) { openLifecycleDialogV19_('cancel-asset', { asignacion_id: cancelAsset.dataset.cancelAsset, resultado: cancelAsset.dataset.result }); return; }
+      const cancelResolutionSubmit = target.closest('[data-cancel-resolution-submit]');
+      if (cancelResolutionSubmit) {
+        const resolution = STATE.lifecycleDialogV19;
+        if (resolution && resolution.kind === 'cancel-access') await resolveCancelAccessV19(cancelResolutionSubmit);
+        else if (resolution && resolution.kind === 'cancel-asset') await resolveCancelAssetV19(cancelResolutionSubmit);
+        return;
+      }
 
       const moreSummary = target.closest('.task-more > summary');
       if (moreSummary) {

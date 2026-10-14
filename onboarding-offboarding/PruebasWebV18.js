@@ -1337,6 +1337,7 @@ function webTestDetalleLegacyV173_(datos, movimientoId, tipo) {
   movimientoRespuesta[tipo === 'ONBOARDING' ? 'fecha_efectiva' : 'fecha_salida'] =
     tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
   movimientoRespuesta.estado = movimiento.estado;
+  movimientoRespuesta.cerrado_at = webDetalleFechaHoraSerializadaV19_(movimiento.cerrado_at, zona);
   movimientoRespuesta.registrado_at = movimiento.registrado_at instanceof Date
     ? Utilities.formatDate(movimiento.registrado_at, zona, 'yyyy-MM-dd HH:mm:ss')
     : (typeof movimiento.registrado_at === 'string' ? movimiento.registrado_at : '');
@@ -1540,12 +1541,12 @@ function pruebaDetalleTerminalHistorialV19Pura() {
     const loggedMilestones = logs.map(line => { try { return JSON.parse(line).hito; } catch (error) { return ''; } });
     if (expectedMilestones.some(hito => !loggedMilestones.includes(hito))) throw new Error('La ruta RPC debe emitir cada hito seguro del diagnóstico runtime.');
     const cancelado = apiWebDetalleMovimiento('MOV-HISTORIAL-CANCELADO');
-    if (!cancelado || cancelado.movimiento.movimiento_id !== 'MOV-HISTORIAL-CANCELADO' || cancelado.movimiento.estado !== 'CANCELADO' || cancelado.movimiento.fecha_salida !== '2026-10-11') {
+    if (!cancelado || cancelado.movimiento.movimiento_id !== 'MOV-HISTORIAL-CANCELADO' || cancelado.movimiento.estado !== 'CANCELADO' || cancelado.movimiento.fecha_salida !== '2026-10-11' || cancelado.movimiento.cerrado_at !== '2026-10-12 12:00:00') {
       throw new Error('El endpoint debe permitir consulta del offboarding cancelado sin reactivarlo.');
     }
     const onboardingCancelado = apiWebDetalleMovimiento('MOV-HISTORIAL-ONB-CANCELADO');
-    if (onboardingCancelado.movimiento.cancelacion_solicitada_at !== '2026-10-12 11:30:00') {
-      throw new Error('La fecha de inicio de cancelación debe serializarse como texto local.');
+    if (onboardingCancelado.movimiento.cancelacion_solicitada_at !== '2026-10-12 11:30:00' || onboardingCancelado.movimiento.cerrado_at !== '') {
+      throw new Error('El inicio de cancelación y la ausencia de cierre deben serializarse como texto local sin inventar fecha de cierre.');
     }
     const offboardingCompletado = apiWebDetalleMovimiento('MOV-HISTORIAL-OFF-COMPLETADO');
     if (!offboardingCompletado || offboardingCompletado.movimiento.estado !== 'COMPLETADO' || offboardingCompletado.movimiento.movimiento_id !== 'MOV-HISTORIAL-OFF-COMPLETADO') {

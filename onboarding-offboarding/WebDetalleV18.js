@@ -298,6 +298,9 @@ function webDetalleRespuestaDesdeDatosV18_(
   datosMovimiento[esOnboarding ? 'fecha_efectiva' : 'fecha_salida'] =
     tareaFechaISOZona_(movimiento.fecha_efectiva, zona);
   datosMovimiento.estado = movimiento.estado;
+  // La fecha de cierre forma parte del contrato común del detalle, incluido
+  // el detalle inmediato que devuelve la última resolución de una cancelación.
+  datosMovimiento.cerrado_at = webDetalleFechaHoraSerializadaV19_(movimiento.cerrado_at, zona);
   datosMovimiento.registrado_at = webDetalleFechaHoraSerializadaV19_(movimiento.registrado_at, zona);
   datosMovimiento.estado_etiqueta =
     tareaEtiquetaMovimiento_(movimiento.estado);

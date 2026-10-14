@@ -95,7 +95,7 @@ for (const suite of suitesToRun) {
 }
 
 const html = fs.readFileSync(path.join(root, 'Index.html'), 'utf8');
-for (const actionName of ['confirmArrivalV19', 'noShowArrivalV19', 'rescheduleArrivalV19', 'cancelArrivalV19']) {
+for (const actionName of ['confirmArrivalV19', 'noShowArrivalV19', 'rescheduleArrivalV19', 'cancelArrivalV19', 'resolveCancelAccessV19', 'resolveCancelAssetV19']) {
   if (/\b(?:window\s*\.\s*)?(?:confirm|alert)\s*\(/.test(extractInlineFunction(actionName))) {
     throw new Error('Onboarding lifecycle action ' + actionName + ' must not use native confirm()/alert().');
   }
@@ -543,6 +543,8 @@ async function testActualMovementDetailRender() {
   ui.noShowTrigger = { focus() { ui.focused.push('no-show-trigger'); } };
   ui.rescheduleTrigger = { focus() { ui.focused.push('reschedule-trigger'); } };
   ui.cancelTrigger = { focus() { ui.focused.push('cancel-trigger'); } };
+  ui.cancelAccessTrigger = { dataset: { cancelAccess: 'A-CANCEL-1' }, focus() { ui.focused.push('cancel-access-trigger'); } };
+  ui.cancelAssetTrigger = { dataset: { cancelAsset: 'AS-CANCEL-1', result: 'NO_ENTREGADO' }, focus() { ui.focused.push('cancel-asset-trigger'); } };
   ui.historyNodes.modalRoot = { classList: { remove() {}, add() {} }, querySelector(selector) {
     if (selector === '.modal') return ui.modalNode || (ui.modalNode = { attributes: {}, setAttribute(key, value) { this.attributes[key] = value; }, focus() { ui.focused.push('modal'); ui.activeElement = this; } });
     if (selector.includes('data-arrival-different-date')) return ui.arrivalCheckbox;
@@ -559,7 +561,11 @@ async function testActualMovementDetailRender() {
     if (selector.includes('data-lifecycle-dialog-submit')) return ui.submitFocus;
     if (selector.includes('data-arrival-confirm')) return ui.confirmTrigger;
     return null;
-  }, querySelectorAll() { return ui.focusables; }, set innerHTML(value) {
+  }, querySelectorAll(selector) {
+    if (selector && selector.includes('data-cancel-access')) return [ui.cancelAccessTrigger];
+    if (selector && selector.includes('data-cancel-asset')) return [ui.cancelAssetTrigger];
+    return ui.focusables;
+  }, set innerHTML(value) {
       ui.modal = value;
       ui.lifecycleDate.value = '';
       ui.lifecycleReason.value = '';
@@ -608,7 +614,7 @@ async function testActualMovementDetailRender() {
     toast: (message, isError) => ui.toasts.push({ message, isError }),
     requestAnimationFrame: callback => callback(),
     esc: value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
-    operationName: id => id, formatDate: value => {
+    operationName: id => id, systemById: id => ({ nombre: id === 'CORREO' ? 'Correo' : id }), formatDate: value => {
       const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
       return match ? match[3] + '/' + match[2] + '/' + match[1] : (value || '—');
     },
@@ -623,7 +629,7 @@ async function testActualMovementDetailRender() {
     'isMovementTerminalV19_', 'renderTerminalSummaryV19_',
     'showModal', 'closeModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
     'renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'historyNowV19_', 'historyCacheKeyV19_', 'invalidateHistoryCacheV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'handleOpenMovementClickV19_',
-    'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19', 'submitArrivalConfirmationV19', 'arrivalConfirmationDialogCurrentV19_', 'renderArrivalConfirmationDialogV19_', 'toggleArrivalDifferentDateV19_', 'lifecycleCancellationCountsV19_', 'lifecycleDialogCaptureV19_', 'lifecycleDialogFocusV19_', 'renderLifecycleDialogV19_', 'openLifecycleDialogV19_', 'closeLifecycleDialogV19_', 'closeArrivalConfirmationDialogV19_', 'handleLifecycleDialogKeydownV19_', 'handleLifecycleDialogInputV19_', 'handleLifecycleDialogChangeV19_', 'noShowArrivalV19', 'rescheduleArrivalV19', 'cancelArrivalV19', 'onboardingPreparationV19_', 'isResolved']) {
+    'setButtonBusy', 'detailAction', 'runLifecycleActionV19', 'confirmArrivalV19', 'submitArrivalConfirmationV19', 'arrivalConfirmationDialogCurrentV19_', 'renderArrivalConfirmationDialogV19_', 'toggleArrivalDifferentDateV19_', 'lifecycleCancellationCountsV19_', 'lifecycleDialogCaptureV19_', 'lifecycleDialogFocusV19_', 'renderLifecycleDialogV19_', 'openLifecycleDialogV19_', 'closeLifecycleDialogV19_', 'closeArrivalConfirmationDialogV19_', 'handleLifecycleDialogKeydownV19_', 'handleLifecycleDialogInputV19_', 'handleLifecycleDialogChangeV19_', 'noShowArrivalV19', 'rescheduleArrivalV19', 'cancelArrivalV19', 'resolveCancelAccessV19', 'resolveCancelAssetV19', 'onboardingPreparationV19_', 'isResolved']) {
     vm.runInContext(extractInlineFunction(name), detailContext);
   }
   const frontendAccessTasks = Array.from({ length: 5 }, (_, index) => ({ categoria: 'CREDENCIALES', sistema_id: 'SYS-' + index, obligatoria: true, estado: 'PENDIENTE' }));
@@ -865,6 +871,20 @@ async function testActualMovementDetailRender() {
     } else if (endpoint === 'apiWebSolicitarCancelacionIngresoV19') {
       const counts = detailContext.fixture.cancelacion_seguridad || { accesos_pendientes: 0, activos_pendientes: 0 };
       detailContext.fixture.movimiento.estado = counts.accesos_pendientes || counts.activos_pendientes ? 'CANCELACION_EN_PROCESO' : 'CANCELADO';
+    } else if (endpoint === 'apiWebResolverAccesoCancelacionV19') {
+      const access = detailContext.fixture.accesos.find(item => item.acceso_id === data.acceso_id);
+      if (!access) throw new Error('access missing');
+      access.estado = 'REVOCADO';
+      detailContext.fixture.cancelacion_seguridad.accesos_pendientes = Math.max(0, detailContext.fixture.cancelacion_seguridad.accesos_pendientes - 1);
+      detailContext.fixture.movimiento.estado = 'CANCELACION_EN_PROCESO';
+    } else if (endpoint === 'apiWebResolverActivoCancelacionV19') {
+      const asset = detailContext.fixture.activos.find(item => item.asignacion_id === data.asignacion_id);
+      if (!asset) throw new Error('asset missing');
+      asset.estado = data.resultado === 'RECUPERADO' ? 'DEVUELTO' : 'NO_ENTREGADO';
+      detailContext.fixture.cancelacion_seguridad.activos_pendientes = Math.max(0, detailContext.fixture.cancelacion_seguridad.activos_pendientes - 1);
+      const pending = detailContext.fixture.cancelacion_seguridad;
+      detailContext.fixture.movimiento.estado = pending.accesos_pendientes || pending.activos_pendientes ? 'CANCELACION_EN_PROCESO' : 'CANCELADO';
+      if (detailContext.fixture.movimiento.estado === 'CANCELADO') detailContext.fixture.movimiento.cerrado_at = '2026-10-14 06:00:00';
     } else throw new Error('Unexpected lifecycle RPC: ' + endpoint);
     return { ok: true, detalle: JSON.parse(JSON.stringify(detailContext.fixture)) };
   };
@@ -937,6 +957,56 @@ async function testActualMovementDetailRender() {
   await detailContext.cancelArrivalV19(lifecycleButton());
   if (lifecycleWrites !== writesBeforeInvalidReason + 1 || !ui.toasts.some(item => item.isError && item.message === 'fallo de prueba') || !detailContext.STATE.lifecycleDialogV19 || detailContext.STATE.lifecycleDialogV19.busy) throw new Error('Registered no-show may proceed to cancellation; RPC errors must keep the dialog open and usable.');
   lifecycleMode = 'success';
+
+  detailContext.fixture = fixture('CANCELACION_EN_PROCESO', 'PENDIENTE', true);
+  detailContext.fixture.accesos = [{ acceso_id: 'A-CANCEL-1', movimiento_alta_id: 'M-DETAIL', sistema_id: 'CORREO', estado: 'BAJA_SOLICITADA' },
+    ...Array.from({ length: 4 }, (_, index) => ({ acceso_id: 'AR-' + index, movimiento_alta_id: 'M-DETAIL', sistema_id: 'SYS-' + index, estado: 'REPORTADO' }))];
+  detailContext.fixture.activos = [{ asignacion_id: 'AS-CANCEL-1', movimiento_alta_id: 'M-DETAIL', tipo_activo: 'LAPTOP', identificador: 'V19-LAP-005', estado: 'ASIGNADO' }];
+  detailContext.fixture.cancelacion_seguridad = { accesos_pendientes: 1, activos_pendientes: 1 };
+  detailContext.fixture.tareas = Array.from({ length: 7 }, (_, index) => ({ tarea_id: 'TC-' + index, estado: 'PENDIENTE', obligatoria: true, descripcion: 'Histórica ' + index }));
+  detailContext.STATE.detalle = JSON.parse(JSON.stringify(detailContext.fixture));
+  detailContext.STATE.bootstrap.usuario = roles.find(role => role.name === 'IT').user;
+  lifecycleWrites = 0;
+  detailContext.openLifecycleDialogV19_('cancel-access', { acceso_id: 'A-CANCEL-1' });
+  if (!ui.modal.includes('Confirmar revocación de acceso') || !ui.modal.includes('Correo') || !ui.modal.includes('verificar que el acceso fue deshabilitado')) throw new Error('Access revocation must use the integrated confirmation dialog with context.');
+  detailContext.handleLifecycleDialogKeydownV19_({ key: 'Escape', preventDefault() {} });
+  if (detailContext.STATE.lifecycleDialogV19 || lifecycleWrites || ui.focused.at(-1) !== 'cancel-access-trigger') throw new Error('Escape cancels access resolution without mutation and restores focus.');
+
+  detailContext.openLifecycleDialogV19_('cancel-access', { acceso_id: 'A-CANCEL-1' });
+  lifecycleMode = 'error';
+  await detailContext.resolveCancelAccessV19(lifecycleButton());
+  if (lifecycleWrites !== 1 || detailContext.fixture.accesos[0].estado !== 'BAJA_SOLICITADA' || !detailContext.STATE.lifecycleDialogV19 || detailContext.STATE.lifecycleDialogV19.busy || !ui.toasts.some(item => item.isError && item.message === 'fallo de prueba')) throw new Error('RPC failure must preserve the access-resolution dialog and leave the access unchanged.');
+  lifecycleMode = 'success';
+  await detailContext.resolveCancelAccessV19(lifecycleButton());
+  if (detailContext.fixture.accesos[0].estado !== 'REVOCADO' || detailContext.STATE.detalle.activos[0].estado !== 'ASIGNADO' || detailContext.STATE.detalle.movimiento.estado !== 'CANCELACION_EN_PROCESO' || detailContext.STATE.detalle.accesos.slice(1).some(item => item.estado !== 'REPORTADO') || detailContext.STATE.detalle.tareas.some(task => task.estado !== 'PENDIENTE')) throw new Error('Revoking CORREO must preserve REPORTADO accesses, the laptop, pending tasks, and in-process state.');
+
+  detailContext.openLifecycleDialogV19_('cancel-asset', { asignacion_id: 'AS-CANCEL-1', resultado: 'NO_ENTREGADO' });
+  if (!ui.modal.includes('Confirmar que no fue entregado') || !ui.modal.includes('V19-LAP-005') || !ui.modal.includes('nunca fue entregado')) throw new Error('Asset resolution dialog must distinguish never-delivered equipment from physical recovery.');
+  let releaseAssetResolution;
+  const originalLifecycleServer = detailContext.server;
+  detailContext.server = async (endpoint, data) => {
+    if (endpoint === 'apiWebDetalleMovimiento') return JSON.parse(JSON.stringify(detailContext.fixture));
+    if (endpoint !== 'apiWebResolverActivoCancelacionV19') return originalLifecycleServer(endpoint, data);
+    lifecycleWrites++;
+    lifecycleRequests.push({ endpoint, data: JSON.parse(JSON.stringify(data || {})) });
+    return new Promise(resolve => { releaseAssetResolution = () => {
+      detailContext.fixture.activos[0].estado = 'NO_ENTREGADO';
+      detailContext.fixture.cancelacion_seguridad.activos_pendientes = 0;
+      detailContext.fixture.movimiento.estado = 'CANCELADO';
+      detailContext.fixture.movimiento.cerrado_at = '2026-10-14 06:00:00';
+      resolve({ ok: true, detalle: JSON.parse(JSON.stringify(detailContext.fixture)) });
+    }; });
+  };
+  const assetResolutionFirst = detailContext.resolveCancelAssetV19(lifecycleButton());
+  await Promise.resolve();
+  const writesDuringAssetResolution = lifecycleWrites;
+  const assetResolutionSecond = detailContext.resolveCancelAssetV19(lifecycleButton());
+  await assetResolutionSecond;
+  if (lifecycleWrites !== writesDuringAssetResolution || !releaseAssetResolution) throw new Error('Repeated asset-resolution submit must issue only one concurrent RPC.');
+  releaseAssetResolution();
+  await assetResolutionFirst;
+  if (detailContext.STATE.detalle.movimiento.estado !== 'CANCELADO' || detailContext.STATE.detalle.movimiento.cerrado_at !== '2026-10-14 06:00:00' || detailContext.STATE.detalle.accesos[0].estado !== 'REVOCADO' || detailContext.STATE.detalle.activos[0].estado !== 'NO_ENTREGADO' || detailContext.STATE.detalle.tareas.some(task => task.estado !== 'PENDIENTE') || !ui.modal.includes('2026-10-14 06:00:00')) throw new Error('Resolving the final dependency must immediately show the close date and preserve cancellation history.');
+  detailContext.server = originalLifecycleServer;
 
   const mobileStyles = html.includes('@media (max-width: 600px)') && html.includes('.lifecycle-dialog-actions .btn { width: 100%; }');
   if (!mobileStyles || confirmationPrompts.length) throw new Error('Lifecycle dialogs must be responsive and must not call native confirm() in the covered flows.');
@@ -1215,6 +1285,14 @@ async function testCancellationInProgressFrontend() {
   if (!taskTab.includes('Estado de las tareas al iniciar la cancelación') || !taskTab.includes('Se conservan como registro histórico') || !taskTab.includes('ON-012') || !taskTab.includes('PENDIENTE') || /data-task-state|>Completar</.test(taskTab)) {
     throw new Error('Cancellation task tab must preserve task state as history without preparation mutations.');
   }
+  detail.movimiento.estado = 'CANCELADO';
+  cancellationContext.STATE.detalle = detail;
+  const cancelledTaskTab = cancellationContext.renderTaskTab(detail);
+  if (!cancelledTaskTab.includes('Sin completar al cancelar') || !cancelledTaskTab.includes('PENDIENTE') || !cancelledTaskTab.includes('Tareas al cancelar') || /data-task-state|>Completar</.test(cancelledTaskTab) || tasks.filter(task => task.estado === 'PENDIENTE').length !== 7) {
+    throw new Error('Terminal cancellation tasks must be labeled as historical incomplete work without mutating states or exposing actions.');
+  }
+  detail.movimiento.estado = 'CANCELACION_EN_PROCESO';
+  cancellationContext.STATE.detalle = detail;
   for (const role of [
     { email: 'hr@example.test', permisos: [{ rol: 'RRHH', operacion_id: 'SV-SS' }] },
     { email: 'it@example.test', permisos: [{ rol: 'IT', operacion_id: 'SV-SS' }] },
