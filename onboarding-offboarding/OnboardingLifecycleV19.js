@@ -240,7 +240,23 @@ function onbV19ActivosPendientes_(movimientoId) {
   return dbBuscar_('Activos').filter(a => a.movimiento_alta_id === movimientoId && onbV19ActivoRequiereResolucion_(a));
 }
 
+function onbV19ValidarEstadosSeguridad_(movimientoId) {
+  const estadosAcceso = ['REPORTADO', 'HABILITADO', 'BAJA_SOLICITADA', 'REVOCADO', 'POR_VERIFICAR'];
+  const estadosActivo = ['ASIGNADO', 'DEVUELTO', 'PENDIENTE', 'NO_ENTREGADO'];
+  dbBuscar_('Accesos').filter(a => a.movimiento_alta_id === movimientoId).forEach(a => {
+    if (!estadosAcceso.includes(String(a.estado || '').trim().toUpperCase())) {
+      throw new Error('No se puede cerrar la cancelación: un acceso tiene un estado no reconocido.');
+    }
+  });
+  dbBuscar_('Activos').filter(a => a.movimiento_alta_id === movimientoId).forEach(a => {
+    if (!estadosActivo.includes(String(a.estado || '').trim().toUpperCase())) {
+      throw new Error('No se puede cerrar la cancelación: un activo tiene un estado no reconocido.');
+    }
+  });
+}
+
 function onbV19CerrarCancelacionSiLista_(movimiento, usuario) {
+  onbV19ValidarEstadosSeguridad_(movimiento.movimiento_id);
   const accesos = onbV19AccesosPendientes_(movimiento.movimiento_id);
   const activos = onbV19ActivosPendientes_(movimiento.movimiento_id);
   if (accesos.length || activos.length) return { cerrado: false, accesos: accesos.length, activos: activos.length };
@@ -265,6 +281,7 @@ function apiWebSolicitarCancelacionIngresoV19(entrada) {
     const personaActual = dbPorId_('Personas', 'persona_id', movimiento.persona_id);
     if (personaActual && personaActual.estado_laboral === 'ACTIVO') throw new Error('La persona consta ACTIVO; corresponde confirmar el ingreso y, si aplica, gestionar un offboarding.');
     if (motivo === 'NO_SE_PRESENTO' && movimiento.estado_incorporacion !== 'NO_SE_PRESENTO') throw new Error('Registrá primero que la persona no se presentó antes de usar este motivo.');
+    if (movimiento.estado !== 'CANCELADO') onbV19ValidarEstadosSeguridad_(id);
     if (movimiento.estado === 'CANCELADO') {
       yaCerrado = true;
       cierre = { cerrado: true, accesos: 0, activos: 0 };
@@ -305,8 +322,12 @@ function apiWebResolverAccesoCancelacionV19(entrada) {
   try {
     movimiento = onbV19ObtenerMovimiento_(id);
     if (movimiento.estado !== 'CANCELACION_EN_PROCESO') throw new Error('No hay una cancelación en proceso.');
+    onbV19ValidarEstadosSeguridad_(id);
     const acceso = dbPorId_('Accesos', 'acceso_id', accesoId);
     if (!acceso || acceso.movimiento_alta_id !== id) throw new Error('El acceso no pertenece a este onboarding.');
+    if (acceso.estado !== 'REVOCADO' && !onbV19AccesoRequiereRevocacion_(acceso)) {
+      throw new Error('El estado del acceso no permite confirmar una revocación durante la cancelación.');
+    }
     if (acceso.estado !== 'REVOCADO') {
       tareaActualizarSinLock_('Accesos', 'acceso_id', accesoId, { estado: 'REVOCADO', movimiento_cancelacion_id: id, fecha_revocacion: new Date(), confirmado_por: perfil.email });
       tareaRegistrarAuditoriaSinLock_(perfil.email, 'ACCESO', accesoId, 'CONFIRMAR_REVOCACION_POR_CANCELACION', { estado: acceso.estado }, { estado: 'REVOCADO', movimiento_id: id }, 'Revocación real confirmada durante cancelación');
@@ -331,6 +352,7 @@ function apiWebResolverActivoCancelacionV19(entrada) {
   try {
     movimiento = onbV19ObtenerMovimiento_(id);
     if (movimiento.estado !== 'CANCELACION_EN_PROCESO') throw new Error('No hay una cancelación en proceso.');
+    onbV19ValidarEstadosSeguridad_(id);
     const activo = dbPorId_('Activos', 'asignacion_id', activoId);
     if (!activo || activo.movimiento_alta_id !== id || !['ASIGNADO', 'PENDIENTE'].includes(activo.estado)) throw new Error('El activo no está pendiente en este onboarding.');
     tareaActualizarSinLock_('Activos', 'asignacion_id', activoId, {

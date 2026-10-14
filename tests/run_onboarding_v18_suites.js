@@ -57,7 +57,8 @@ const files = [
   'PruebasCalendarioAlertasV19.js',
   'PruebasEstadosFechaV19.js',
   'PruebasLimpiezaDatosV19.js',
-  'PruebasOnboardingV19E.js'
+  'PruebasOnboardingV19E.js',
+  'PruebasCancelacionV19.js'
 ];
 
 for (const file of files) {
@@ -80,6 +81,7 @@ const suites = [
   'pruebaSincronizacionEstadosV19Pura',
   'pruebaLimpiezaDatosV19Pura',
   'pruebaOnboardingV19EPura',
+  'pruebaCancelacionProcesoBackendV19Pura',
   'pruebaHistorialMovimientosV19Pura',
   'pruebaDetalleTerminalHistorialV19Pura'
 ];
@@ -617,7 +619,7 @@ async function testActualMovementDetailRender() {
     renderNotesTab: () => '<section data-test-notes-tab></section>'
   });
   for (const name of ['currentUserEmail', 'isAdmin', 'hasRole', 'structuredTaskType', 'structuredTaskMessage',
-    'onboardingGuideV18_', 'renderWorkflowGuideV18_', 'renderOnboardingLifecycleV19_', 'responsibilityBox',
+    'onboardingGuideV18_', 'renderWorkflowGuideV18_', 'renderOnboardingLifecycleV19_', 'renderCancellationInProgressSummaryV19_', 'responsibilityBox',
     'isMovementTerminalV19_', 'renderTerminalSummaryV19_',
     'showModal', 'closeModal', 'renderSummaryTab', 'detailTabButton', 'detailBox', 'renderDetail', 'openMovement',
     'renderMovementViewStateV19_', 'populateHistoryOperationsV19_', 'renderHistoryV19_', 'historyNowV19_', 'historyCacheKeyV19_', 'invalidateHistoryCacheV19_', 'loadHistoryV19_', 'setMovementViewV19_', 'handleOpenMovementClickV19_',
@@ -674,8 +676,8 @@ async function testActualMovementDetailRender() {
       if (ui.modal.includes('data-arrival-cancel') !== lifecycleCancelExpected) throw new Error('Onboarding cancellation dialog action role/state gate incorrect for ' + state + ' / ' + role.name);
       const noShowExpected = lifecycleCancelExpected && arrival === 'PENDIENTE';
       if (ui.modal.includes('data-arrival-no-show') !== noShowExpected) throw new Error('No-show dialog action role/date/state gate incorrect for ' + state + ' / ' + role.name);
-      if (state === 'CANCELACION_EN_PROCESO' && (ui.modal.includes('data-cancel-access="A-1"') !== !!role.it || ui.modal.includes('data-cancel-asset="AS-1"') !== !!role.manager)) {
-        throw new Error('Cancellation follow-up role gates incorrect for ' + role.name);
+      if (state === 'CANCELACION_EN_PROCESO' && (ui.modal.includes('Revocación confirmada') || ui.modal.includes('Pendiente de confirmación'))) {
+        throw new Error('Cancellation detail must not present an action as already resolved or as a pending arrival confirmation for ' + role.name);
       }
     }
   }
@@ -1162,7 +1164,75 @@ async function testActualHistoryFrontend() {
 }
 
 const runtimeTestsWatchdog = setTimeout(() => { console.error('Runtime UI suite timed out before completion'); process.exitCode = 1; }, 5000);
-testActualMovementDetailRender().then(testActualHistoryFrontend).catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(runtimeTestsWatchdog));
+testActualMovementDetailRender().then(testActualHistoryFrontend).then(testCancellationInProgressFrontend).catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(runtimeTestsWatchdog));
+
+async function testCancellationInProgressFrontend() {
+  const cancellationContext = vm.createContext({
+    STATE: { detalle: null, bootstrap: { usuario: { email: 'it@example.test', admin_global: false, permisos: [{ rol: 'IT', operacion_id: 'SV-SS' }] } }, dashboardTaskFocusId: '', completedTasksExpandedMovementId: '' },
+    Object, Array, Set, String, Number, Math,
+    esc: value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),
+    formatDate: value => String(value || ''),
+    detailBox: (label, value) => '<div class="detail-box"><b>' + label + '</b>' + value + '</div>',
+    responsibilityBox: (role, value) => '<div class="responsibility">' + role + ':' + value + '</div>',
+    systemById: id => ({ nombre: id === 'CORREO' ? 'Correo' : id }),
+    statusBadge: state => '<span class="badge">' + state + '</span>',
+    isAdmin: () => cancellationContext.STATE.bootstrap.usuario.admin_global === true,
+    hasRole: (role, operation) => cancellationContext.STATE.bootstrap.usuario.permisos.some(p => p.rol === role && p.operacion_id === operation),
+    currentUserEmail: () => cancellationContext.STATE.bootstrap.usuario.email,
+    renderGenericTaskActions: () => '<button data-task-state>Completar</button>',
+    renderTerminalResourcesV19_: () => '<div>terminal</div>',
+    taskPlazoAnteriorRegistroV19_: () => false,
+    onboardingTaskGuideV18_: () => ({ action: 'Completar', destination: 'resources', focus: '' })
+  });
+  for (const name of ['isMovementTerminalV19_', 'isResolved', 'structuredTaskType', 'structuredTaskMessage', 'taskPresentationGroupsV18_',
+    'renderTask', 'renderTaskTab', 'renderCancellationInProgressSummaryV19_', 'renderSummaryTab', 'renderCancellationResourcesV19_', 'renderResourcesTab']) {
+    vm.runInContext(extractInlineFunction(name), cancellationContext);
+  }
+  const tasks = Array.from({ length: 11 }, (_, index) => ({
+    tarea_id: 'T-' + index, movimiento_id: 'M-CANCEL', codigo_catalogo: 'ON-' + index,
+    descripcion: 'Preparación ' + index, estado: index < 7 ? 'PENDIENTE' : 'COMPLETADA', obligatoria: true,
+    responsable_email: 'hr@example.test', responsable_rol: 'RRHH', origen: 'PLANTILLA'
+  }));
+  tasks[0].codigo_catalogo = 'ON-012';
+  const detail = {
+    movimiento: { movimiento_id: 'M-CANCEL', codigo: 'ONB-2026-0005', tipo: 'ONBOARDING', estado: 'CANCELACION_EN_PROCESO', estado_incorporacion: 'PENDIENTE', operacion_id: 'SV-SS', motivo_cancelacion: 'DESISTIMIENTO_PERSONA', fecha_efectiva: '2026-10-14', rrhh_email: 'hr@example.test', it_email: 'it@example.test', jefatura_email: 'mgr@example.test' },
+    tareas: tasks,
+    accesos: [{ acceso_id: 'A-CORREO', movimiento_alta_id: 'M-CANCEL', sistema_id: 'CORREO', estado: 'BAJA_SOLICITADA' }, ...Array.from({ length: 4 }, (_, i) => ({ acceso_id: 'A-' + i, movimiento_alta_id: 'M-CANCEL', sistema_id: 'SYS-' + i, estado: 'REPORTADO' }))],
+    activos: [{ asignacion_id: 'AS-LAP', movimiento_alta_id: 'M-CANCEL', tipo_activo: 'LAPTOP', identificador: 'V19-LAP-005', estado: 'ASIGNADO' }]
+  };
+  cancellationContext.STATE.detalle = detail;
+  cancellationContext.STATE.bootstrap.usuario = { email: 'it@example.test', admin_global: false, permisos: [{ rol: 'IT', operacion_id: 'SV-SS' }] };
+  const summary = cancellationContext.renderSummaryTab(detail);
+  if (!summary.includes('Cancelación en proceso') || !summary.includes('Desistimiento de la persona') || !summary.includes('Accesos pendientes de revocación') || !summary.includes('1 · Responsable: TI') || !summary.includes('1 · Responsable: Gerencia') || summary.includes('Pendiente de confirmación') || summary.includes('Habilitar') || summary.includes('data-arrival-confirm')) {
+    throw new Error('Cancellation summary must replace the onboarding guide with only cancellation dependencies.');
+  }
+  const resources = cancellationContext.renderResourcesTab(detail);
+  if (!resources.includes('BAJA_SOLICITADA') || !resources.includes('Baja solicitada') || !resources.includes('Confirmar revocación') || !resources.includes('REPORTADO') || !resources.includes('V19-LAP-005') || !resources.includes('ASIGNADO') ||
+      /data-batch-(?:enable|receive)|data-access-selection-toggle|data-toggle-equipment|Habilitar los|Confirmar recepción/.test(resources)) {
+    throw new Error('Cancellation resources must show actual access and asset states and only authorized resolution actions.');
+  }
+  const taskTab = cancellationContext.renderTaskTab(detail);
+  if (!taskTab.includes('Estado de las tareas al iniciar la cancelación') || !taskTab.includes('Se conservan como registro histórico') || !taskTab.includes('ON-012') || !taskTab.includes('PENDIENTE') || /data-task-state|>Completar</.test(taskTab)) {
+    throw new Error('Cancellation task tab must preserve task state as history without preparation mutations.');
+  }
+  for (const role of [
+    { email: 'hr@example.test', permisos: [{ rol: 'RRHH', operacion_id: 'SV-SS' }] },
+    { email: 'it@example.test', permisos: [{ rol: 'IT', operacion_id: 'SV-SS' }] },
+    { email: 'mgr@example.test', permisos: [{ rol: 'GERENCIA', operacion_id: 'SV-SS' }] },
+    { email: 'scoped-admin@example.test', permisos: [{ rol: 'ADMIN', operacion_id: 'SV-SS' }] },
+    { email: 'admin@example.test', admin_global: true, permisos: [] },
+    { email: 'readonly@example.test', permisos: [{ rol: 'LECTURA', operacion_id: 'SV-SS' }] }
+  ]) {
+    cancellationContext.STATE.bootstrap.usuario = role;
+    const html = cancellationContext.renderResourcesTab(detail);
+    const itAllowed = role.admin_global === true || role.permisos.some(p => ['IT', 'ADMIN'].includes(p.rol) && p.operacion_id === 'SV-SS');
+    const managerAllowed = role.admin_global === true || role.permisos.some(p => ['GERENCIA', 'ADMIN'].includes(p.rol) && p.operacion_id === 'SV-SS');
+    if (html.includes('data-cancel-access="A-CORREO"') !== itAllowed || html.includes('data-cancel-asset="AS-LAP"') !== managerAllowed) {
+      throw new Error('Cancellation resolution actions do not follow the IT/GERENCIA/ADMIN role matrix.');
+    }
+  }
+  console.log('PASS cancel-in-progress summary, resource and task views preserve states and expose only authorized resolution actions');
+}
 
 const dashboardNextStep = vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNextStepV18_') + ')');
 const onboardingStructuredTaskType = vm.runInNewContext('(' + extractInlineFunction('structuredTaskType') + ')');

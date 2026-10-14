@@ -1265,6 +1265,9 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
     const tareaActual = tareaFila.data;
     const movimiento = tareaMovimientoContextoV18_(ctx, tareaActual.movimiento_id);
     tareaExigirAccesoMovimientoContextoV18_(movimiento, perfil, ctx);
+    if (movimiento.estado === 'CANCELACION_EN_PROCESO') {
+      throw new Error('No se pueden modificar tareas de preparación mientras la cancelación está en proceso.');
+    }
     const estadoBaseConflicto = estadoEsperado || estadoObservadoAntesLock;
     if (tareaActual.estado !== estadoBaseConflicto) {
       const actualRaw = String(tareaActual.estado == null ? '' : tareaActual.estado);
@@ -2015,6 +2018,10 @@ function apiCambiarEstadoTareaInternoV18_(
       tarea.movimiento_id
     );
 
+  if (movimiento.estado === 'CANCELACION_EN_PROCESO') {
+    throw new Error('No se pueden modificar tareas de preparación mientras la cancelación está en proceso.');
+  }
+
   const perfil =
     tareaExigirAccesoMovimiento_(
       movimiento
@@ -2174,6 +2181,11 @@ function apiCambiarEstadoTareaInternoV18_(
 
     const actual =
       actualLocalizada.registro;
+
+    const movimientoActual = tareaMovimiento_(actual.movimiento_id);
+    if (movimientoActual.estado === 'CANCELACION_EN_PROCESO') {
+      throw new Error('No se pueden modificar tareas de preparación mientras la cancelación está en proceso.');
+    }
 
     if (
       actual.estado !==
@@ -2362,6 +2374,10 @@ function apiAgregarTareaManual(
 
   }
 
+  if (movimiento.estado === 'CANCELACION_EN_PROCESO') {
+    throw new Error('No se pueden agregar tareas de preparación mientras la cancelación está en proceso.');
+  }
+
   if (
     movimiento.estado ===
       'COMPLETADO' ||
@@ -2527,6 +2543,10 @@ function apiAgregarTareaManual(
       tareaMovimiento_(
         movimientoId
       );
+
+    if (movimientoActual.estado === 'CANCELACION_EN_PROCESO') {
+      throw new Error('No se pueden agregar tareas de preparación mientras la cancelación está en proceso.');
+    }
 
     if (
       movimientoActual.estado ===

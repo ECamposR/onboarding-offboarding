@@ -104,9 +104,12 @@ function onbExigirOnboarding_(movimientoId) {
 
 function onbExigirAbierto_(movimiento) {
 
+  if (movimiento && movimiento.estado === 'CANCELACION_EN_PROCESO') {
+    throw new Error('La cancelación está en proceso; la preparación del onboarding está bloqueada.');
+  }
+
   if (
-    movEstadoTerminalV18_(movimiento.estado) ||
-    movimiento.estado === 'CANCELACION_EN_PROCESO'
+    movEstadoTerminalV18_(movimiento.estado)
   ) {
 
     throw new Error(
@@ -1066,6 +1069,8 @@ function apiRegistrarReferenciaTicket(
         movimientoId
       );
 
+    onbExigirAbierto_(actual);
+
     const anterior =
       actual.ticket_referencia || '';
 
@@ -1452,7 +1457,7 @@ function apiConfirmarRecepcionAcceso(
       1000
     );
 
-  const movimiento =
+  let movimiento =
     onbExigirOnboarding_(
       movimientoId
     );
@@ -1543,6 +1548,9 @@ function apiConfirmarRecepcionAcceso(
   }
 
   try {
+
+    movimiento = onbExigirOnboarding_(movimientoId);
+    onbExigirAbierto_(movimiento);
 
     const tareaActual =
       dbPorId_(
@@ -1654,7 +1662,7 @@ function apiConfirmarAccesoHabilitado(
       150
     );
 
-  const movimiento =
+  let movimiento =
     onbExigirOnboarding_(
       movimientoId
     );
@@ -1687,6 +1695,9 @@ function apiConfirmarAccesoHabilitado(
   }
 
   try {
+
+    movimiento = onbExigirOnboarding_(movimientoId);
+    onbExigirAbierto_(movimiento);
 
     const acceso =
       onbUpsertAccesoSinLock_(
@@ -2773,7 +2784,7 @@ function apiActivarRequisitosTecnicosOnboarding(
     }
   );
 
-  const movimiento =
+  let movimiento =
     onbExigirOnboarding_(
       movimientoId
     );
@@ -2802,6 +2813,9 @@ function apiActivarRequisitosTecnicosOnboarding(
   }
 
   try {
+
+    movimiento = onbExigirOnboarding_(movimientoId);
+    onbExigirAbierto_(movimiento);
 
     const nuevas =
       onbGenerarCondicionalesSinLock_(

@@ -4675,6 +4675,15 @@
     const movement =
       detail.movimiento;
 
+    if (movement.estado === 'CANCELACION_EN_PROCESO') {
+      return renderCancellationInProgressSummaryV19_(detail) +
+        '<div class="responsibility-grid">' +
+          responsibilityBox('RRHH', movement.rrhh_email) +
+          responsibilityBox('IT', movement.it_email) +
+          responsibilityBox('Gerencia', movement.jefatura_email) +
+        '</div>';
+    }
+
     if (isMovementTerminalV19_(movement)) return renderTerminalSummaryV19_(detail);
 
 
@@ -4718,6 +4727,36 @@
 
   }
 
+  function renderCancellationInProgressSummaryV19_(detail) {
+    const m = detail.movimiento;
+    const reasonLabels = {
+      DESISTIMIENTO_PERSONA: 'Desistimiento de la persona',
+      DECISION_EMPRESA: 'Decisión de la empresa',
+      NO_SE_PRESENTO: 'No se presentó',
+      OTRO: 'Otro motivo'
+    };
+    const accessStates = ['HABILITADO', 'BAJA_SOLICITADA', 'POR_VERIFICAR'];
+    const pendingAccess = (detail.accesos || []).filter(a =>
+      a.movimiento_alta_id === m.movimiento_id && accessStates.includes(String(a.estado || '').toUpperCase())
+    );
+    const pendingAssets = (detail.activos || []).filter(a =>
+      a.movimiento_alta_id === m.movimiento_id && ['ASIGNADO', 'PENDIENTE'].includes(String(a.estado || '').toUpperCase())
+    );
+    return '<section class="info-panel onboarding-lifecycle" aria-label="Cancelación en proceso">' +
+      '<strong>Cancelación en proceso</strong>' +
+      '<p>Motivo: ' + esc(reasonLabels[m.motivo_cancelacion] || 'Motivo no especificado') + '</p>' +
+      (m.detalle_cancelacion ? '<p>' + esc(m.detalle_cancelacion) + '</p>' : '') +
+      '<div class="detail-summary">' +
+        detailBox('Accesos pendientes de revocación', pendingAccess.length + ' · Responsable: TI') +
+        detailBox('Activos pendientes de resolución', pendingAssets.length + ' · Responsable: Gerencia') +
+      '</div>' +
+      '<p>La cancelación se cerrará cuando se confirmen las revocaciones y se resuelvan los activos pendientes.</p>' +
+      ((pendingAccess.length || pendingAssets.length)
+        ? '<button type="button" class="btn btn-secondary" data-workflow-go="resources" data-workflow-focus="access-section">Revisar accesos y activos</button>'
+        : '<p>No quedan dependencias de seguridad pendientes.</p>') +
+      '</section>';
+  }
+
 
   function isMovementTerminalV19_(movement) {
     return !!movement && ['COMPLETADO', 'CANCELADO'].includes(movement.estado);
@@ -4759,22 +4798,15 @@
 
   function renderOnboardingLifecycleV19_(detail) {
     const m = detail.movimiento;
+    if (m.estado === 'CANCELACION_EN_PROCESO') return renderCancellationInProgressSummaryV19_(detail);
     const estado = m.estado_incorporacion || 'PENDIENTE';
     const admin = isAdmin();
     const canHr = admin || hasRole('RRHH', m.operacion_id);
-    const canIt = admin || hasRole('IT', m.operacion_id);
-    const canManager = admin || hasRole('GERENCIA', m.operacion_id);
     let html = '<section class="info-panel onboarding-lifecycle" aria-label="Estado de incorporación"><strong>Incorporación: ' + esc(estado === 'CONFIRMADO' ? 'Confirmada' : estado === 'NO_SE_PRESENTO' ? 'No se presentó' : 'Pendiente de confirmación') + '</strong>';
     if (estado === 'CONFIRMADO') {
       const preparation = onboardingPreparationV19_(detail);
       html += '<small>Programada: ' + esc(formatDate(m.fecha_efectiva)) + ' · Real: ' + esc(formatDate(m.fecha_incorporacion_real)) + '</small>';
       if (preparation.pendingTasks > 0) html += '<p class="onboarding-preparation">' + preparation.pendingTasks + ' tareas obligatorias pendientes · Accesos habilitados: ' + preparation.enabledAccesses + ' de ' + preparation.totalAccesses + ' · Equipo: ' + esc(preparation.equipmentLabel) + '. El onboarding sigue abierto.</p>';
-    } else if (m.estado === 'CANCELACION_EN_PROCESO') {
-      html += '<small>Cancelación en proceso · Motivo: ' + esc(m.motivo_cancelacion || '—') + '</small>';
-      const pendingAccess = (detail.accesos || []).filter(a => a.movimiento_alta_id === m.movimiento_id && ['HABILITADO','BAJA_SOLICITADA','POR_VERIFICAR'].includes(a.estado));
-      const pendingAssets = (detail.activos || []).filter(a => a.movimiento_alta_id === m.movimiento_id && ['ASIGNADO','PENDIENTE'].includes(a.estado));
-      pendingAccess.forEach(a => { html += '<div class="task-actions"><span>Confirmar revocación de acceso · ' + esc(a.sistema_nombre || a.sistema_id || 'Sistema') + '</span>' + (canIt ? '<button class="btn btn-small btn-secondary" data-cancel-access="' + esc(a.acceso_id) + '">Revocación confirmada</button>' : '') + '</div>'; });
-      pendingAssets.forEach(a => { html += '<div class="task-actions"><span>Resolver equipo · ' + esc(a.tipo_activo + ' · ' + a.identificador) + '</span>' + (canManager ? '<button class="btn btn-small btn-secondary" data-cancel-asset="' + esc(a.asignacion_id) + '" data-result="RECUPERADO">Recuperado</button> <button class="btn btn-small btn-secondary" data-cancel-asset="' + esc(a.asignacion_id) + '" data-result="NO_ENTREGADO">Nunca se entregó</button>' : '') + '</div>'; });
     } else if (canHr && !['CANCELADO','COMPLETADO'].includes(m.estado)) {
       if (estado === 'PENDIENTE') {
         html += '<p>Fecha programada de ingreso: <strong>' + esc(formatDate(m.fecha_efectiva)) + '</strong></p>' +
@@ -5259,6 +5291,7 @@
     }
 
 
+    const cancelling = detail.movimiento.estado === 'CANCELACION_EN_PROCESO';
     const activeMarkup = groups.active.length
       ? '<div class="task-list">' + groups.active.map(task => renderTask(task)).join('') + '</div>'
       : '<div class="empty task-group-empty">No hay tareas pendientes o activas.</div>';
@@ -5266,9 +5299,10 @@
       ? '<div id="completed-task-group" class="task-list task-list-resolved"' + (completedExpanded ? '' : ' hidden') + '>' + groups.resolved.map(task => renderTask(task)).join('') + '</div>'
       : '';
 
-    return '<div class="task-groups">' +
-      '<div class="task-count-summary">' + groups.active.length + ' activas · ' + groups.resolved.length + ' resueltas</div>' +
-      '<section class="task-group" aria-label="Tareas pendientes y activas">' + activeMarkup + '</section>' +
+    return (cancelling ? '<div class="info-panel"><strong>Estado de las tareas al iniciar la cancelación</strong><p>Se conservan como registro histórico. No es necesario continuar estas tareas de preparación durante la cancelación.</p></div>' : '') +
+      '<div class="task-groups">' +
+      '<div class="task-count-summary">' + (cancelling ? groups.active.length + ' sin resolver · ' + groups.resolved.length + ' resueltas al iniciar la cancelación' : groups.active.length + ' activas · ' + groups.resolved.length + ' resueltas') + '</div>' +
+      '<section class="task-group" aria-label="' + (cancelling ? 'Tareas al iniciar la cancelación' : 'Tareas pendientes y activas') + '">' + activeMarkup + '</section>' +
       (groups.resolved.length
         ? '<section class="task-group task-group-completed" aria-label="Tareas completadas"><button type="button" class="btn btn-small btn-secondary" data-toggle-completed-tasks aria-expanded="' + completedExpanded + '" aria-controls="completed-task-group">' +
           (completedExpanded ? 'Ocultar completadas' : 'Ver completadas (' + groups.resolved.length + ')') + '</button>' + resolvedMarkup + '</section>'
@@ -5305,7 +5339,8 @@
       '';
 
 
-    if (isMovementTerminalV19_(STATE.detalle && STATE.detalle.movimiento)) {
+    if (isMovementTerminalV19_(STATE.detalle && STATE.detalle.movimiento) ||
+        (STATE.detalle && STATE.detalle.movimiento && STATE.detalle.movimiento.estado === 'CANCELACION_EN_PROCESO')) {
       actions = '';
     } else if (
       structured
@@ -5559,6 +5594,7 @@
     detail
   ) {
     if (isMovementTerminalV19_(detail.movimiento)) return renderTerminalResourcesV19_(detail);
+    if (detail.movimiento.estado === 'CANCELACION_EN_PROCESO') return renderCancellationResourcesV19_(detail);
     const onboarding = detail.movimiento.codigo.startsWith('ONB-');
 
     return (
@@ -5589,6 +5625,38 @@
 
     );
 
+  }
+
+  function renderCancellationResourcesV19_(detail) {
+    const m = detail.movimiento;
+    const admin = isAdmin();
+    const canIt = admin || hasRole('IT', m.operacion_id) || hasRole('ADMIN', m.operacion_id);
+    const canManager = admin || hasRole('GERENCIA', m.operacion_id) || hasRole('ADMIN', m.operacion_id);
+    const accesses = (detail.accesos || []).filter(a => a.movimiento_alta_id === m.movimiento_id);
+    const assets = (detail.activos || []).filter(a => a.movimiento_alta_id === m.movimiento_id);
+    const accessRows = accesses.length ? accesses.map(access => {
+      const system = systemById(access.sistema_id);
+      const name = system ? system.nombre : (access.sistema_nombre || access.sistema_id || 'Sistema');
+      const state = String(access.estado || '').toUpperCase();
+      const status = state === 'BAJA_SOLICITADA' ? 'Baja solicitada · pendiente de confirmación' :
+        state === 'REVOCADO' ? 'Revocación confirmada' :
+        state === 'REPORTADO' ? 'Credenciales recibidas' : state || 'Estado no disponible';
+      const canResolve = ['HABILITADO', 'BAJA_SOLICITADA', 'POR_VERIFICAR'].includes(state);
+      const action = canResolve && canIt
+        ? '<button type="button" class="btn btn-small btn-secondary" data-cancel-access="' + esc(access.acceso_id) + '">Confirmar revocación</button>'
+        : '';
+      return '<div class="data-row"><div class="data-row-main"><strong>' + esc(name) + '</strong><small>Acceso · Responsable de revocación: TI</small></div><div class="task-actions">' + statusBadge(state || '—') + '<span>' + esc(status) + '</span>' + action + '</div></div>';
+    }).join('') : '<div class="empty">No hay accesos registrados.</div>';
+    const assetRows = assets.length ? assets.map(asset => {
+      const state = String(asset.estado || '').toUpperCase();
+      const canResolve = ['ASIGNADO', 'PENDIENTE'].includes(state);
+      const action = canResolve && canManager
+        ? '<button type="button" class="btn btn-small btn-secondary" data-cancel-asset="' + esc(asset.asignacion_id) + '" data-result="RECUPERADO">Recuperado</button> <button type="button" class="btn btn-small btn-secondary" data-cancel-asset="' + esc(asset.asignacion_id) + '" data-result="NO_ENTREGADO">Nunca se entregó</button>'
+        : '';
+      return '<div class="data-row"><div class="data-row-main"><strong>' + esc([asset.tipo_activo, asset.identificador].filter(Boolean).join(' · ')) + '</strong><small>Activo · Responsable de resolución: Gerencia</small></div><div class="task-actions">' + statusBadge(state || '—') + action + '</div></div>';
+    }).join('') : '<div class="empty">No hay activos registrados.</div>';
+    return '<div class="split-grid"><div class="subsection"><h4 id="access-section">Accesos · solo resolución de cancelación</h4><p>No se pueden registrar ni habilitar accesos durante la cancelación.</p><div class="row-list">' + accessRows + '</div></div>' +
+      '<div class="subsection"><h4 id="equipment-section">Activos · solo resolución de cancelación</h4><p>No se pueden registrar activos durante la cancelación.</p><div class="row-list">' + assetRows + '</div></div></div>';
   }
 
 

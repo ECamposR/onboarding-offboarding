@@ -1023,6 +1023,10 @@ function apiWebAgregarObservacionMovimiento(
       movimientoId
     );
 
+  if (movimiento.estado === 'CANCELACION_EN_PROCESO') {
+    throw new Error('No se pueden agregar observaciones operativas durante la cancelación.');
+  }
+
   if (movEstadoTerminalV18_(movimiento.estado)) {
     throw new Error('El movimiento ya está cerrado.');
   }
@@ -1052,7 +1056,7 @@ function apiWebAgregarObservacionMovimiento(
     ': ' +
     texto;
 
-  const nuevasObservaciones =
+  let nuevasObservaciones =
     tareaAgregarNota_(
       movimiento.observaciones,
       nota
@@ -1072,6 +1076,13 @@ function apiWebAgregarObservacionMovimiento(
   }
 
   try {
+
+    const movimientoActual = tareaMovimiento_(movimientoId);
+    if (movimientoActual.estado === 'CANCELACION_EN_PROCESO') {
+      throw new Error('No se pueden agregar observaciones operativas durante la cancelación.');
+    }
+    if (movEstadoTerminalV18_(movimientoActual.estado)) throw new Error('El movimiento ya está cerrado.');
+    nuevasObservaciones = tareaAgregarNota_(movimientoActual.observaciones, nota);
 
     tareaActualizarSinLock_(
       'Movimientos',

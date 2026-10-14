@@ -63,7 +63,12 @@ function pruebaOnboardingV19EPura() {
     if (m.estado === 'COMPLETADO') m.cerrado_at = new Date('2026-10-12T12:00:00Z');
     return m;
   };
-  authExigirAlguno_ = (roles, operation) => { if (!state.authorized) throw new Error('No tenés permisos suficientes'); return { email: state.actor || 'rrhh@example.test', permisos: [{ rol: roles[0], operacion_id: operation }] }; };
+  authExigirAlguno_ = (roles, operation) => {
+    const email = state.actor || 'rrhh@example.test';
+    const role = ({ 'rrhh@example.test': 'RRHH', 'it@example.test': 'IT', 'gerencia@example.test': 'GERENCIA', 'admin@example.test': 'ADMIN' })[email] || 'RRHH';
+    if (!state.authorized || !roles.includes(role)) throw new Error('No tenés permisos suficientes');
+    return { email, permisos: [{ rol: role, operacion_id: role === 'ADMIN' ? '*' : operation }] };
+  };
   ctxCrearV18_ = () => ({ fixture: true });
   ctxLeerTablaV18_ = (_ctx, table) => ({ Tareas: state.tasks, Accesos: state.accesses, Activos: state.assets }[table] || []);
   calendarioV19HoyOperacion_ = () => state.now;
@@ -173,30 +178,42 @@ function pruebaOnboardingV19EPura() {
 
     state.movements = [baseMove({ movimiento_id: 'M3', codigo: 'ONB-2026-0003', persona_id: 'P3' })];
     state.people = [{ persona_id: 'P3', estado_laboral: 'PREINGRESO' }];
-    state.tasks = [];
-    state.accesses = [{ acceso_id: 'A1', persona_id: 'P3', movimiento_alta_id: 'M3', estado: 'HABILITADO' }];
+    state.tasks = Array.from({ length: 7 }, (_, i) => ({ ...task('T3-' + i, 'PENDIENTE'), movimiento_id: 'M3' }));
+    state.accesses = [{ acceso_id: 'A1', persona_id: 'P3', movimiento_alta_id: 'M3', sistema_id: 'CORREO', estado: 'HABILITADO' },
+      ...Array.from({ length: 4 }, (_, i) => ({ acceso_id: 'A3-' + i, persona_id: 'P3', movimiento_alta_id: 'M3', sistema_id: 'SYS-' + i, estado: 'REPORTADO' }))];
     state.assets = [{ asignacion_id: 'AS1', persona_id: 'P3', movimiento_alta_id: 'M3', estado: 'ASIGNADO' }];
     result = apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M3', motivo_codigo: 'DECISION_EMPRESA', detalle: 'prueba' });
     assert(result.accion === 'CANCELACION_EN_PROCESO' && state.movements[0].estado === 'CANCELACION_EN_PROCESO', 'solicitud de cancelación permanece en proceso por seguridad');
     assert(state.accesses[0].estado === 'BAJA_SOLICITADA' && state.accesses[0].movimiento_cancelacion_id === 'M3' && state.assets[0].estado === 'ASIGNADO', 'solicita revocación sin fingir que el acceso se revocó ni el equipo se devolvió');
+    assert(state.accesses.slice(1).every(a => a.estado === 'REPORTADO') && state.tasks.length === 7 && state.tasks.every(t => t.estado === 'PENDIENTE'), 'cancelación conserva cuatro accesos REPORTADO y las siete tareas pendientes como historial');
     assert(state.events.at(-1).evento_codigo === 'CANCELACION_INICIADA', 'notifica solo inicio de cancelación');
     const processEventCount = eventsBefore();
     apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M3', motivo_codigo: 'DECISION_EMPRESA' });
     assert(eventsBefore() === processEventCount, 'repetir solicitud en proceso no duplica aviso');
+    state.actor = 'gerencia@example.test';
+    let wrongAccessRoleRejected = false;
+    try { apiWebResolverAccesoCancelacionV19({ movimiento_id: 'M3', acceso_id: 'A1' }); } catch (error) { wrongAccessRoleRejected = /permisos/.test(error.message); }
+    assert(wrongAccessRoleRejected && state.accesses[0].estado === 'BAJA_SOLICITADA', 'Gerencia no puede confirmar revocación reservada a IT');
     state.actor = 'it@example.test';
     apiWebResolverAccesoCancelacionV19({ movimiento_id: 'M3', acceso_id: 'A1' });
-    assert(state.movements[0].estado === 'CANCELACION_EN_PROCESO', 'no cierra mientras el activo sigue pendiente');
+    assert(state.movements[0].estado === 'CANCELACION_EN_PROCESO' && state.assets[0].estado === 'ASIGNADO' && state.accesses.slice(1).every(a => a.estado === 'REPORTADO') && state.tasks.every(t => t.estado === 'PENDIENTE'), 'resolver CORREO no resuelve laptop, no cambia otros accesos ni altera tareas');
+    let wrongAssetRoleRejected = false;
+    try { apiWebResolverActivoCancelacionV19({ movimiento_id: 'M3', asignacion_id: 'AS1', resultado: 'NO_ENTREGADO' }); } catch (error) { wrongAssetRoleRejected = /permisos/.test(error.message); }
+    assert(wrongAssetRoleRejected && state.assets[0].estado === 'ASIGNADO', 'IT no puede confirmar recuperación o liberación reservada a Gerencia');
     state.actor = 'gerencia@example.test';
     result = apiWebResolverActivoCancelacionV19({ movimiento_id: 'M3', asignacion_id: 'AS1', resultado: 'NO_ENTREGADO' });
     assert(result.accion === 'CANCELADO' && state.movements[0].estado === 'CANCELADO' && state.people[0].estado_laboral === 'PREINGRESO', 'cierra solo después de resolver acceso y equipo sin crear offboarding');
     assert(state.assets[0].estado === 'NO_ENTREGADO' && !state.assets[0].fecha_devolucion && state.events.at(-1).evento_codigo === 'MOVIMIENTO_CANCELADO', 'no reporta devolución física para equipo no entregado');
+    assert(state.tasks.length === 7 && state.tasks.every(t => t.estado === 'PENDIENTE'), 'cierre preserva los estados históricos de preparación de tareas');
     const finalEvents = eventsBefore();
     assert(finalEvents >= 2, 'eventos de cancelación conservan ambas transiciones');
     const cancelEventCount = eventsBefore();
+    state.actor = 'rrhh@example.test';
     result = apiWebSolicitarCancelacionIngresoV19({ movimiento_id: 'M3', motivo_codigo: 'DECISION_EMPRESA' });
     assert(result.accion === 'SIN_CAMBIOS' && eventsBefore() === cancelEventCount, 'reintento de cancelación terminal no duplica eventos');
 
     state.movements = [baseMove({ movimiento_id: 'M4', codigo: 'ONB-2026-0004', persona_id: 'P4' })];
+    state.actor = 'rrhh@example.test';
     state.people = [{ persona_id: 'P4', estado_laboral: 'PREINGRESO' }];
     state.tasks = []; state.accesses = []; state.assets = [];
     let prematureNoShowReason = false;
