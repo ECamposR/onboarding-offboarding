@@ -1591,24 +1591,45 @@ function apiPrevisualizarOffboarding(
  * ============================================================
  */
 
+function offAuditarCreacionMedidoV19_(
+  usuario,
+  entidad,
+  entidadId,
+  accion,
+  anterior,
+  nuevo,
+  motivo
+) {
+  return perfV18Fase_(
+    'offboarding.auditoria',
+    () => tareaRegistrarAuditoriaSinLock_(
+      usuario, entidad, entidadId, accion, anterior, nuevo, motivo
+    ),
+    'auditMs'
+  );
+}
+
 function apiCrearOffboarding(
   entrada
 ) {
 
   const datos =
-    offPreparar_(
-      entrada
+    perfV18Fase_(
+      'offboarding.validacion_autorizacion',
+      () => offPreparar_(entrada),
+      'authMs'
     );
 
   const contexto =
-    offContextoGeneracion_(
-      datos
+    perfV18Fase_(
+      'offboarding.lectura_persona_recursos',
+      () => offContextoGeneracion_(datos)
     );
 
   const tareas =
-    offGenerarTareas_(
-      datos,
-      contexto
+    perfV18Fase_(
+      'offboarding.generacion_tareas',
+      () => offGenerarTareas_(datos, contexto)
     );
 
   if (
@@ -1624,15 +1645,25 @@ function apiCrearOffboarding(
   const lock =
     LockService.getScriptLock();
 
+  const marcaEsperaLock =
+    perfV18FaseInicio_('offboarding.espera_lock');
+
   if (
     !lock.tryLock(30000)
   ) {
+
+    perfV18FaseFin_(marcaEsperaLock, 'lockWaitMs');
 
     throw new Error(
       'El sistema está procesando otra solicitud.'
     );
 
   }
+
+  perfV18FaseFin_(marcaEsperaLock, 'lockWaitMs');
+
+  const marcaCommit =
+    perfV18FaseInicio_('offboarding.commit_y_auditoria');
 
   try {
 
@@ -1952,7 +1983,7 @@ function apiCrearOffboarding(
             [nuevoAcceso]
           );
 
-          tareaRegistrarAuditoriaSinLock_(
+          offAuditarCreacionMedidoV19_(
 
             datos.creado_por,
 
@@ -2055,7 +2086,7 @@ function apiCrearOffboarding(
             [nuevoActivo]
           );
 
-          tareaRegistrarAuditoriaSinLock_(
+          offAuditarCreacionMedidoV19_(
 
             datos.creado_por,
 
@@ -2166,7 +2197,7 @@ function apiCrearOffboarding(
      * --------------------------------------------------------
      */
 
-    tareaRegistrarAuditoriaSinLock_(
+    offAuditarCreacionMedidoV19_(
 
       datos.creado_por,
 
@@ -2207,7 +2238,7 @@ function apiCrearOffboarding(
       datos.fecha_salida_iso
     ) {
 
-      tareaRegistrarAuditoriaSinLock_(
+      offAuditarCreacionMedidoV19_(
 
         datos.creado_por,
 
@@ -2233,7 +2264,10 @@ function apiCrearOffboarding(
 
     }
 
-    SpreadsheetApp.flush();
+    perfV18Fase_(
+      'offboarding.flush',
+      () => SpreadsheetApp.flush()
+    );
 
     return {
 
@@ -2268,7 +2302,11 @@ function apiCrearOffboarding(
 
   } finally {
 
-    lock.releaseLock();
+    try {
+      lock.releaseLock();
+    } finally {
+      perfV18FaseFin_(marcaCommit, 'commitMs');
+    }
 
   }
 }

@@ -841,29 +841,50 @@ function apiWebCrearOffboarding(
   entrada
 ) {
 
-  const creado =
-    apiCrearOffboarding(
-      entrada
-    );
+  return perfV18Ejecutar_('apiWebCrearOffboarding', () => {
+    const creado = apiCrearOffboarding(entrada);
 
-  if (creado && creado.ok && creado.movimiento_id) {
-    try { notificacionV19EncolarMovimientoCreadoSeguro_(ctxCrearV18_(), creado.movimiento_id, 'BAJA_CREADA'); }
-    catch (error) { notificacionV19RegistrarFalloEncolado_(error); }
-  }
+    if (creado && creado.ok && creado.movimiento_id) {
+      perfV18Fase_('offboarding.encolado_evento', () => {
+        let ctx = null;
+        try {
+          ctx = ctxCrearV18_({ metricas: !!PERF_DIAGNOSTICO_V18_ACTUAL_ });
+          notificacionV19EncolarMovimientoCreadoSeguro_(
+            ctx, creado.movimiento_id, 'BAJA_CREADA'
+          );
+        } catch (error) {
+          notificacionV19RegistrarFalloEncolado_(error);
+        } finally {
+          if (ctx) perfV18AdjuntarMetricasDB_(ctx);
+        }
+      });
+    }
 
-  return {
+    let detalle = null;
+    let detalleDisponible = true;
+    try {
+      detalle = perfV18Fase_(
+        'offboarding.respuesta_detalle',
+        () => apiDetalleOffboarding(creado.movimiento_id),
+        'detailMs'
+      );
+    } catch (error) {
+      // El commit ya terminó. Permitir recuperar el detalle con una
+      // consulta de solo lectura, sin presentar la creación como fallida.
+      detalleDisponible = false;
+    }
+    if (!detalle) detalleDisponible = false;
+    if (PERF_DIAGNOSTICO_V18_ACTUAL_) {
+      PERF_DIAGNOSTICO_V18_ACTUAL_.offboardingDetailAvailable = detalleDisponible;
+    }
 
-    ok: true,
-
-    creado:
-      creado,
-
-    detalle:
-      apiDetalleOffboarding(
-        creado.movimiento_id
-      )
-
-  };
+    return {
+      ok: true,
+      creado: creado,
+      detalle: detalle,
+      detalle_disponible: detalleDisponible
+    };
+  });
 
 }
 

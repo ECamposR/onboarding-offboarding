@@ -1234,7 +1234,146 @@ async function testActualHistoryFrontend() {
 }
 
 const runtimeTestsWatchdog = setTimeout(() => { console.error('Runtime UI suite timed out before completion'); process.exitCode = 1; }, 5000);
-testActualMovementDetailRender().then(testActualHistoryFrontend).then(testCancellationInProgressFrontend).catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(runtimeTestsWatchdog));
+testActualMovementDetailRender().then(testActualHistoryFrontend).then(testCancellationInProgressFrontend).then(testActualOffboardingCreate).catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(runtimeTestsWatchdog));
+
+async function testActualOffboardingCreate() {
+  const createSource = extractInlineFunction('submitOffboarding') + '\n' +
+    extractInlineFunction('offboardingDetailCompletoV19_') + '\n' +
+    extractInlineFunction('perfClienteOffboardingHabilitadoV19_') + '\n' +
+    extractInlineFunction('recuperarOffboardingCreadoV19_');
+  const makeDetail = id => ({
+    ok: true,
+    movimiento: { movimiento_id: id, codigo: 'OFF-2026-0001', tipo: 'OFFBOARDING', estado: 'EN_BAJA' },
+    persona: { persona_id: 'P-OFF', nombre_completo: 'Persona fixture' },
+    resumen: { progreso: 0, pendientes_obligatorias: 12 }, tareas: Array.from({ length: 12 }, (_, i) => ({ tarea_id: 'T-' + i })),
+    accesos: Array.from({ length: 5 }, (_, i) => ({ acceso_id: 'A-' + i, estado: 'HABILITADO' })),
+    activos: [{ asignacion_id: 'AS-1', estado: 'ASIGNADO' }]
+  });
+  const makeContext = behavior => {
+    const calls = [];
+    const toasts = [];
+    const button = { disabled: false };
+    const values = {
+      offOperation: 'SV-SS', offDepartment: 'D-1', offPosition: 'DEV', offDate: '2026-10-16',
+      offRRHH: '', offIT: '', offGerencia: '', offNotes: '', offExtension: false,
+      offDrive: false, offTransfer: false, offPerson: 'P-OFF', offExternalRole: '',
+      offLegacyName: '', offLegacyEmail: '', offHasComputer: false, offComputerType: '',
+      offComputerId: '', offComputerDescription: ''
+    };
+    let committed = null;
+    let releaseCreate = null;
+    const detail = makeDetail('M-OFF');
+    let clientClock = 0;
+    const clientPerfLogs = [];
+    const dashboardRows = () => committed ? [{
+      movimiento_id: committed.movimiento.movimiento_id, codigo: committed.movimiento.codigo,
+      persona_id: 'P-OFF', tipo: 'OFFBOARDING', operacion_id: 'SV-SS',
+      fecha_efectiva: '2026-10-16', estado: 'EN_BAJA'
+    }] : [];
+    const testContext = vm.createContext({
+      STATE: { bootstrap: { operaciones_baja_variable: [] }, dashboardDirty: false, activeDetailTab: 'summary', offboardingMutationPending: false, offboardingOutcomeUncertain: false },
+      document: { getElementById: id => ({ value: values[id] || '', checked: values[id] === true }), querySelectorAll: () => [] },
+      currentOffMode: () => 'existing',
+      setButtonBusy: (target, busy) => { target.disabled = busy; },
+      toast: (message, isError) => toasts.push({ message, isError }),
+      showModal: html => { testContext.rendered = html; },
+      detailTabButton: id => '<button data-detail-tab="' + id + '"></button>',
+      detailBox: (label, value) => '<div>' + label + ':' + value + '</div>',
+      renderSummaryTab: summaryDetail => '<section>pendientes:' + summaryDetail.resumen.pendientes_obligatorias + '</section>',
+      renderTaskTab: summaryDetail => '<section>tareas:' + summaryDetail.tareas.length + '</section>',
+      renderResourcesTab: summaryDetail => '<section>accesos:' + summaryDetail.accesos.length + '; activos:' + summaryDetail.activos.length + '</section>',
+      renderNotesTab: () => '<section>notas</section>',
+      operationName: id => id,
+      esc: value => String(value == null ? '' : value),
+      formatDate: value => value || '—',
+      invalidateHistoryCacheV19_: () => {},
+      historyNowV19_: () => ++clientClock,
+      URLSearchParams,
+      window: { location: { search: '' } },
+      console: { debug: (...args) => clientPerfLogs.push(args) },
+      server: async (endpoint, data) => {
+        calls.push({ endpoint, data });
+        if (endpoint === 'apiWebCrearOffboarding') {
+          if (behavior === 'before-persist') throw new Error('fallo antes del commit');
+          if (behavior === 'null-before-persist') return null;
+          if (behavior === 'deferred') return new Promise(resolve => { releaseCreate = () => resolve({ ok: true, creado: { movimiento_id: 'M-OFF', codigo: 'OFF-2026-0001' }, detalle: detail }); });
+          committed = detail;
+          if (behavior === 'null-after-commit') return null;
+          if (behavior === 'error-after-commit') throw new Error('respuesta perdida después del commit');
+          if (behavior === 'id-without-detail') return { ok: true, creado: { movimiento_id: 'M-OFF', codigo: 'OFF-2026-0001' }, detalle: null, detalle_disponible: false };
+          return { ok: true, creado: { movimiento_id: 'M-OFF', codigo: 'OFF-2026-0001' }, detalle: detail, detalle_disponible: true };
+        }
+        if (endpoint === 'apiWebDashboard') return { dashboard: { movimientos: dashboardRows() }, personas_activas: [] };
+        if (endpoint === 'apiWebDetalleMovimiento' && committed) return detail;
+        throw new Error('RPC inesperado: ' + endpoint);
+      }
+    });
+    vm.runInContext(createSource, testContext);
+    vm.runInContext(extractInlineFunction('renderDetail'), testContext);
+    return { testContext, calls, toasts, button, clientPerfLogs, get releaseCreate() { return releaseCreate; }, get committed() { return committed; } };
+  };
+
+  const successful = makeContext('success');
+  await successful.testContext.submitOffboarding(successful.button);
+  if (successful.calls.length !== 1 || successful.calls[0].endpoint !== 'apiWebCrearOffboarding' ||
+      successful.testContext.STATE.detalle.movimiento.movimiento_id !== 'M-OFF' ||
+      !successful.testContext.rendered.includes('pendientes:12') ||
+      !successful.testContext.rendered.includes('data-detail-tab="summary"') ||
+      !successful.testContext.rendered.includes('tareas:12') ||
+      !successful.testContext.rendered.includes('accesos:5; activos:1') ||
+      !successful.testContext.STATE.dashboardDirty || successful.testContext.STATE.offboardingMutationPending ||
+      successful.calls.some(call => ['apiWebDashboard', 'apiWebDetalleMovimiento'].includes(call.endpoint))) {
+    throw new Error('Successful offboarding must render the returned detail directly with one RPC and preserve its response data: checks=' + JSON.stringify({ callCount: successful.calls.length, rendered: successful.testContext.rendered, dirty: successful.testContext.STATE.dashboardDirty, pending: successful.testContext.STATE.offboardingMutationPending, perf: successful.clientPerfLogs }) + ', toasts=' + JSON.stringify(successful.toasts));
+  }
+
+  for (const behavior of ['null-after-commit', 'error-after-commit']) {
+    const recovery = makeContext(behavior);
+    await recovery.testContext.submitOffboarding(recovery.button);
+    if (!recovery.committed || recovery.testContext.STATE.detalle.movimiento.movimiento_id !== 'M-OFF' ||
+        recovery.calls.filter(call => call.endpoint === 'apiWebCrearOffboarding').length !== 1 ||
+        recovery.calls.filter(call => call.endpoint === 'apiWebDashboard').length !== 1 ||
+        recovery.calls.filter(call => call.endpoint === 'apiWebDetalleMovimiento').length !== 1 ||
+        !recovery.toasts.some(item => !item.isError && item.message.includes('recuperó el detalle'))) {
+      throw new Error('A lost/null response after commit must recover the existing-person movement read-only without retrying creation.');
+    }
+  }
+  const knownIdRecovery = makeContext('id-without-detail');
+  await knownIdRecovery.testContext.submitOffboarding(knownIdRecovery.button);
+  if (!knownIdRecovery.testContext.STATE.detalle || knownIdRecovery.calls.filter(call => call.endpoint === 'apiWebDashboard').length !== 0 ||
+      knownIdRecovery.calls.filter(call => call.endpoint === 'apiWebDetalleMovimiento').length !== 1) {
+    throw new Error('When the server confirms the ID but cannot include detail, recovery must query that ID directly without a dashboard reload.');
+  }
+
+  for (const behavior of ['before-persist', 'null-before-persist']) {
+    const beforeCommit = makeContext(behavior);
+    await beforeCommit.testContext.submitOffboarding(beforeCommit.button);
+    if (beforeCommit.committed || beforeCommit.calls.filter(call => call.endpoint === 'apiWebCrearOffboarding').length !== 1 ||
+        beforeCommit.testContext.STATE.detalle !== undefined || !beforeCommit.toasts.some(item => item.isError)) {
+      throw new Error('A pre-commit error or null response must show an error and must not fabricate a created detail.');
+    }
+    const beforeCount = beforeCommit.calls.length;
+    await beforeCommit.testContext.submitOffboarding(beforeCommit.button);
+    if (beforeCommit.calls.length !== beforeCount) throw new Error('An uncertain result must block a second submit in the same session.');
+  }
+
+  const deferred = makeContext('deferred');
+  const first = deferred.testContext.submitOffboarding(deferred.button);
+  await Promise.resolve();
+  await deferred.testContext.submitOffboarding({ disabled: false });
+  if (deferred.calls.filter(call => call.endpoint === 'apiWebCrearOffboarding').length !== 1 || !deferred.releaseCreate) {
+    throw new Error('Rapid double click must send only one offboarding creation RPC.');
+  }
+  deferred.releaseCreate();
+  await first;
+  if (!deferred.testContext.STATE.detalle || deferred.testContext.STATE.offboardingMutationPending) {
+    throw new Error('The creation mutex must release after applying the successful response.');
+  }
+  const perfToggle = vm.runInNewContext('(' + extractInlineFunction('perfClienteOffboardingHabilitadoV19_') + ')', {
+    window: { location: { search: '?perf=1' } }, URLSearchParams
+  });
+  if (!perfToggle()) throw new Error('The opt-in frontend offboarding performance trace must activate with ?perf=1.');
+  console.log('PASS actual offboarding submit route: one-RPC success, pre/post-commit failures, null-response recovery, data preservation, and double-click guard');
+}
 
 async function testCancellationInProgressFrontend() {
   const cancellationContext = vm.createContext({

@@ -2265,6 +2265,12 @@
     dashboardDirty:
       false,
 
+    offboardingMutationPending:
+      false,
+
+    offboardingOutcomeUncertain:
+      false,
+
     dashboardTasksExpanded:
       false,
 
@@ -7971,285 +7977,188 @@
   }
 
 
-  async function submitOffboarding(
-    button
-  ) {
+  function offboardingDetailCompletoV19_(detalle, movimientoId) {
+    return !!(
+      detalle && detalle.ok === true &&
+      detalle.movimiento &&
+      detalle.movimiento.tipo === 'OFFBOARDING' &&
+      detalle.movimiento.movimiento_id === movimientoId &&
+      detalle.persona && detalle.resumen &&
+      Array.isArray(detalle.tareas) &&
+      Array.isArray(detalle.accesos) &&
+      Array.isArray(detalle.activos)
+    );
+  }
 
-    setButtonBusy(
-      button,
-      true,
-      'Creando…'
+
+  function perfClienteOffboardingHabilitadoV19_() {
+    try {
+      return new URLSearchParams(window.location.search).get('perf') === '1';
+    } catch (error) {
+      return false;
+    }
+  }
+
+
+  async function recuperarOffboardingCreadoV19_(data, response) {
+    const creado = response && response.creado;
+    const movimientoId = creado && creado.movimiento_id;
+
+    if (movimientoId && offboardingDetailCompletoV19_(response.detalle, movimientoId)) {
+      return { detalle: response.detalle, creado: creado, recuperado: false };
+    }
+
+    if (movimientoId) {
+      const detalle = await server('apiWebDetalleMovimiento', movimientoId);
+      if (!offboardingDetailCompletoV19_(detalle, movimientoId)) {
+        throw new Error('El offboarding se creó, pero no se pudo recuperar su detalle. Revisá Historial antes de volver a intentarlo.');
+      }
+      return { detalle: detalle, creado: creado, recuperado: true };
+    }
+
+    // Sin el ID de respuesta solo es seguro buscar por persona existente:
+    // su validación bajo lock impide que haya otro movimiento abierto.
+    if (!data.persona_id) {
+      throw new Error('No se recibió confirmación del servidor. No vuelvas a enviar el formulario; recargá y verificá si el movimiento quedó creado.');
+    }
+
+    const dashboard = await server('apiWebDashboard');
+    const movimientos = dashboard && dashboard.dashboard && Array.isArray(dashboard.dashboard.movimientos)
+      ? dashboard.dashboard.movimientos
+      : [];
+    const coincidencias = movimientos.filter(movimiento =>
+      movimiento.tipo === 'OFFBOARDING' &&
+      movimiento.persona_id === data.persona_id &&
+      movimiento.operacion_id === data.operacion_id &&
+      movimiento.fecha_efectiva === data.fecha_salida &&
+      !['COMPLETADO', 'CANCELADO'].includes(movimiento.estado)
     );
 
+    if (coincidencias.length !== 1) {
+      throw new Error('No se pudo confirmar si el offboarding se guardó. Revisá los movimientos antes de volver a intentarlo.');
+    }
 
-    const mode =
-      currentOffMode();
+    const movimiento = coincidencias[0];
+    const detalle = await server('apiWebDetalleMovimiento', movimiento.movimiento_id);
+    if (!offboardingDetailCompletoV19_(detalle, movimiento.movimiento_id)) {
+      throw new Error('El movimiento aparece guardado, pero no se pudo recuperar su detalle. Revisá Historial antes de volver a intentarlo.');
+    }
+    return {
+      detalle: detalle,
+      creado: { movimiento_id: movimiento.movimiento_id, codigo: movimiento.codigo },
+      recuperado: true
+    };
+  }
 
 
-    const operationId =
-      document
-        .getElementById(
-          'offOperation'
-        ).value;
+  async function submitOffboarding(button) {
+    if (!button || button.disabled || STATE.offboardingMutationPending) return;
+    if (STATE.offboardingOutcomeUncertain) {
+      toast('El resultado del intento anterior no se pudo verificar. Recargá la aplicación y revisá los movimientos antes de crear otro.', true);
+      return;
+    }
 
+    STATE.offboardingMutationPending = true;
+    const perfEnabled = perfClienteOffboardingHabilitadoV19_();
+    const createStartedAt = historyNowV19_();
+    setButtonBusy(button, true, 'Creando…');
 
+    const mode = currentOffMode();
+    const operationId = document.getElementById('offOperation').value;
     const data = {
-
-      operacion_id:
-        operationId,
-
-      departamento_id:
-        document
-          .getElementById(
-            'offDepartment'
-          ).value,
-
-      puesto_id:
-        document
-          .getElementById(
-            'offPosition'
-          ).value,
-
-      fecha_salida:
-        document
-          .getElementById(
-            'offDate'
-          ).value,
-
-      rrhh_email:
-        document
-          .getElementById(
-            'offRRHH'
-          ).value,
-
-      it_email:
-        document
-          .getElementById(
-            'offIT'
-          ).value,
-
-      jefatura_email:
-        document
-          .getElementById(
-            'offGerencia'
-          ).value,
-
-      observaciones:
-        document
-          .getElementById(
-            'offNotes'
-          ).value,
-
+      operacion_id: operationId,
+      departamento_id: document.getElementById('offDepartment').value,
+      puesto_id: document.getElementById('offPosition').value,
+      fecha_salida: document.getElementById('offDate').value,
+      rrhh_email: document.getElementById('offRRHH').value,
+      it_email: document.getElementById('offIT').value,
+      jefatura_email: document.getElementById('offGerencia').value,
+      observaciones: document.getElementById('offNotes').value,
       contexto: {
-
-        extension_asignada:
-          document
-            .getElementById(
-              'offExtension'
-            ).checked,
-
-        tiene_datos_drive:
-          document
-            .getElementById(
-              'offDrive'
-            ).checked,
-
-        informacion_a_transferir:
-          document
-            .getElementById(
-              'offTransfer'
-            ).checked
-
+        extension_asignada: document.getElementById('offExtension').checked,
+        tiene_datos_drive: document.getElementById('offDrive').checked,
+        informacion_a_transferir: document.getElementById('offTransfer').checked
       },
-
-      accesos_conocidos:
-        [],
-
-      activos_conocidos:
-        []
-
+      accesos_conocidos: [],
+      activos_conocidos: []
     };
 
-
-    if (
-      STATE.bootstrap
-        .operaciones_baja_variable
-        .includes(
-          operationId
-        )
-    ) {
-
-      data
-        .responsable_baja_externa_rol =
-          document
-            .getElementById(
-              'offExternalRole'
-            ).value;
-
+    if (STATE.bootstrap.operaciones_baja_variable.includes(operationId)) {
+      data.responsable_baja_externa_rol = document.getElementById('offExternalRole').value;
     }
 
-
-    if (
-      mode ===
-      'existing'
-    ) {
-
-      data.persona_id =
-        document
-          .getElementById(
-            'offPerson'
-          ).value;
-
-
-      if (
-        !data.persona_id
-      ) {
-
-        setButtonBusy(
-          button,
-          false
-        );
-
-
-        toast(
-          'Seleccioná un empleado.',
-          true
-        );
-
-
+    if (mode === 'existing') {
+      data.persona_id = document.getElementById('offPerson').value;
+      if (!data.persona_id) {
+        STATE.offboardingMutationPending = false;
+        setButtonBusy(button, false);
+        toast('Seleccioná un empleado.', true);
         return;
-
       }
-
     } else {
-
-      data.nombre_completo =
-        document
-          .getElementById(
-            'offLegacyName'
-          ).value;
-
-
-      data.correo_corporativo =
-        document
-          .getElementById(
-            'offLegacyEmail'
-          ).value;
-
-
-      document
-        .querySelectorAll(
-          '.legacy-access:checked'
-        )
-        .forEach(
-          input => {
-
-            data.accesos_conocidos
-              .push({
-
-                sistema_id:
-                  input.value,
-
-                usuario_sistema:
-                  '',
-
-                estado:
-                  'HABILITADO'
-
-              });
-
-          }
-        );
-
-
-      if (
-        document
-          .getElementById(
-            'offHasComputer'
-          ).checked
-      ) {
-
-        data.activos_conocidos
-          .push({
-
-            tipo_activo:
-              document
-                .getElementById(
-                  'offComputerType'
-                ).value,
-
-            identificador:
-              document
-                .getElementById(
-                  'offComputerId'
-                ).value,
-
-            descripcion:
-              document
-                .getElementById(
-                  'offComputerDescription'
-                ).value
-
-          });
-
+      data.nombre_completo = document.getElementById('offLegacyName').value;
+      data.correo_corporativo = document.getElementById('offLegacyEmail').value;
+      document.querySelectorAll('.legacy-access:checked').forEach(input => {
+        data.accesos_conocidos.push({ sistema_id: input.value, usuario_sistema: '', estado: 'HABILITADO' });
+      });
+      if (document.getElementById('offHasComputer').checked) {
+        data.activos_conocidos.push({
+          tipo_activo: document.getElementById('offComputerType').value,
+          identificador: document.getElementById('offComputerId').value,
+          descripcion: document.getElementById('offComputerDescription').value
+        });
       }
-
     }
 
-
+    let rpcError = null;
     try {
+      let response = null;
+      const rpcStartedAt = historyNowV19_();
+      try {
+        response = await server('apiWebCrearOffboarding', data);
+      } catch (error) {
+        rpcError = error;
+      }
+      const createRpcMs = Math.round(historyNowV19_() - rpcStartedAt);
 
-      const response =
-        await server(
-          'apiWebCrearOffboarding',
-          data
-        );
+      let recuperado;
+      const recoveryStartedAt = historyNowV19_();
+      try {
+        recuperado = await recuperarOffboardingCreadoV19_(data, response);
+      } catch (error) {
+        if (rpcError || (response && response.creado && response.creado.movimiento_id) || !response) {
+          STATE.offboardingOutcomeUncertain = true;
+        }
+        throw error;
+      }
+      const recoveryMs = Math.round(historyNowV19_() - recoveryStartedAt);
 
+      STATE.detalle = recuperado.detalle;
+      STATE.dashboardDirty = true;
+      STATE.activeDetailTab = 'summary';
+      STATE.dashboardTaskFocusId = '';
 
-      STATE.dashboardDirty =
-        true;
-
-
-      document
-        .getElementById(
-          'modalRoot'
-        )
-        .innerHTML =
-          '';
-
-
-      await refreshDashboard();
-
-
-      toast(
-        'Offboarding ' +
-        response.creado.codigo +
-        ' creado.'
-      );
-
-
-      await openMovement(
-        response.creado
-          .movimiento_id
-      );
-
-    } catch (
-      error
-    ) {
-
-      setButtonBusy(
-        button,
-        false
-      );
-
-
-      toast(
-        error.message,
-        true
-      );
-
+      toast('Offboarding ' + recuperado.creado.codigo + ' creado.' +
+        (recuperado.recuperado ? ' Se recuperó el detalle guardado.' : ''));
+      // El endpoint ya devuelve el detalle completo. Renderizarlo directamente
+      // evita recargar dashboard/Historial y volver a consultar el mismo detalle.
+      const renderStartedAt = historyNowV19_();
+      renderDetail();
+      if (perfEnabled) {
+        console.debug('OFFBOARDING_CREATE_UI_TIMING', JSON.stringify({
+          create_rpc_ms: createRpcMs,
+          recovery_ms: recoveryMs,
+          render_ms: Math.round(historyNowV19_() - renderStartedAt),
+          click_to_render_ms: Math.round(historyNowV19_() - createStartedAt),
+          recovered_read_only: recuperado.recuperado === true
+        }));
+      }
+    } catch (error) {
+      setButtonBusy(button, false);
+      toast(error && error.message ? error.message : 'No se pudo confirmar la creación del offboarding.', true);
+    } finally {
+      STATE.offboardingMutationPending = false;
     }
-
   }
 
 

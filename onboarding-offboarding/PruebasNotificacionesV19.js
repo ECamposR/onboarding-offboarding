@@ -140,7 +140,7 @@ function pruebaOrquestacionNotificacionesV19_(afirmar) {
       insert('Movimientos', [{ movimiento_id: 'M-WEB-OFF', codigo: 'C-WEB-OFF', persona_id: 'P1', tipo: 'OFFBOARDING', operacion_id: 'SV-SS', fecha_efectiva: '2020-01-01', estado: 'EN_BAJA' }]);
       return { ok: true, movimiento_id: 'M-WEB-OFF' };
     };
-    apiDetalleOffboarding = id => ({ movimiento_id: id });
+    apiDetalleOffboarding = id => ({ ok: true, movimiento: { movimiento_id: id, tipo: 'OFFBOARDING' }, persona: {}, resumen: {}, tareas: [], accesos: [], activos: [] });
     tareaCambiarEstadoContextoV18_ = (_ctx, _input) => {
       ctx._notificacionV19DespuesCommit = [{ movimiento_id: 'M-WEB-ON', tarea_id: 'T-CRIT', tarea_codigo: 'ON-014', transicion_id: 'AUD-CRIT-1' }];
       return { ok: true, delta: { tarea: { tarea_id: 'T-CRIT', estado: 'BLOQUEADA' } } };
@@ -150,7 +150,12 @@ function pruebaOrquestacionNotificacionesV19_(afirmar) {
       const bajaWeb = apiWebCrearOffboarding({ operacion_id: 'SV-SS' });
       const bloqueadaWeb = apiWebCambiarEstadoTarea({ tarea_id: 'T-CRIT', estado: 'BLOQUEADA' });
       afirmar(altaWeb.ok && bajaWeb.ok && bloqueadaWeb.ok, 'endpoints conservan su respuesta de negocio al encolar');
+      afirmar(bajaWeb.detalle && bajaWeb.detalle.movimiento.movimiento_id === 'M-WEB-OFF' && bajaWeb.detalle_disponible === true, 'crear offboarding devuelve el detalle de la misma respuesta');
       afirmar(ctxLeerTablaV18_(ctx, 'EventosNotificacion').some(e => e.dedupe_key === 'NEGOCIO:ALTA:M-WEB-ON' && e.origen === 'NEGOCIO') && ctxLeerTablaV18_(ctx, 'EventosNotificacion').some(e => e.dedupe_key === 'NEGOCIO:BAJA:M-WEB-OFF' && e.origen === 'NEGOCIO') && ctxLeerTablaV18_(ctx, 'EventosNotificacion').some(e => e.dedupe_key === 'NEGOCIO:BLOQUEO:AUD-CRIT-1' && e.evento_codigo === 'MOVIMIENTO_BLOQUEADO_CRITICO'), 'alta, baja y transición crítica encolan después del commit');
+      apiDetalleOffboarding = () => { throw new Error('detail response unavailable'); };
+      const bajaSinDetalle = apiWebCrearOffboarding({ operacion_id: 'SV-SS' });
+      afirmar(bajaSinDetalle.ok && bajaSinDetalle.creado.movimiento_id === 'M-WEB-OFF' && bajaSinDetalle.detalle === null && bajaSinDetalle.detalle_disponible === false, 'fallo de lectura del detalle posterior al commit no presenta el movimiento como fallido');
+      apiDetalleOffboarding = id => ({ ok: true, movimiento: { movimiento_id: id, tipo: 'OFFBOARDING' }, persona: {}, resumen: {}, tareas: [], accesos: [], activos: [] });
       notificacionV19CrearEvento_ = () => { throw new Error('mock enqueue failure'); };
       const altaConFalloOutbox = apiWebCrearOnboarding({ operacion_id: 'SV-SS' });
       afirmar(altaConFalloOutbox.ok, 'fallo al encolar después del commit no cambia éxito de negocio');
