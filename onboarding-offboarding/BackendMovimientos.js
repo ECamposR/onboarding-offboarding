@@ -808,7 +808,7 @@ function movGenerarTareas_(datos, ctx) {
     ? ctxLeerTablaV18_(ctx, 'Plantillas').filter(p => p.activa === true)
     : dbBuscar_('Plantillas', { activa: true });
 
-  const aplicables =
+  let aplicables =
     plantillas.filter(
       p =>
         movAplicaPlantilla_(
@@ -816,6 +816,17 @@ function movGenerarTareas_(datos, ctx) {
           datos
         )
     );
+
+  let procedimiento = null;
+  if (procedimientosV19FlagActivo_(calendarioCtx)) {
+    procedimiento = procedimientosV19EvaluarContexto_(
+      calendarioCtx,
+      Object.assign({}, datos, { tipo: 'ONBOARDING' }),
+      plantillas,
+      null
+    );
+    aplicables = procedimiento.plantillas;
+  }
 
   const codigos =
     new Set();
@@ -919,6 +930,10 @@ function movGenerarTareas_(datos, ctx) {
     }
   );
 
+  if (procedimiento) {
+    tareas.perfil_proceso_id = procedimiento.perfil_proceso_id;
+    tareas.procedimiento_snapshot_json = JSON.stringify(procedimiento.snapshot);
+  }
   return tareas;
 
 }
@@ -1343,7 +1358,13 @@ function apiCrearOnboarding(
         '',
 
       observaciones:
-        datos.observaciones
+        datos.observaciones,
+
+      perfil_proceso_id:
+        tareas.perfil_proceso_id || '',
+
+      procedimiento_snapshot_json:
+        tareas.procedimiento_snapshot_json || ''
 
     };
 
@@ -1631,6 +1652,8 @@ function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
       ticket_referencia: '',
       cerrado_at: '',
       observaciones: datos.observaciones,
+      perfil_proceso_id: tareasBase.perfil_proceso_id || '',
+      procedimiento_snapshot_json: tareasBase.procedimiento_snapshot_json || '',
       estado_incorporacion: 'PENDIENTE',
       fecha_incorporacion_real: '',
       incorporacion_confirmada_por: '',

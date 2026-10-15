@@ -245,6 +245,8 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
           sheet.writes++;
           values.forEach((line, y) => { while (cells.length <= row - 1 + y) cells.push([]); line.forEach((value, x) => { cells[row - 1 + y][col - 1 + x] = value; }); });
         },
+        setValue(value) { this.setValues([[value]]); },
+        clearContent() { for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { if (cells[row - 1 + y]) cells[row - 1 + y][col - 1 + x] = ''; } },
         clearDataValidations() { for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) validations.delete((row + y) + ':' + (col + x)); },
         setDataValidation(validation) { for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) validations.set((row + y) + ':' + (col + x), validation); },
         getDataValidation() { return validations.get(row + ':' + col) || null; },
@@ -271,6 +273,7 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     const rule = { allowedValues: null, checkbox: false };
     return {
       requireValueInList(values) { rule.allowedValues = values.slice(); return this; },
+      requireValueInRange(range) { rule.allowedRange = range; return this; },
       requireCheckbox() { rule.checkbox = true; return this; },
       setAllowInvalid(allow) { rule.allowInvalid = allow; return this; },
       build() { return { ...rule }; }
@@ -365,6 +368,36 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     const validacionFinal = verificarInstalacion();
     afirmar(validacionFinal.every(linea => !linea.includes(': ERROR')), 'verificarInstalacion reconoce la instalación migrada');
 
+    const parcialProceso = makeSpreadsheet('ninguna', [], null);
+    const operacionesProceso = parcialProceso.getSheetByName('Operaciones');
+    operacionesProceso.cells[0] = INSTALADOR_OPERACIONES_V19_D_.slice();
+    [['SV-SS', 'SV', 'San Salvador', 'America/El_Salvador', true],
+      ['SV-SA', 'SV', 'Santa Ana', 'America/El_Salvador', true],
+      ['SV-SM', 'SV', 'San Miguel', 'America/El_Salvador', true],
+      ['MX-AGS', 'MX', 'Aguascalientes', 'America/Mexico_City', true],
+      ['MX-GPE', 'MX', 'Guadalupe', 'America/Mexico_City', true],
+      ['MX-01', 'MX', 'México 1', 'America/Mexico_City', true],
+      ['MX-02', 'MX', 'México 2', 'America/Mexico_City', true]].forEach(row => operacionesProceso.cells.push(row));
+    const movimientosProceso = parcialProceso.getSheetByName('Movimientos');
+    movimientosProceso.cells[0] = INSTALADOR_MOVIMIENTOS_V19_E_.slice();
+    const historicoProceso = Array(INSTALADOR_MOVIMIENTOS_V19_E_.length).fill('');
+    historicoProceso[0] = 'M-OPEN'; historicoProceso[1] = 'OFF-2026-0001'; historicoProceso[2] = 'P-OPEN';
+    historicoProceso[3] = 'OFFBOARDING'; historicoProceso[4] = 'SV-SS'; historicoProceso[14] = 'EN_BAJA';
+    movimientosProceso.cells.push(historicoProceso);
+    runInstall(parcialProceso);
+    afirmar(JSON.stringify(instaladorLeerEncabezados_(operacionesProceso)) === JSON.stringify(DB.Operaciones) &&
+      JSON.stringify(instaladorLeerEncabezados_(movimientosProceso)) === JSON.stringify(DB.Movimientos),
+    'instalador completa los schemas legacy conocidos de Operaciones y Movimientos');
+    afirmar(operacionesProceso.cells.slice(1).map(row => row[5]).join(',') === 'PP-SV-SS,PP-SV-SA-SM,PP-SV-SA-SM,PP-MX,PP-MX,PP-MX,PP-MX',
+      'migración vincula operaciones a perfiles iniciales sin recrear operaciones');
+    afirmar(movimientosProceso.cells[1][0] === 'M-OPEN' && movimientosProceso.cells[1][DB.Movimientos.indexOf('estado_incorporacion')] === 'PENDIENTE' &&
+      movimientosProceso.cells[1][DB.Movimientos.indexOf('perfil_proceso_id')] === '' && movimientosProceso.cells[1][DB.Movimientos.indexOf('procedimiento_snapshot_json')] === '',
+    'movimiento previo se conserva, recibe solo el default de ciclo de vida existente y no se infiere un perfil ni snapshot histórico');
+    const profileCount = instaladorContarFilasLogicas_(parcialProceso.getSheetByName('PerfilesProceso'), 'perfil_proceso_id');
+    runInstall(parcialProceso); runInstall(parcialProceso);
+    afirmar(profileCount === 3 && instaladorContarFilasLogicas_(parcialProceso.getSheetByName('PerfilesProceso'), 'perfil_proceso_id') === 3,
+      'semillas de perfiles y migraciones son idempotentes en segunda y tercera instalación');
+
     const eventoLegacy = makeSpreadsheet('EventosNotificacion', INSTALADOR_EVENTOS_V19_C_, [[
       'EV-OLD', 'ALTA_CREADA', 'MOV-OLD', 'SV-SS', '', '', '{}', 'OLD-DEDUP', 'PENDIENTE', 0, new Date('2020-01-01T00:00:00Z'), '', ''
     ]]);
@@ -403,6 +436,15 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     const beforeGlobal = global.getSheetByName('Notificaciones').snapshot();
     let rejectedGlobal = false; try { runInstall(global); } catch (_) { rejectedGlobal = true; }
     afirmar(rejectedGlobal && beforeGlobal === global.getSheetByName('Notificaciones').snapshot(), 'preflight global evita migración parcial');
+
+    const invalidProcedure = makeSpreadsheet('ninguna', [], null);
+    invalidProcedure.getSheetByName('AjustesPlantillas').cells.push([
+      'AJ-BAD', 'PERFIL', 'PERFIL-NO-EXISTE', 'ONBOARDING', 'MODIFICAR', 'ON-001', '{"obligatoria":true}', true, ''
+    ]);
+    let rejectedProcedure = '';
+    try { runInstall(invalidProcedure); } catch (error) { rejectedProcedure = error.message || ''; }
+    afirmar(rejectedProcedure.includes('referencia de alcance inválida') && invalidProcedure.sheets.every(sh => sh.writes === 0),
+      'preflight semántico detiene perfil desconocido antes de migraciones, semillas o escrituras');
   } finally {
     SpreadsheetApp.getActiveSpreadsheet = oldSpreadsheet;
     SpreadsheetApp.newDataValidation = oldValidation;

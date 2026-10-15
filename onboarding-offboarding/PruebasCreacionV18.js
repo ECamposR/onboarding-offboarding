@@ -14,6 +14,20 @@ function pruebaCreacionOnboardingV18Pura() {
   onboardingAfirmarV18_(generadas.length === 2, 'plantillas base y condicional se aplican');
   onboardingAfirmarV18_(generadas[1].responsable_rol === 'IT', 'regla de responsable se resuelve desde snapshot');
   onboardingAfirmarV18_(generadas[1].dependencia_codigo === 'ON-001', 'dependencia se conserva');
+  const configurableData = onboardingFixtureTablasV18_({
+    Operaciones: [{ operacion_id: 'OP-1', pais: 'SV', nombre: 'El Salvador', zona_horaria: 'America/El_Salvador', activa: true, perfil_proceso_id: 'PP-SV-SS' }],
+    PerfilesProceso: [{ perfil_proceso_id: 'PP-SV-SS', codigo: 'PP-SV-SS', nombre: 'San Salvador', descripcion: '', activo: true }],
+    AjustesPlantillas: [{ ajuste_id: 'AJ-OP-ON1', alcance_tipo: 'OPERACION', alcance_id: 'OP-1', tipo_movimiento: 'ONBOARDING', accion: 'MODIFICAR', codigo_tarea: 'ON-001', atributos_json: '{"descripcion":"Tarea configurada solo para nuevas altas"}', activo: true, comentario: '' }],
+    ReglasHitos: [],
+    Sistemas: [],
+    Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'SI', descripcion: 'Prueba' }]
+  });
+  const configurableCtx = webTestContextoV18_(configurableData, true);
+  const configurableProfile = authConstruirPerfilContextoV18_(configurableCtx, email);
+  const configurableTasks = movGenerarTareas_(movPrepararOnboarding_(entrada, configurableCtx, configurableProfile), configurableCtx);
+  onboardingAfirmarV18_(configurableTasks[0].descripcion === 'Tarea configurada solo para nuevas altas' &&
+    configurableTasks.procedimiento_snapshot_json.includes('AJ-OP-ON1') && configurableTasks.perfil_proceso_id === 'PP-SV-SS',
+  'modelo activo aplica ajuste de operación solo al generar tareas nuevas y conserva el snapshot');
   onboardingAfirmarV18_(movSiguienteCodigo_('ONBOARDING', new Date('2026-10-01T12:00:00Z'), ctx) === 'ONB-2026-0008', 'correlativo usa el mayor del año desde snapshot');
 
   const personaNueva = {
@@ -174,7 +188,8 @@ function onboardingFixtureTablasV18_(overrides) {
     ReglasResponsables: [{ operacion_id: 'OP-1', accion: 'ASIGNAR_IT', rol_responsable: 'IT', seleccion_manual: false }],
     Accesos: [],
     Activos: [],
-    Auditoria: []
+    Auditoria: [],
+    Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'NO', descripcion: 'Feature flag' }]
   }, overrides || {});
   return Object.keys(rows).reduce((tables, tabla) => {
     tables[tabla] = [DB[tabla], ...rows[tabla].map(obj => DB[tabla].map(col => obj[col] == null ? '' : obj[col]))];

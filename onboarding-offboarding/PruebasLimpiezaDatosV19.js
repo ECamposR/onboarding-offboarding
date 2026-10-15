@@ -8,6 +8,7 @@ function pruebaLimpiezaDatosV19Pura() {
     Configuracion: [
       ['NOTIFICACIONES_V19_ACTIVAS', 'NO', 'flag'], ['ALERTAS_V19_ACTIVAS', 'NO', 'flag'],
       ['ESTADOS_LABORALES_V19_AUTO', 'NO', 'flag'],
+      ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag'],
       ['NOTIFICACIONES_V19_DESDE', '2026-12-31', 'corte'],
       ['NOTIFICACIONES_V19_EMAIL_PRUEBA', 'qa@example.test', 'test email'],
       ['ALERTAS_V19_MOVIMIENTO_PRUEBA', 'MOV-TEMP-1', 'referencia temporal'],
@@ -26,7 +27,7 @@ function pruebaLimpiezaDatosV19Pura() {
   'conteo ignora filas físicas con checkbox FALSE y clave vacía');
   limpiezaAfirmarV19_(previo.referencias_temporales.length === 2 &&
     previo.referencias_temporales.every(r => r.referencias_temporales_por_limpiar), 'previsualiza las dos referencias temporales');
-  limpiezaAfirmarV19_(previo.hojas_preservadas === 12 && previo.lista_hojas_preservadas.includes('MiembrosAudiencia') &&
+  limpiezaAfirmarV19_(previo.hojas_preservadas === Object.keys(DB).length - LIMPIEZA_DATOS_V19_TABLAS.length && previo.lista_hojas_preservadas.includes('MiembrosAudiencia') &&
     previo.lista_hojas_preservadas.includes('Configuracion') && !previo.lista_hojas_preservadas.includes('Personas'),
   'previsualización lista explícitamente las doce hojas que se conservarán');
   limpiezaAfirmarV19_(estadoInicial.getSheets().map(h => h._clearContentCalls).join(',') === sinEscrituras,
@@ -40,11 +41,11 @@ function pruebaLimpiezaDatosV19Pura() {
   'solo el rol ADMIN con alcance global pasa la autorización');
 
   const flags = [
-    ['NOTIFICACIONES_V19_ACTIVAS', 'SI'], ['ALERTAS_V19_ACTIVAS', 'SI'], ['ESTADOS_LABORALES_V19_AUTO', 'SI']
+    ['NOTIFICACIONES_V19_ACTIVAS', 'SI'], ['ALERTAS_V19_ACTIVAS', 'SI'], ['ESTADOS_LABORALES_V19_AUTO', 'SI'], ['PROCEDIMIENTOS_V19_ACTIVO', 'SI']
   ];
   flags.forEach(([clave, valor]) => {
     const config = [
-      ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['ALERTAS_V19_ACTIVAS', 'NO', ''], ['ESTADOS_LABORALES_V19_AUTO', 'NO', '']
+      ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['ALERTAS_V19_ACTIVAS', 'NO', ''], ['ESTADOS_LABORALES_V19_AUTO', 'NO', ''], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', '']
     ];
     config.find(row => row[0] === clave)[1] = valor;
     const ss = limpiezaFixtureV19_({ Configuracion: config });
@@ -142,7 +143,7 @@ function limpiezaFixtureV19_(datos) {
   const input = datos || {};
   const defaults = { ...input };
   if (!Object.prototype.hasOwnProperty.call(defaults, 'Configuracion')) defaults.Configuracion = [
-    ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['ALERTAS_V19_ACTIVAS', 'NO', ''], ['ESTADOS_LABORALES_V19_AUTO', 'NO', '']
+    ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['ALERTAS_V19_ACTIVAS', 'NO', ''], ['ESTADOS_LABORALES_V19_AUTO', 'NO', ''], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', '']
   ];
   const sheets = Object.keys(DB).map(nombre => {
     const rows = [DB[nombre].slice()];

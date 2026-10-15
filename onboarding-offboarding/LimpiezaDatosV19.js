@@ -7,7 +7,8 @@ const LIMPIEZA_DATOS_V19_REFERENCIAS = [
   'ALERTAS_V19_MOVIMIENTO_PRUEBA', 'ESTADOS_LABORALES_V19_MOVIMIENTO_PRUEBA'
 ];
 const LIMPIEZA_DATOS_V19_FLAGS = [
-  'NOTIFICACIONES_V19_ACTIVAS', 'ALERTAS_V19_ACTIVAS', 'ESTADOS_LABORALES_V19_AUTO'
+  'NOTIFICACIONES_V19_ACTIVAS', 'ALERTAS_V19_ACTIVAS', 'ESTADOS_LABORALES_V19_AUTO',
+  'PROCEDIMIENTOS_V19_ACTIVO'
 ];
 const LIMPIEZA_DATOS_V19_CLAVES = {
   Operaciones: 'operacion_id', Usuarios: 'email', Permisos: 'email',
@@ -17,7 +18,8 @@ const LIMPIEZA_DATOS_V19_CLAVES = {
   Auditoria: 'evento_id', Notificaciones: 'notificacion_id', Audiencias: 'audiencia_id',
   MiembrosAudiencia: 'miembro_id', ReglasNotificacion: 'regla_id',
   EventosNotificacion: 'evento_id', DiasNoLaborales: 'dia_no_laboral_id',
-  Alertas: 'alerta_id', Configuracion: 'clave'
+  Alertas: 'alerta_id', Configuracion: 'clave', PerfilesProceso: 'perfil_proceso_id',
+  AjustesPlantillas: 'ajuste_id', ReglasHitos: 'regla_hito_id'
 };
 
 
@@ -96,9 +98,9 @@ function limpiezaDatosV19Inspeccionar_(ss) {
   const hojas = ss && typeof ss.getSheets === 'function' ? ss.getSheets() : [];
   const nombresActuales = hojas.map(h => h.getName());
   if (!ss) bloqueos.push('No se encontró el Spreadsheet vinculado.');
-  if (nombresEsperados.length !== 21 || nombresActuales.length !== nombresEsperados.length ||
+  if (nombresActuales.length !== nombresEsperados.length ||
       nombresEsperados.some(n => !nombresActuales.includes(n))) {
-    bloqueos.push('El Spreadsheet no coincide exactamente con las 21 hojas esperadas.');
+    bloqueos.push('El Spreadsheet no coincide exactamente con las ' + nombresEsperados.length + ' hojas esperadas.');
   }
 
   let estructuraCorrecta = true;

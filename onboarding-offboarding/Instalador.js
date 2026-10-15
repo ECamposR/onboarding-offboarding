@@ -22,7 +22,7 @@
  * - No crea movimientos ni empleados ficticios.
  */
 
-const DB_VERSION = '1.1.0';
+const DB_VERSION = '1.2.0';
 
 const DB = {
 
@@ -31,7 +31,8 @@ const DB = {
     'pais',
     'nombre',
     'zona_horaria',
-    'activa'
+    'activa',
+    'perfil_proceso_id'
   ],
 
   Usuarios: [
@@ -87,7 +88,9 @@ const DB = {
     'motivo_cancelacion',
     'detalle_cancelacion',
     'cancelacion_solicitada_por',
-    'cancelacion_solicitada_at'
+    'cancelacion_solicitada_at',
+    'perfil_proceso_id',
+    'procedimiento_snapshot_json'
   ],
 
   Tareas: [
@@ -136,11 +139,45 @@ const DB = {
     'activa'
   ],
 
+  PerfilesProceso: [
+    'perfil_proceso_id',
+    'codigo',
+    'nombre',
+    'descripcion',
+    'activo'
+  ],
+
+  AjustesPlantillas: [
+    'ajuste_id',
+    'alcance_tipo',
+    'alcance_id',
+    'tipo_movimiento',
+    'accion',
+    'codigo_tarea',
+    'atributos_json',
+    'activo',
+    'comentario'
+  ],
+
   ReglasResponsables: [
     'operacion_id',
     'accion',
     'rol_responsable',
     'seleccion_manual'
+  ],
+
+  ReglasHitos: [
+    'regla_hito_id',
+    'alcance_tipo',
+    'alcance_id',
+    'tipo_movimiento',
+    'hito_codigo',
+    'condicion_codigo',
+    'rol_aprobador',
+    'aprobacion_requerida',
+    'orden',
+    'activo',
+    'comentario'
   ],
 
   Sistemas: [
@@ -277,6 +314,9 @@ function instalarBaseDatos() {
     cargarAudienciasNotificacionV19_(ss);
     asegurarConfiguracionAlertasV19_(ss);
     asegurarConfiguracionEstadosFechaV19_(ss);
+    asegurarConfiguracionProcedimientosV19_(ss);
+    cargarPerfilesProcesoV19_(ss);
+    asegurarVinculosPerfilesProcesoV19_(ss);
 
     // Actualizar primero las validaciones heredadas de evento_codigo: una
     // hoja V1.9-D aún puede rechazar los eventos nuevos al insertar semillas.
@@ -363,7 +403,7 @@ function verificarDestino_(ss) {
 
     if (!sh || sh.getLastRow() === 0) return;
 
-    if (sh.getMaxColumns() < columnas.length && !['Notificaciones', 'EventosNotificacion', 'Movimientos', 'Accesos', 'Activos'].includes(nombre)) {
+    if (sh.getMaxColumns() < columnas.length && !['Notificaciones', 'EventosNotificacion', 'Movimientos', 'Accesos', 'Activos', 'Operaciones'].includes(nombre)) {
       throw new Error(
         'La hoja "' + nombre +
         '" tiene menos columnas de las esperadas.'
@@ -372,6 +412,27 @@ function verificarDestino_(ss) {
 
     const actuales = instaladorLeerEncabezados_(sh);
     if (JSON.stringify(actuales) === JSON.stringify(columnas)) return;
+
+    if (nombre === 'Operaciones' && JSON.stringify(actuales) === JSON.stringify(INSTALADOR_OPERACIONES_V19_D_)) {
+      migraciones.push(() => instaladorAnexarColumnasV19_(sh, nombre, INSTALADOR_OPERACIONES_V19_D_, columnas));
+      return;
+    }
+
+    if (nombre === 'Movimientos' && [
+      INSTALADOR_MOVIMIENTOS_V19_E_,
+      INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_,
+      INSTALADOR_MOVIMIENTOS_PROCESO_PARCIAL_V19_
+    ].some(schema => JSON.stringify(actuales) === JSON.stringify(schema))) {
+      if (JSON.stringify(actuales) === JSON.stringify(INSTALADOR_MOVIMIENTOS_V19_E_)) {
+        migraciones.push(() => {
+          instaladorMigrarAppendV19E_(sh, nombre, INSTALADOR_MOVIMIENTOS_V19_E_, INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_);
+          instaladorAnexarColumnasV19_(sh, nombre, INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_, columnas, [INSTALADOR_MOVIMIENTOS_PROCESO_PARCIAL_V19_]);
+        });
+      } else {
+        migraciones.push(() => instaladorAnexarColumnasV19_(sh, nombre, INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_, columnas, [INSTALADOR_MOVIMIENTOS_PROCESO_PARCIAL_V19_]));
+      }
+      return;
+    }
 
     if (nombre === 'Notificaciones' &&
         JSON.stringify(actuales) === JSON.stringify(INSTALADOR_NOTIFICACIONES_V19_A_)) {
@@ -405,6 +466,10 @@ function verificarDestino_(ss) {
 
   });
 
+  if (typeof procedimientosV19ValidarInstaladorPreflight_ === 'function') {
+    procedimientosV19ValidarInstaladorPreflight_(ss);
+  }
+
   return migraciones;
 
 }
@@ -424,6 +489,51 @@ const INSTALADOR_SCHEMAS_V19_E_ = Object.freeze({
   Accesos: ['acceso_id','persona_id','sistema_id','usuario_sistema','estado','movimiento_alta_id','fecha_alta','movimiento_baja_id','fecha_revocacion','confirmado_por'],
   Activos: ['asignacion_id','persona_id','tipo_activo','identificador','descripcion','fecha_asignacion','movimiento_alta_id','estado','fecha_devolucion','devolucion_confirmada_por']
 });
+
+const INSTALADOR_OPERACIONES_V19_D_ = ['operacion_id','pais','nombre','zona_horaria','activa'];
+const INSTALADOR_MOVIMIENTOS_V19_E_ = INSTALADOR_SCHEMAS_V19_E_.Movimientos;
+const INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_ = INSTALADOR_MOVIMIENTOS_V19_E_.concat(['estado_incorporacion','fecha_incorporacion_real','incorporacion_confirmada_por','incorporacion_confirmada_at','motivo_cancelacion','detalle_cancelacion','cancelacion_solicitada_por','cancelacion_solicitada_at']);
+const INSTALADOR_MOVIMIENTOS_PROCESO_PARCIAL_V19_ = INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_.concat(['perfil_proceso_id']);
+
+function instaladorAnexarColumnasV19_(sh, nombre, anteriores, actuales, extras) {
+  const headers = instaladorLeerEncabezados_(sh);
+  if (JSON.stringify(headers) === JSON.stringify(actuales)) return;
+  const reconocidos = [anteriores].concat(extras || []);
+  if (!reconocidos.some(schema => JSON.stringify(headers) === JSON.stringify(schema))) {
+    throw new Error('El schema de ' + nombre + ' cambió después del preflight; no se migrará.');
+  }
+  const faltantes = actuales.slice(headers.length);
+  if (sh.getMaxColumns() < actuales.length) sh.insertColumnsAfter(sh.getMaxColumns(), actuales.length - sh.getMaxColumns());
+  sh.getRange(1, headers.length + 1, 1, faltantes.length).setValues([faltantes]);
+  if (nombre === 'Operaciones') {
+    const map = instaladorPerfilInicialPorOperacionV19_();
+    const last = sh.getLastRow();
+    if (last > 1) {
+      const ops = sh.getRange(2, 1, last - 1, 1).getValues();
+      const values = ops.map(row => [map[String(row[0] || '')] || '']);
+      sh.getRange(2, actuales.indexOf('perfil_proceso_id') + 1, values.length, 1).setValues(values);
+    }
+  }
+  if (nombre === 'Movimientos') {
+    const last = sh.getLastRow();
+    if (last > 1) {
+      // No inferir perfiles históricos ni reconstruir su configuración.
+      sh.getRange(2, headers.length + 1, last - 1, faltantes.length).clearContent();
+    }
+  }
+}
+
+function instaladorPerfilInicialPorOperacionV19_() {
+  return {
+    'SV-SS': 'PP-SV-SS',
+    'SV-SA': 'PP-SV-SA-SM',
+    'SV-SM': 'PP-SV-SA-SM',
+    'MX-AGS': 'PP-MX',
+    'MX-GPE': 'PP-MX',
+    'MX-01': 'PP-MX',
+    'MX-02': 'PP-MX'
+  };
+}
 
 function instaladorMigrarAppendV19E_(sh, nombre, legacy, actual) {
   const headers = instaladorLeerEncabezados_(sh);
@@ -688,37 +798,37 @@ function cargarOperaciones_(ss) {
 
     [
       'SV-SS', 'SV', 'San Salvador',
-      'America/El_Salvador', true
+      'America/El_Salvador', true, 'PP-SV-SS'
     ],
 
     [
       'SV-SA', 'SV', 'Santa Ana',
-      'America/El_Salvador', true
+      'America/El_Salvador', true, 'PP-SV-SA-SM'
     ],
 
     [
       'SV-SM', 'SV', 'San Miguel',
-      'America/El_Salvador', true
+      'America/El_Salvador', true, 'PP-SV-SA-SM'
     ],
 
     [
       'MX-AGS', 'MX', 'Aguascalientes',
-      'America/Mexico_City', true
+      'America/Mexico_City', true, 'PP-MX'
     ],
 
     [
       'MX-GPE', 'MX', 'Guadalupe',
-      'America/Mexico_City', true
+      'America/Mexico_City', true, 'PP-MX'
     ],
 
     [
       'MX-01', 'MX', 'México 1',
-      'America/Mexico_City', true
+      'America/Mexico_City', true, 'PP-MX'
     ],
 
     [
       'MX-02', 'MX', 'México 2',
-      'America/Mexico_City', true
+      'America/Mexico_City', true, 'PP-MX'
     ]
 
   ]);
@@ -1843,6 +1953,28 @@ function aplicarValidaciones_(ss) {
     'PRESALIDA',
     'SALIDA'
   ]);
+
+  lista('AjustesPlantillas', 'alcance_tipo', ['GENERAL', 'PERFIL', 'OPERACION']);
+  lista('AjustesPlantillas', 'tipo_movimiento', ['ONBOARDING', 'OFFBOARDING']);
+  lista('AjustesPlantillas', 'accion', ['AGREGAR', 'MODIFICAR', 'EXCLUIR']);
+  const profileSheet = ss.getSheetByName('PerfilesProceso');
+  if (profileSheet && profileSheet.getMaxRows() > 1) {
+    const profileIds = profileSheet.getRange(2, 1, profileSheet.getMaxRows() - 1, 1);
+    const profileRule = SpreadsheetApp.newDataValidation()
+      .requireValueInRange(profileIds, true)
+      .setAllowInvalid(false)
+      .build();
+    const operationProfileCol = DB.Operaciones.indexOf('perfil_proceso_id') + 1;
+    ss.getSheetByName('Operaciones').getRange(2, operationProfileCol, ss.getSheetByName('Operaciones').getMaxRows() - 1, 1).setDataValidation(profileRule);
+  }
+  lista('ReglasHitos', 'alcance_tipo', ['GENERAL', 'PERFIL', 'OPERACION']);
+  lista('ReglasHitos', 'tipo_movimiento', ['ONBOARDING', 'OFFBOARDING']);
+  lista('ReglasHitos', 'hito_codigo', PROCEDIMIENTOS_V19_HITOS_);
+  lista('ReglasHitos', 'condicion_codigo', PROCEDIMIENTOS_V19_CONDICIONES_HITO_);
+  lista('ReglasHitos', 'rol_aprobador', ['RRHH', 'IT', 'GERENCIA', 'ADMIN']);
+  booleano('ReglasHitos', 'aprobacion_requerida');
+  booleano('ReglasHitos', 'activo');
+  booleano('AjustesPlantillas', 'activo');
 
   lista('Accesos', 'estado', [
     'REPORTADO',

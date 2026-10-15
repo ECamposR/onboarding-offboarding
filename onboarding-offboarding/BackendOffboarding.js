@@ -1360,7 +1360,7 @@ function offGenerarTareas_(
       regla === 'TODOS' ||
       regla === valor;
 
-  const aplicables =
+  let aplicables =
     plantillas.filter(
       p =>
 
@@ -1395,6 +1395,18 @@ function offGenerarTareas_(
         )
 
     );
+
+  let procedimiento = null;
+  if (procedimientosV19FlagActivoLegacy_()) {
+    const procedimientoCtx = calendarioCtx;
+    procedimiento = procedimientosV19EvaluarContexto_(
+      procedimientoCtx,
+      Object.assign({}, datos, { tipo: 'OFFBOARDING' }),
+      plantillas,
+      contexto
+    );
+    aplicables = procedimiento.plantillas;
+  }
 
   const codigos =
     new Set();
@@ -1493,6 +1505,10 @@ function offGenerarTareas_(
     }
   );
 
+  if (procedimiento) {
+    tareas.perfil_proceso_id = procedimiento.perfil_proceso_id;
+    tareas.procedimiento_snapshot_json = JSON.stringify(procedimiento.snapshot);
+  }
   return tareas;
 }
 
@@ -1852,7 +1868,13 @@ function apiCrearOffboarding(
         '',
 
       observaciones:
-        datos.observaciones
+        datos.observaciones,
+
+      perfil_proceso_id:
+        tareas.perfil_proceso_id || '',
+
+      procedimiento_snapshot_json:
+        tareas.procedimiento_snapshot_json || ''
 
     };
 
