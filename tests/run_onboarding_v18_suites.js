@@ -6,6 +6,44 @@ let mailApiCalls = 0;
 const perfLogLines = [];
 
 const root = path.join(__dirname, '../onboarding-offboarding');
+function verificarInicializacionGlobalAppsScript() {
+  const sources = fs.readdirSync(root).filter(file => file.endsWith('.js')).sort();
+  const loadOrder = sources.slice();
+  // Exercise both legal project-file orders around the continuity dependency.
+  const continuityIndex = loadOrder.indexOf('ContinuidadAccesosV19.js');
+  const proceduresIndex = loadOrder.indexOf('ProcedimientosV19.js');
+  if (continuityIndex < 0 || proceduresIndex < 0) throw new Error('Missing continuity initialization sources.');
+  const effects = { spreadsheet: 0, lock: 0, mail: 0, uuid: 0, log: 0 };
+  const load = order => {
+    const gas = vm.createContext({
+      console,
+      Logger: { log: () => { effects.log++; } },
+      SpreadsheetApp: { getActiveSpreadsheet: () => { effects.spreadsheet++; return null; }, flush: () => { effects.spreadsheet++; } },
+      LockService: { getScriptLock: () => { effects.lock++; throw new Error('LockService must not run during global initialization.'); } },
+      MailApp: { sendEmail: () => { effects.mail++; throw new Error('MailApp must not run during global initialization.'); } },
+      Utilities: { getUuid: () => { effects.uuid++; throw new Error('Utilities must not run during global initialization.'); } },
+      Session: { getScriptTimeZone: () => 'UTC' }
+    });
+    order.forEach(file => new vm.Script(fs.readFileSync(path.join(root, file), 'utf8'), { filename: file }).runInContext(gas));
+    const contract = vm.runInContext(`({
+      destinations: PROCEDIMIENTOS_V19_DESTINOS_FINALES_.slice(),
+      continuityDestinations: continuidadV19Destinos_().slice(),
+      serviceLoaded: typeof continuidadV19Liberar_ === 'function',
+      diagnosticLoaded: typeof diagnosticarContinuidadAccesosV19 === 'function'
+    })`, gas);
+    if (JSON.stringify(contract.destinations) !== JSON.stringify(contract.continuityDestinations) ||
+        contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded) {
+      throw new Error('Apps Script global initialization produced an incomplete continuity contract.');
+    }
+  };
+  load(loadOrder);
+  load(loadOrder.slice().reverse());
+  if (Object.values(effects).some(count => count !== 0)) throw new Error('Global initialization caused an external side effect: ' + JSON.stringify(effects));
+  console.log('PASS Apps Script global initialization order, continuity catalogs, and zero load-time side effects');
+}
+
+verificarInicializacionGlobalAppsScript();
+
 const context = vm.createContext({
   console,
   Logger: { log: line => perfLogLines.push(String(line)) },

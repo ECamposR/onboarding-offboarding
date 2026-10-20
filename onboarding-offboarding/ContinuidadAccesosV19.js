@@ -3,8 +3,13 @@
 const CONTINUIDAD_V19_ESTADOS_ORIGEN_ = Object.freeze([
   'REPORTADO', 'HABILITADO', 'BAJA_SOLICITADA', 'REVOCADO', 'POR_VERIFICAR'
 ]);
-const CONTINUIDAD_V19_DESTINOS_ = PROCEDIMIENTOS_V19_DESTINOS_FINALES_;
 const CONTINUIDAD_V19_MAX_LOTE_ = 100;
+
+// Read the shared catalog only when the operation runs. Apps Script does not
+// guarantee a useful initialization order for file-level const declarations.
+function continuidadV19Destinos_() {
+  return PROCEDIMIENTOS_V19_DESTINOS_FINALES_;
+}
 
 function continuidadV19Fecha_(value, operation) {
   const zone = operation.zona_horaria || Session.getScriptTimeZone();
@@ -552,7 +557,7 @@ function continuidadV19Liberar_(movementId, accessId, destination, justification
   return continuidadV19EjecutarMutacion_(movementId, 'LIBERAR_CONTINUIDAD_ACCESO', (ctx, movement, profile, now) => {
     const record = continuidadV19Filas_(ctx, movement.movimiento_id).get(String(accessId));
     const dest = String(destination || '').trim().toUpperCase();
-    if (!CONTINUIDAD_V19_DESTINOS_.includes(dest)) throw new Error('Destino final no admitido.');
+    if (!continuidadV19Destinos_().includes(dest)) throw new Error('Destino final no admitido.');
     if (record && record.data.estado_continuidad === 'LIBERADA' && record.data.destino_final === dest) return { cambios: 0 };
     if (!record || record.data.estado_continuidad !== 'EN_CONTINUIDAD') throw new Error('Solo se puede liberar una cuenta actualmente conservada.');
     const reason = String(justification || '').trim();
