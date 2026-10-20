@@ -60,7 +60,7 @@ La siguiente integración debe implementar esas etapas de extremo a extremo ante
 
 ## Migración e instalación futura
 
-No se ha ejecutado ninguna migración sobre Google Sheets. El preflight reconoce el esquema anterior de `Operaciones`, el esquema V1.9-E de `Movimientos` y el estado intermedio verificable donde ya se agregó `perfil_proceso_id`. Agrega columnas al final, no infiere snapshots históricos y conserva los demás valores. Las estructuras desconocidas bloquean la instalación antes de escribir.
+El Spreadsheet de desarrollo ya fue migrado y verificado con 24 hojas; `ReglasResponsables` tiene las siete columnas y conserva sus 42 filas legacy. Este hotfix no ejecutó una migración ni accedió a Sheets. Para otras instalaciones, el preflight reconoce el esquema anterior de `Operaciones`, el esquema V1.9-E de `Movimientos` y el estado intermedio verificable donde ya se agregó `perfil_proceso_id`. Las migraciones agregan columnas al final, no infieren snapshots históricos y conservan los demás valores; las estructuras desconocidas bloquean la instalación antes de escribir.
 
 Cuando se autorice la instalación en el Spreadsheet de desarrollo:
 
