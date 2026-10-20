@@ -8,20 +8,24 @@ El nuevo modelo permanece apagado con `Configuracion.PROCEDIMIENTOS_V19_ACTIVO=N
 
 ## Esquema
 
-La migración de procedimientos ya agregó tres hojas (21 a 24). Esta fase propone una cuarta hoja aditiva, `ContinuidadAccesos`, y el instalador declara versión de esquema `1.3.0` (25 hojas esperadas). La migración nueva no se ha ejecutado contra el Spreadsheet real.
+El Spreadsheet real de desarrollo fue migrado previamente a 1.3.0 y contiene 25 hojas. Esta fase prepara una migración aditiva a `1.4.0` y 27 hojas: añade `sistema_id` a `ReglasHitos` y las dos hojas descritas abajo. Esta nueva migración no se ha ejecutado contra Sheets.
 
 | Hoja | Columnas | Uso |
 | --- | --- | --- |
 | `PerfilesProceso` | `perfil_proceso_id`, `codigo`, `nombre`, `descripcion`, `activo` | Registros editables que agrupan operaciones. |
 | `AjustesPlantillas` | `ajuste_id`, `alcance_tipo`, `alcance_id`, `tipo_movimiento`, `accion`, `codigo_tarea`, `atributos_json`, `activo`, `comentario` | Ajustar, agregar o excluir tareas declarativamente. |
-| `ReglasHitos` | `regla_hito_id`, `alcance_tipo`, `alcance_id`, `tipo_movimiento`, `hito_codigo`, `condicion_codigo`, `rol_aprobador`, `aprobacion_requerida`, `orden`, `activo`, `comentario` | Registrar reglas futuras de hitos y autorizaciones, con catálogos cerrados. |
+| `ReglasHitos` | Columnas anteriores más `sistema_id` | Reglas de autorización por hito. Un sistema específico reemplaza al genérico en el mismo alcance; se evalúa primero OPERACIÓN, luego PERFIL y GENERAL. |
 | `ContinuidadAccesos` | `continuidad_id`, `movimiento_baja_id`, `acceso_id`, `persona_id`, `operacion_id`, `sistema_id`, snapshot de estado de origen, aseguramiento, autorización, solicitud, custodio, revisión, destino, auditoría de última transición | Ledger por cuenta y movimiento de baja; conserva el vínculo al `acceso_id` original sin actualizar la fila compartida de `Accesos`. |
+| `ReglasProveedor` | `regla_proveedor_id`, `alcance_tipo`, `alcance_id`, `proveedor_codigo`, `aplicable`, `sistemas_ids_json`, `activo`, `comentario` | Configura por OPERACIÓN/PERFIL/GENERAL la aplicabilidad del procedimiento conjunto y el grupo indivisible de sistemas. Sin reglas semilla. |
+| `SolicitudesBajaExterna` | `solicitud_id`, `movimiento_id`, `persona_id`, `operacion_id`, proveedor/sistemas, estado y referencia de ticket, decisión/datos de redireccionamiento, confirmaciones separadas, snapshot de riesgos y auditoría | Un registro por solicitud/movimiento. No crea tickets por sistema ni invoca al proveedor. |
 
 Cambios aditivos:
 
 - `Operaciones.perfil_proceso_id` enlaza operación y perfil.
 - `Movimientos.perfil_proceso_id` y `Movimientos.procedimiento_snapshot_json` guardan el perfil y snapshot aplicados al crear un movimiento con el modelo activo.
 - `Configuracion.PROCEDIMIENTOS_V19_ACTIVO` inicia en `NO`.
+- `ReglasHitos.sistema_id` se agrega al final del esquema 1.3; la migración no reescribe filas anteriores.
+- `ReglasProveedor` y `SolicitudesBajaExterna` son hojas nuevas sin filas semilla; no generan seguimiento retroactivo.
 
 Los perfiles iniciales son `PP-SV-SS`, `PP-SV-SA-SM` y `PP-MX`. El instalador vincula los siete IDs de operación aprobados; los registros se pueden editar luego en Sheets. Las filas de operaciones existentes se conservan y solo se rellena el vínculo nuevo cuando está vacío.
 
@@ -53,11 +57,23 @@ La fase de normalización propuso 24 filas para las seis acciones históricas; l
 
 El snapshot registra el perfil, los ajustes aplicados, tareas efectivas y reglas declarativas de hitos, sin datos personales. Las filas de `Tareas` conservan además la descripción, responsabilidad, fecha y obligatoriedad ya materializadas. Cambios futuros en Sheets no alteran esos movimientos.
 
+### Autorización por sistema
+
+La autorización de continuidad se resuelve por cada cuenta usando el `sistema_id` del acceso. En cada alcance se prefiere una regla con ese `sistema_id`; si no existe, se usa la regla genérica del mismo alcance; después se continúa de OPERACIÓN a PERFIL y GENERAL. Por ejemplo, una regla genérica de OPERACIÓN vence una regla específica de sistema en PERFIL; una regla de sistema en OPERACIÓN vence una genérica de OPERACIÓN. La regla determina si se exige autorización y el rol aprobador; el responsable que ejecuta la acción y el custodio son campos/conceptos separados. Configurar una regla no concede permiso al actor. Las solicitudes y decisiones en lote conservan una transición y una auditoría por cuenta.
+
 ## Continuidad de cuentas: límites de esta fase
 
 `ContinuidadAccesosV19.js` agrega servicios internos no publicados por la Web App. `continuidadV19ListarRecursos_()` es de solo lectura y obtiene una fila por `acceso_id`, incluso si una persona tiene varias cuentas del mismo sistema. Nunca copia `usuario_sistema` ni credenciales. No modifica `Accesos`, `Personas`, `Movimientos` ni `Tareas`.
 
 Las mutaciones internas requieren offboarding abierto en `EN_BAJA`, acceso del ejecutor a la operación, una regla explícita en `ReglasResponsables`, `PROCEDIMIENTOS_V19_ACTIVO=SI` y, cuando aplique, una regla `CONTINUIDAD_CUENTA` en `ReglasHitos`. No se han creado reglas de responsable ni de hito por defecto. Con el valor actual `NO`, todos los servicios de escritura fallan de forma cerrada; el servicio no está conectado a endpoints ni a controles UI.
+
+## Ticket conjunto Argentina/franquiciante
+
+`BajasProveedorV19.js` implementa servicios internos sin endpoints Web. `ReglasProveedor` selecciona aplicabilidad por OPERACIÓN > PERFIL > GENERAL, sin defaults. Si aplica, la asociación declarativa debe incluir siempre los IDs de catálogo `CORREO`, `PROKEY`, `PROCLOUD`, `ACADEMIA` y `SALESFORCE`; puede añadir otros sistemas existentes del franquiciante mediante configuración explícita. El ticket usa la lista completa resuelta y no permite seleccionar subconjuntos. Otros recursos del franquiciante, como `USUARIO-TEC` o `PROKEY-ROUTE`, no se incluyen por inferencia.
+
+`SolicitudesBajaExterna` mantiene una sola cabecera por movimiento. `PREPARACION` registra la decisión SI/NO de redireccionamiento; SI exige un destinatario usuario autorizado con alcance en la operación. `ENVIADA` solo se registra manualmente con referencia externa; no se llama al proveedor. Baja externa y redireccionamiento tienen estados/fechas/responsables de confirmación independientes. NO deja redireccionamiento como `NO_APLICA`. Una conservación `SOLICITADA` o `EN_CONTINUIDAD` en cualquier cuenta del grupo permite preparar borrador, pero bloquea registrar el ticket como enviado hasta resolver el conflicto explícitamente. Las cuentas no aseguradas se reportan como riesgo y no se marcan aseguradas automáticamente.
+
+El servicio exige reglas explícitas de responsable para cada acción nueva y el flag activo. No hay responsables ni reglas de proveedor semilla. Las mutaciones se mantienen bloqueadas con `PROCEDIMIENTOS_V19_ACTIVO=NO`; no existe interfaz, envío automático, integración externa, cierre, modificación de `Accesos` ni notificación. `diagnosticarBajasProveedorV19()` es ADMIN global y solo lectura.
 
 El ledger separa `estado_aseguramiento` de `estado_continuidad` y de `estado_autorizacion`. Los estados son: aseguramiento `PENDIENTE/ASEGURADO`; continuidad `NO_SOLICITADA/SOLICITADA/EN_CONTINUIDAD/RECHAZADA/LIBERADA`; autorización `NO_REQUERIDA/PENDIENTE/AUTORIZADA/RECHAZADA`. La solicitud puede preceder el aseguramiento, pero `EN_CONTINUIDAD` requiere aseguramiento explícito y autorización resuelta. La fuente original solo se lee; se admiten solicitudes para cuentas `HABILITADO` o `BAJA_SOLICITADA`, no para `REPORTADO`, `POR_VERIFICAR` o `REVOCADO`.
 
@@ -67,10 +83,8 @@ Cada transición efectiva escribe auditoría en `Auditoria`. Si el ledger se esc
 
 Siguen fuera de alcance la interfaz, integración con creación del offboarding, confirmación de acciones externas, cierre operativo/definitivo, excepciones, alertas/notificaciones y resolución posterior de los destinos.
 
-## Migración aditiva pendiente
+## Migración 1.4.0 pendiente
 
-El Spreadsheet de desarrollo fue verificado anteriormente con 24 hojas y responsabilidades ya normalizadas. Esta fase no accedió a Sheets. El instalador espera añadir `ContinuidadAccesos` y actualizar `Configuracion.VERSION_DB` a `1.3.0`; no modifica filas de las tablas operativas ni crea seguimiento retroactivo. No repetir la normalización de responsabilidades.
+La migración reconocida desde 1.3.0 anexa `sistema_id` al final de `ReglasHitos`, conserva las filas actuales, crea `ReglasProveedor` y `SolicitudesBajaExterna` sin sembrar reglas ni tickets y actualiza `VERSION_DB` solo al final del instalador. No toca los 66 responsables, movimientos, tareas, accesos, activos, auditoría ni `OFF-2026-0001`. Las validaciones son aditivas. La instalación debe validar primero toda la estructura y configuración, y es idempotente; Sheets no proporciona una transacción multihoja.
 
-Después de revisar este cambio, la migración futura autorizada debe ejecutarse desde Apps Script en este orden: (1) respaldo del archivo, (2) `instalarBaseDatos()` en `Instalador.js`, (3) `verificarInstalacion()` en `Instalador.js` y confirmar 25 hojas, la nueva tabla y cero errores, (4) `diagnosticarContinuidadAccesosV19()` en `ContinuidadAccesosV19.js` como ADMIN global. El diagnóstico debe mostrar `solo_lectura=true`, `modelo_activo=false`, schema disponible y cero filas nuevas. No activar el flag ni ejecutar servicios internos desde la consola.
-
-La instalación no debe crear movimientos ni cambiar estado, fechas o tareas de movimientos existentes. El offboarding abierto `OFF-2026-0001` no se toca en esta implementación.
+Esta migración no se aplicó. `PROCEDIMIENTOS_V19_ACTIVO` permanece en `NO`. Tras una autorización independiente, el orden futuro sería respaldo, `instalarBaseDatos()` y `verificarInstalacion()` (27 hojas, `ReglasHitos.sistema_id`, dos hojas nuevas y cero errores), seguido por `diagnosticarContinuidadAccesosV19()` y `diagnosticarBajasProveedorV19()` como ADMIN global. No normalizar reglas ni crear registros operativos durante esa instalación.

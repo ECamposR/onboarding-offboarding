@@ -1,6 +1,6 @@
 function pruebaContinuidadAccesosV19Pura() {
   const assert = (condition, message) => { if (!condition) throw new Error('Continuidad V1.9: ' + message); };
-  const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxFilasPorIndiceV18_', 'ctxCabecerasV18_', 'ctxEscribirRangoV18_', 'ctxInsertarFilasV18_', 'authPerfilContextoV18_', 'authTienePermisoContextoV18_', 'authConstruirPerfilContextoV18_', 'authExigirAdminGlobal_', 'procedimientosV19ResolverResponsableContexto_', 'procedimientosV19FlagActivo_', 'dbNuevoId_'];
+  const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxFilasPorIndiceV18_', 'ctxCabecerasV18_', 'ctxEscribirRangoV18_', 'ctxInsertarFilasV18_', 'authPerfilContextoV18_', 'authTienePermisoContextoV18_', 'authConstruirPerfilContextoV18_', 'authExigirAdminGlobal_', 'procedimientosV19ResolverResponsableContexto_', 'procedimientosV19FlagActivo_', 'procedimientosV19ValidarInstaladorPreflight_', 'dbNuevoId_'];
   const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
   const oldLock = LockService.getScriptLock;
   const oldMail = MailApp.sendEmail;
@@ -84,8 +84,41 @@ function pruebaContinuidadAccesosV19Pura() {
     MailApp.sendEmail = () => { mailCalls++; throw new Error('Mail is forbidden in tests'); };
 
     const ctx = { fixture: true };
-    assert(Object.keys(DB).length === 25 && DB.Accesos.join('|') === 'acceso_id|persona_id|sistema_id|usuario_sistema|estado|movimiento_alta_id|fecha_alta|movimiento_baja_id|fecha_revocacion|confirmado_por|movimiento_cancelacion_id' && DB.ContinuidadAccesos.includes('acceso_id'),
-      'la migración agrega solo el ledger nuevo y conserva intacto el esquema existente de Accesos');
+    assert(Object.keys(DB).length === 27 && DB.ReglasHitos.at(-1) === 'sistema_id' && DB.Accesos.join('|') === 'acceso_id|persona_id|sistema_id|usuario_sistema|estado|movimiento_alta_id|fecha_alta|movimiento_baja_id|fecha_revocacion|confirmado_por|movimiento_cancelacion_id' && DB.ContinuidadAccesos.includes('acceso_id'),
+      'la migración agrega catálogo y ledger de ticket más selector por sistema, preservando Accesos');
+    const responsibilityColumns = DB.ReglasResponsables;
+    const responsibilityRows = [
+      ['SV-SS', 'CONFIRMAR_CREDENCIALES', 'RRHH', false, '', '', false],
+      ['', 'CONFIRMAR_CREDENCIALES', 'RRHH', false, 'PERFIL', 'PP-SS', false],
+      ['', 'ASIGNAR_EQUIPO', 'IT', false, 'GENERAL', '', false]
+    ].map(row => row);
+    assert(dbV19ContarRegistrosLogicos_('ReglasResponsables', responsibilityRows, responsibilityColumns) === 3,
+      'el conteo lógico incluye reglas explícitas cuyo operacion_id está vacío');
+    const responsibilitySheetRows = [responsibilityColumns, ...responsibilityRows];
+    const responsibilitySheet = {
+      getLastRow: () => responsibilitySheetRows.length,
+      getRange: (row, column, count) => ({ getValues: () => responsibilitySheetRows.slice(row - 1, row - 1 + count).map(values => [values[column - 1]]) })
+    };
+    assert(dbV19ContarFilasLogicasHoja_('ReglasResponsables', responsibilitySheet, responsibilityColumns) === 3,
+      'el contador usado por verificarInstalacion incluye filas por perfil/general');
+    const legacyHitoHeaders = ['regla_hito_id','alcance_tipo','alcance_id','tipo_movimiento','hito_codigo','condicion_codigo','rol_aprobador','aprobacion_requerida','orden','activo','comentario'];
+    const legacyHitoValues = legacyHitoHeaders.concat(Array(15).fill(''));
+    const migrationSheet = {
+      headers: legacyHitoValues,
+      getName: () => 'ReglasHitos', getLastRow: () => 1, getMaxColumns: () => 26,
+      getRange: (row, column, _rows, width) => ({
+        getValues: () => [migrationSheet.headers.slice(column - 1, column - 1 + width)],
+        setValues: values => values[0].forEach((value, index) => { migrationSheet.headers[column - 1 + index] = value; })
+      })
+    };
+    procedimientosV19ValidarInstaladorPreflight_ = () => {};
+    const migrationPlan = verificarDestino_({ getSheets: () => [migrationSheet], getSheetByName: name => name === 'ReglasHitos' ? migrationSheet : null });
+    assert(migrationPlan.length === 1, 'preflight reconoce el schema 1.3.0 de ReglasHitos como migración aditiva');
+    migrationPlan[0]();
+    assert(migrationSheet.headers.slice(0, legacyHitoHeaders.length).join('|') === legacyHitoHeaders.join('|') && migrationSheet.headers[11] === 'sistema_id',
+      'migración agrega sistema_id al final y preserva columnas anteriores');
+    const afterMigrationPlan = verificarDestino_({ getSheets: () => [migrationSheet], getSheetByName: name => name === 'ReglasHitos' ? migrationSheet : null });
+    assert(afterMigrationPlan.length === 0 && migrationSheet.headers[11] === 'sistema_id', 'la migración de ReglasHitos se reconoce como aplicada en reintentos sin duplicar columnas');
     const noSheetsPlan = verificarDestino_({ getSheets: () => [], getSheetByName: () => null });
     assert(Array.isArray(noSheetsPlan) && noSheetsPlan.length === 0, 'la prevalidación reconoce ContinuidadAccesos ausente como hoja aditiva y no escribe');
 
@@ -102,7 +135,7 @@ function pruebaContinuidadAccesosV19Pura() {
       })
     };
     instaladorActualizarVersionDB_({ getSheetByName: () => configSheet });
-    assert(configRows[1][1] === '1.3.0' && configRows[2][1] === 'NO' && configRows[2][0] === 'PROCEDIMIENTOS_V19_ACTIVO', 'migración de versión cambia únicamente VERSION_DB y conserva flag apagado');
+    assert(configRows[1][1] === '1.4.0' && configRows[2][1] === 'NO' && configRows[2][0] === 'PROCEDIMIENTOS_V19_ACTIVO', 'migración de versión cambia únicamente VERSION_DB y conserva flag apagado');
     const configWithoutVersion = [headersConfig, ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag']];
     const configMissingVersionSheet = Object.assign({}, configSheet, {
       getLastRow: () => configWithoutVersion.length,
@@ -114,7 +147,7 @@ function pruebaContinuidadAccesosV19Pura() {
       })
     });
     instaladorActualizarVersionDB_({ getSheetByName: () => configMissingVersionSheet });
-    assert(configWithoutVersion[1][0] === 'PROCEDIMIENTOS_V19_ACTIVO' && configWithoutVersion[1][1] === 'NO' && configWithoutVersion[2][0] === 'VERSION_DB' && configWithoutVersion[2][1] === '1.3.0',
+    assert(configWithoutVersion[1][0] === 'PROCEDIMIENTOS_V19_ACTIVO' && configWithoutVersion[1][1] === 'NO' && configWithoutVersion[2][0] === 'VERSION_DB' && configWithoutVersion[2][1] === '1.4.0',
       'si VERSION_DB falta, la migración la agrega sin modificar flags ni otras claves');
 
     const savedMilestones = state.tables.ReglasHitos.slice();
@@ -127,6 +160,18 @@ function pruebaContinuidadAccesosV19Pura() {
     assert(continuidadV19ResolverHito_(ctx, state.tables.Movimientos[0], 'CONTINUIDAD_SOLICITADA').scope === 'PERFIL', 'hito de perfil sustituye al general cuando no hay excepción de operación');
     state.tables.ReglasHitos = state.tables.ReglasHitos.filter(rule => rule.regla_hito_id !== 'H-PROFILE');
     assert(continuidadV19ResolverHito_(ctx, state.tables.Movimientos[0], 'CONTINUIDAD_SOLICITADA').scope === 'GENERAL', 'hito general funciona como fallback');
+    state.tables.ReglasHitos = savedMilestones;
+
+    state.tables.ReglasHitos = state.tables.ReglasHitos.filter(rule => rule.regla_hito_id !== 'H-1');
+    state.tables.ReglasHitos.push(
+      { regla_hito_id: 'H-OP-GENERIC', alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', tipo_movimiento: 'OFFBOARDING', hito_codigo: 'CONTINUIDAD_CUENTA', condicion_codigo: 'CONTINUIDAD_SOLICITADA', rol_aprobador: 'GERENCIA', aprobacion_requerida: true, orden: 1, activo: true, sistema_id: '' },
+      { regla_hito_id: 'H-OP-A', alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', tipo_movimiento: 'OFFBOARDING', hito_codigo: 'CONTINUIDAD_CUENTA', condicion_codigo: 'CONTINUIDAD_SOLICITADA', rol_aprobador: 'IT', aprobacion_requerida: true, orden: 1, activo: true, sistema_id: 'SYS-A' },
+      { regla_hito_id: 'H-PROFILE-B', alcance_tipo: 'PERFIL', alcance_id: 'PP-SS', tipo_movimiento: 'OFFBOARDING', hito_codigo: 'CONTINUIDAD_CUENTA', condicion_codigo: 'CONTINUIDAD_SOLICITADA', rol_aprobador: 'RRHH', aprobacion_requerida: true, orden: 1, activo: true, sistema_id: 'SYS-B' }
+    );
+    assert(continuidadV19ResolverHito_(ctx, state.tables.Movimientos[0], 'CONTINUIDAD_SOLICITADA', 'SYS-A').role === 'IT', 'regla específica de sistema prevalece sobre regla genérica dentro del mismo alcance');
+    assert(continuidadV19ResolverHito_(ctx, state.tables.Movimientos[0], 'CONTINUIDAD_SOLICITADA', 'SYS-B').role === 'GERENCIA', 'alcance OPERACION genérico prevalece sobre sistema más específico en PERFIL');
+    state.tables.ReglasHitos = state.tables.ReglasHitos.filter(rule => !['H-OP-GENERIC', 'H-OP-A'].includes(rule.regla_hito_id));
+    assert(continuidadV19ResolverHito_(ctx, state.tables.Movimientos[0], 'CONTINUIDAD_SOLICITADA', 'SYS-B').role === 'RRHH', 'sistema específico de PERFIL hereda cuando no existe regla de OPERACION');
     state.tables.ReglasHitos = savedMilestones;
 
     const listing = continuidadV19ListarRecursos_(ctx, 'OFF-1');

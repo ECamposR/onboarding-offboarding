@@ -12,7 +12,7 @@ La hoja aditiva `ContinuidadAccesos` contiene, en orden:
 
 `continuidad_id`, `movimiento_baja_id`, `acceso_id`, `persona_id`, `operacion_id`, `sistema_id`, `estado_acceso_origen`, `movimiento_alta_origen_id`, `estado_aseguramiento`, `actuacion_seguridad`, `asegurado_por`, `asegurado_at`, `estado_continuidad`, `autorizacion_requerida`, `rol_aprobador`, `regla_hito_id`, `alcance_regla_tipo`, `alcance_regla_id`, `estado_autorizacion`, `solicitud_tipo`, `custodio_email`, `custodio_propuesto_email`, `justificacion`, `proxima_revision`, `proxima_revision_propuesta`, `solicitada_por`, `solicitada_at`, `decidida_por`, `decidida_at`, `motivo_decision`, `liberada_por`, `liberada_at`, `destino_final`, `destino_final_propuesto`, `destino_final_estado`, `creado_por`, `creado_at`, `actualizado_por`, `actualizado_at`, `ultima_accion`, `ultimo_estado_anterior`, `ultima_auditoria_id`, `ultima_auditoria_accion`, `ultima_auditoria_anterior_json`, `ultima_auditoria_nuevo_json`, `ultima_auditoria_motivo`.
 
-El instalador sube `VERSION_DB` a `1.3.0`, crea esa hoja si falta, configura listas cerradas y formatos, y no escribe filas históricas de continuidad. La migración no se ha ejecutado.
+El Spreadsheet de desarrollo tiene esquema 1.3.0 y 25 hojas. Esta fase define la migración aditiva 1.4.0 a 27 hojas: anexa `ReglasHitos.sistema_id` y crea `ReglasProveedor` y `SolicitudesBajaExterna`. El cambio aún no se aplicó; no se generan filas históricas ni configuraciones semilla.
 
 ## Estados y reglas
 
@@ -36,7 +36,7 @@ Acciones responsables aceptadas para esta capa:
 - `CAMBIAR_CUSTODIO_CONTINUIDAD`
 - `LIBERAR_CONTINUIDAD_ACCESO`
 
-No hay responsables semilla. Se requiere regla explícita por `OPERACION`, `PERFIL` o `GENERAL`; el servicio rechaza fallback legacy para estas acciones. La autorización de conservación/cambio/liberación necesita regla activa `ReglasHitos` para `OFFBOARDING`, `CONTINUIDAD_CUENTA` y la condición aplicable (`CONTINUIDAD_SOLICITADA`, `CAMBIO_CUSTODIO_SOLICITADO` o `LIBERACION_CONTINUIDAD_SOLICITADA`). La regla seleccionada sigue OPERACIÓN > PERFIL > GENERAL. Si falta, hay duplicidad o rol no válido, la mutación se bloquea.
+No hay responsables semilla. Se requiere regla explícita por `OPERACION`, `PERFIL` o `GENERAL`; el servicio rechaza fallback legacy para estas acciones. La autorización de conservación/cambio/liberación necesita regla activa `ReglasHitos` para `OFFBOARDING`, `CONTINUIDAD_CUENTA` y la condición aplicable (`CONTINUIDAD_SOLICITADA`, `CAMBIO_CUSTODIO_SOLICITADO` o `LIBERACION_CONTINUIDAD_SOLICITADA`). La resolución por cuenta prefiere el `sistema_id` exacto y luego la regla genérica del mismo alcance; entre alcances mantiene OPERACIÓN > PERFIL > GENERAL. Una regla determina la autoridad, pero no concede al actor el permiso backend. Responsable, aprobador y custodio son distintos. Si falta, hay duplicidad o rol no válido, la mutación se bloquea.
 
 El actor también necesita permiso backend para el rol configurado y la operación. ADMIN global conserva exactamente la excepción existente de `authTienePermisoContextoV18_`; configurar responsables no concede permisos. La autenticación del custodio exige un usuario activo de la app con alcance a esa operación. No hay regla global TI+Gerencia: el hito configura si requiere aprobación y qué rol aprueba.
 
@@ -62,6 +62,10 @@ Sheets no brinda transacciones multihoja. El servicio escribe ledger con un ID d
 
 Antes de habilitar el servicio debe añadirse una interfaz/permisos específicos para RRHH, IT y Gerencia; inicializar el ledger al crear o asociar el offboarding; definir las reglas por perfil/operación en Sheets; probar consulta y mutaciones con fixtures y, posteriormente, validar migración de esquema en `/dev`. Esta fase no cambia `OFF-2026-0001` ni adapta movimientos ya abiertos. No implementar todavía confirmación de baja laboral, acciones externas, cierres operativo/definitivo, excepciones o incidencias.
 
+## Ticket conjunto de baja externa
+
+`BajasProveedorV19.js` mantiene un servicio interno aún no conectado a la Web App. `ReglasProveedor` configura aplicabilidad por OPERACIÓN > PERFIL > GENERAL, sin defaults. El conjunto indivisible incluye como mínimo `CORREO`, `PROKEY`, `PROCLOUD`, `ACADEMIA` y `SALESFORCE`; sistemas adicionales administrados por el franquiciante solo se incluyen mediante una asociación explícita válida en Sheets. La cabecera por movimiento conserva la lista resuelta, decisión SI/NO de redireccionamiento, referencia manual del ticket y confirmaciones independientes. SI exige destinatario autorizado dentro del alcance; NO queda `NO_APLICA`. Conservación solicitada/activa bloquea marcar el ticket como enviado. Accesos no asegurados se informan como riesgo y no se marcan automáticamente. No se envía nada al proveedor ni se modifica `Accesos`.
+
 ## Verificación manual futura
 
-Tras autorización separada para migrar el esquema, ejecutar `instalarBaseDatos()` y `verificarInstalacion()` desde `Instalador.js`; confirmar 25 hojas, encabezados completos y cero errores. Luego ejecutar `diagnosticarContinuidadAccesosV19()` desde este archivo como ADMIN global. Debe ser solo lectura, informar el flag apagado y mostrar cero registros de continuidad hasta una futura integración. No ejecutar servicios internos ni activar flags durante esa verificación.
+Después de una autorización separada para migrar, ejecutar `instalarBaseDatos()` y `verificarInstalacion()` en `Instalador.js`; confirmar 27 hojas, `ReglasHitos.sistema_id`, `ReglasProveedor`, `SolicitudesBajaExterna` y cero errores. Luego ejecutar `diagnosticarContinuidadAccesosV19()` y `diagnosticarBajasProveedorV19()` como ADMIN global. Son solo lectura; el primero debe mostrar el flag apagado y el ticket debe tener cero filas. No ejecutar mutaciones ni activar flags durante esa validación.

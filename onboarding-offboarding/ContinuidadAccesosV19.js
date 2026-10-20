@@ -44,15 +44,15 @@ function continuidadV19ResolverResponsable_(ctx, movement, action, profile) {
   return resolved;
 }
 
-function continuidadV19ResolverHito_(ctx, movement, condition) {
+function continuidadV19ResolverHito_(ctx, movement, condition, systemId) {
   const operation = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movement.operacion_id);
   if (!operation || operation.activa !== true) throw new Error('La operación del movimiento no está activa.');
   if (operation.perfil_proceso_id && !ctxLeerTablaV18_(ctx, 'PerfilesProceso').some(profile => profile.perfil_proceso_id === operation.perfil_proceso_id && profile.activo === true)) {
     throw new Error('El perfil de proceso de la operación no existe o está inactivo.');
   }
   const rows = ctxLeerTablaV18_(ctx, 'ReglasHitos').filter(row =>
-    row.activo === true && row.tipo_movimiento === 'OFFBOARDING' &&
-    row.hito_codigo === 'CONTINUIDAD_CUENTA' && row.condicion_codigo === condition
+    row.activo === true && String(row.tipo_movimiento || '').trim().toUpperCase() === 'OFFBOARDING' &&
+    String(row.hito_codigo || '').trim() === 'CONTINUIDAD_CUENTA' && String(row.condicion_codigo || '').trim() === condition
   );
   const scopes = [
     { tipo: 'OPERACION', id: String(movement.operacion_id) },
@@ -60,12 +60,17 @@ function continuidadV19ResolverHito_(ctx, movement, condition) {
     { tipo: 'GENERAL', id: '' }
   ].filter(scope => scope.tipo !== 'PERFIL' || scope.id);
   for (const scope of scopes) {
-    const matching = rows.filter(row => String(row.alcance_tipo).toUpperCase() === scope.tipo && String(row.alcance_id || '') === scope.id);
-    if (matching.length > 1) throw new Error('Configuración ambigua de autorización para ' + condition + ' en alcance ' + scope.tipo + '.');
+    const inScope = rows.filter(row => String(row.alcance_tipo || '').trim().toUpperCase() === scope.tipo && String(row.alcance_id || '').trim() === scope.id);
+    const applicable = systemId
+      ? inScope.filter(row => String(row.sistema_id || '').trim() === String(systemId).trim())
+      : inScope.filter(row => !String(row.sistema_id || '').trim());
+    const generic = systemId ? inScope.filter(row => !String(row.sistema_id || '').trim()) : [];
+    const matching = applicable.length ? applicable : generic;
+    if (matching.length > 1) throw new Error('Configuración ambigua de autorización para ' + condition + ' en alcance ' + scope.tipo + (systemId ? ' y sistema ' + systemId : '') + '.');
     if (!matching.length) continue;
     const rule = matching[0];
     if (typeof rule.aprobacion_requerida !== 'boolean' || !AUTH_ROLES.includes(rule.rol_aprobador)) throw new Error('La regla de autorización de ' + condition + ' está incompleta.');
-    return { approvalRequired: rule.aprobacion_requerida, role: rule.rol_aprobador, ruleId: rule.regla_hito_id, scope: scope.tipo, scopeId: scope.id };
+    return { approvalRequired: rule.aprobacion_requerida, role: rule.rol_aprobador, ruleId: rule.regla_hito_id, scope: scope.tipo, scopeId: scope.id, systemId: String(rule.sistema_id || '') };
   }
   throw new Error('Falta configurar el hito CONTINUIDAD_CUENTA / ' + condition + ' para ' + movement.operacion_id + '.');
 }
@@ -445,7 +450,7 @@ function continuidadV19SolicitarLote_(movementId, requests) {
           existing.custodio_email === email && existing.justificacion === justification && calendarioV19FechaClave_(existing.proxima_revision, 'UTC') === review.key) {
         return { record: item.record, base: item.base, next: item.base, action: 'SOLICITAR_CONTINUIDAD_ACCESO' };
       }
-      const rule = continuidadV19ResolverHito_(ctx, movement, 'CONTINUIDAD_SOLICITADA');
+      const rule = continuidadV19ResolverHito_(ctx, movement, 'CONTINUIDAD_SOLICITADA', item.source.access.sistema_id);
       const next = Object.assign({}, item.base, {
         estado_continuidad: 'SOLICITADA', autorizacion_requerida: rule.approvalRequired, rol_aprobador: rule.role,
         regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
@@ -521,7 +526,7 @@ function continuidadV19Revisar_(movementId, accessId, decision) {
     if (!record || record.data.estado_continuidad !== 'EN_CONTINUIDAD') throw new Error('La cuenta no está actualmente bajo continuidad.');
     const nextDate = continuidadV19Fecha_(decision && decision.proxima_revision, ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movement.operacion_id));
     if (nextDate.key < calendarioV19HoyOperacion_(ctx, movement.operacion_id, now)) throw new Error('La próxima revisión no puede estar en el pasado.');
-    const rule = continuidadV19ResolverHito_(ctx, movement, 'CONTINUIDAD_SOLICITADA');
+    const rule = continuidadV19ResolverHito_(ctx, movement, 'CONTINUIDAD_SOLICITADA', record.data.sistema_id);
     const current = record.data;
     const next = Object.assign({}, current, { solicitud_tipo: 'RENOVACION', proxima_revision_propuesta: nextDate.stored, autorizacion_requerida: rule.approvalRequired, rol_aprobador: rule.role,
       regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
@@ -543,7 +548,7 @@ function continuidadV19CambiarCustodio_(movementId, accessId, newCustodianEmail,
     }
     const reason = String(justification || '').trim();
     if (!reason || reason.length > 1000) throw new Error('El cambio de custodio requiere una justificación.');
-    const rule = continuidadV19ResolverHito_(ctx, movement, 'CAMBIO_CUSTODIO_SOLICITADO');
+    const rule = continuidadV19ResolverHito_(ctx, movement, 'CAMBIO_CUSTODIO_SOLICITADO', record.data.sistema_id);
     const next = Object.assign({}, record.data, { solicitud_tipo: 'CAMBIO_CUSTODIO', custodio_propuesto_email: email, autorizacion_requerida: rule.approvalRequired,
       regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
       rol_aprobador: rule.role, estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA', decidida_por: '', decidida_at: '', motivo_decision: '' });
@@ -562,7 +567,7 @@ function continuidadV19Liberar_(movementId, accessId, destination, justification
     if (!record || record.data.estado_continuidad !== 'EN_CONTINUIDAD') throw new Error('Solo se puede liberar una cuenta actualmente conservada.');
     const reason = String(justification || '').trim();
     if (!reason || reason.length > 1000) throw new Error('Liberar la continuidad requiere una justificación.');
-    const rule = continuidadV19ResolverHito_(ctx, movement, 'LIBERACION_CONTINUIDAD_SOLICITADA');
+    const rule = continuidadV19ResolverHito_(ctx, movement, 'LIBERACION_CONTINUIDAD_SOLICITADA', record.data.sistema_id);
     const next = Object.assign({}, record.data, { solicitud_tipo: 'LIBERACION', destino_final_propuesto: dest, autorizacion_requerida: rule.approvalRequired,
       regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
       rol_aprobador: rule.role, estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA', decidida_por: '', decidida_at: '', motivo_decision: '' });

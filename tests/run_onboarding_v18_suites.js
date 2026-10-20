@@ -29,10 +29,12 @@ function verificarInicializacionGlobalAppsScript() {
       destinations: PROCEDIMIENTOS_V19_DESTINOS_FINALES_.slice(),
       continuityDestinations: continuidadV19Destinos_().slice(),
       serviceLoaded: typeof continuidadV19Liberar_ === 'function',
-      diagnosticLoaded: typeof diagnosticarContinuidadAccesosV19 === 'function'
+      diagnosticLoaded: typeof diagnosticarContinuidadAccesosV19 === 'function',
+      providerServiceLoaded: typeof bajaProveedorV19CrearBorrador_ === 'function',
+      providerDiagnosticLoaded: typeof diagnosticarBajasProveedorV19 === 'function'
     })`, gas);
     if (JSON.stringify(contract.destinations) !== JSON.stringify(contract.continuityDestinations) ||
-        contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded) {
+        contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded || !contract.providerServiceLoaded || !contract.providerDiagnosticLoaded) {
       throw new Error('Apps Script global initialization produced an incomplete continuity contract.');
     }
   };
@@ -100,7 +102,9 @@ const files = [
   'PruebasOnboardingV19E.js',
   'PruebasCancelacionV19.js',
   'PruebasProcedimientosV19.js',
-  'PruebasContinuidadAccesosV19.js'
+  'PruebasContinuidadAccesosV19.js',
+  'BajasProveedorV19.js',
+  'PruebasBajasProveedorV19.js'
 ];
 
 for (const file of files) {
@@ -127,7 +131,8 @@ const suites = [
   'pruebaHistorialMovimientosV19Pura',
   'pruebaDetalleTerminalHistorialV19Pura',
   'pruebaProcedimientosV19Pura',
-  'pruebaContinuidadAccesosV19Pura'
+  'pruebaContinuidadAccesosV19Pura',
+  'pruebaBajasProveedorV19Pura'
 ];
 const requestedSuite = process.env.ONB_SUITE || '';
 const suitesToRun = requestedSuite ? suites.filter(suite => suite === requestedSuite) : suites;

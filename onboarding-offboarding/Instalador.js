@@ -22,7 +22,7 @@
  * - No crea movimientos ni empleados ficticios.
  */
 
-const DB_VERSION = '1.3.0';
+const DB_VERSION = '1.4.0';
 
 const DB = {
 
@@ -180,7 +180,31 @@ const DB = {
     'aprobacion_requerida',
     'orden',
     'activo',
+    'comentario',
+    'sistema_id'
+  ],
+
+  ReglasProveedor: [
+    'regla_proveedor_id',
+    'alcance_tipo',
+    'alcance_id',
+    'proveedor_codigo',
+    'aplicable',
+    'sistemas_ids_json',
+    'activo',
     'comentario'
+  ],
+
+  SolicitudesBajaExterna: [
+    'solicitud_id', 'movimiento_id', 'persona_id', 'operacion_id', 'proveedor_codigo',
+    'sistemas_ids_json', 'estado_ticket', 'referencia_externa', 'solicitado_at', 'solicitado_por',
+    'decision_redireccion', 'destinatario_id', 'destinatario_email', 'observaciones_redireccion',
+    'observaciones_ticket', 'estado_baja_externa', 'baja_confirmada_at', 'baja_confirmada_por',
+    'estado_redireccion', 'redireccion_confirmada_at', 'redireccion_confirmada_por',
+    'riesgos_accesos_no_asegurados_json', 'incidencia_actual', 'creado_at', 'creado_por',
+    'actualizado_at', 'actualizado_por', 'ultima_accion', 'ultima_auditoria_id',
+    'ultima_auditoria_accion', 'ultima_auditoria_anterior_json', 'ultima_auditoria_nuevo_json',
+    'ultima_auditoria_motivo'
   ],
 
   Sistemas: [
@@ -478,6 +502,11 @@ function verificarDestino_(ss) {
       return;
     }
 
+    if (nombre === 'ReglasHitos' && JSON.stringify(actuales) === JSON.stringify(INSTALADOR_REGLAS_HITOS_V19_3_)) {
+      migraciones.push(() => instaladorAnexarColumnasV19_(sh, nombre, INSTALADOR_REGLAS_HITOS_V19_3_, columnas));
+      return;
+    }
+
     if (nombre === 'Movimientos' && [
       INSTALADOR_MOVIMIENTOS_V19_E_,
       INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_,
@@ -552,6 +581,7 @@ const INSTALADOR_SCHEMAS_V19_E_ = Object.freeze({
 
 const INSTALADOR_OPERACIONES_V19_D_ = ['operacion_id','pais','nombre','zona_horaria','activa'];
 const INSTALADOR_REGLAS_RESPONSABLES_LEGACY_V19_ = ['operacion_id','accion','rol_responsable','seleccion_manual'];
+const INSTALADOR_REGLAS_HITOS_V19_3_ = ['regla_hito_id','alcance_tipo','alcance_id','tipo_movimiento','hito_codigo','condicion_codigo','rol_aprobador','aprobacion_requerida','orden','activo','comentario'];
 const INSTALADOR_MOVIMIENTOS_V19_E_ = INSTALADOR_SCHEMAS_V19_E_.Movimientos;
 const INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_ = INSTALADOR_MOVIMIENTOS_V19_E_.concat(['estado_incorporacion','fecha_incorporacion_real','incorporacion_confirmada_por','incorporacion_confirmada_at','motivo_cancelacion','detalle_cancelacion','cancelacion_solicitada_por','cancelacion_solicitada_at']);
 const INSTALADOR_MOVIMIENTOS_PROCESO_PARCIAL_V19_ = INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_.concat(['perfil_proceso_id']);
@@ -2068,6 +2098,22 @@ function aplicarValidaciones_(ss) {
   lista('ReglasHitos', 'rol_aprobador', ['RRHH', 'IT', 'GERENCIA', 'ADMIN']);
   booleano('ReglasHitos', 'aprobacion_requerida');
   booleano('ReglasHitos', 'activo');
+  const systemSheet = ss.getSheetByName('Sistemas');
+  if (systemSheet && systemSheet.getMaxRows() > 1) {
+    const systemIds = systemSheet.getRange(2, DB.Sistemas.indexOf('sistema_id') + 1, systemSheet.getMaxRows() - 1, 1);
+    const systemRule = SpreadsheetApp.newDataValidation().requireValueInRange(systemIds, true).setAllowInvalid(false).build();
+    const milestoneSystemColumn = DB.ReglasHitos.indexOf('sistema_id') + 1;
+    ss.getSheetByName('ReglasHitos').getRange(2, milestoneSystemColumn, ss.getSheetByName('ReglasHitos').getMaxRows() - 1, 1).setDataValidation(systemRule);
+  }
+  lista('ReglasProveedor', 'alcance_tipo', ['GENERAL', 'PERFIL', 'OPERACION']);
+  lista('ReglasProveedor', 'proveedor_codigo', ['ARGENTINA_FRANQUICIANTE']);
+  booleano('ReglasProveedor', 'aplicable');
+  booleano('ReglasProveedor', 'activo');
+  lista('SolicitudesBajaExterna', 'proveedor_codigo', ['ARGENTINA_FRANQUICIANTE']);
+  lista('SolicitudesBajaExterna', 'estado_ticket', ['PREPARACION', 'ENVIADA', 'EN_SEGUIMIENTO', 'INCIDENCIA']);
+  lista('SolicitudesBajaExterna', 'decision_redireccion', ['SI', 'NO']);
+  lista('SolicitudesBajaExterna', 'estado_baja_externa', ['PENDIENTE', 'CONFIRMADA']);
+  lista('SolicitudesBajaExterna', 'estado_redireccion', ['PENDIENTE_DECISION', 'NO_APLICA', 'PENDIENTE', 'CONFIRMADA']);
   booleano('AjustesPlantillas', 'activo');
 
   lista('ContinuidadAccesos', 'estado_acceso_origen', ['REPORTADO', 'HABILITADO', 'BAJA_SOLICITADA', 'REVOCADO', 'POR_VERIFICAR']);
@@ -2194,6 +2240,12 @@ function aplicarValidaciones_(ss) {
     ['ContinuidadAccesos', 'actualizado_at', true],
     ['ContinuidadAccesos', 'proxima_revision', false],
     ['ContinuidadAccesos', 'proxima_revision_propuesta', false],
+
+    ['SolicitudesBajaExterna', 'solicitado_at', true],
+    ['SolicitudesBajaExterna', 'baja_confirmada_at', true],
+    ['SolicitudesBajaExterna', 'redireccion_confirmada_at', true],
+    ['SolicitudesBajaExterna', 'creado_at', true],
+    ['SolicitudesBajaExterna', 'actualizado_at', true],
 
     ['Activos', 'fecha_asignacion', false],
 
@@ -2335,6 +2387,8 @@ function verificarInstalacion() {
 
 function dbV19ColumnasClaveTabla_(nombre) {
   if (nombre === 'Catalogos') return ['tipo', 'codigo'];
+  // Explicit profile/general rules intentionally leave operation_id empty.
+  if (nombre === 'ReglasResponsables') return ['accion'];
   return [DB[nombre][0]];
 }
 

@@ -66,9 +66,19 @@ const PROCEDIMIENTOS_V19_ACCIONES_CONTINUIDAD_ = Object.freeze([
   'LIBERAR_CONTINUIDAD_ACCESO'
 ]);
 
+const PROCEDIMIENTOS_V19_ACCIONES_PROVEEDOR_ = Object.freeze([
+  'PREPARAR_BAJA_CONJUNTA',
+  'REGISTRAR_TICKET_BAJA_CONJUNTA',
+  'SEGUIR_TICKET_BAJA_CONJUNTA',
+  'CONFIRMAR_BAJA_CONJUNTA',
+  'CONFIRMAR_REDIRECCION_CORREO',
+  'REGISTRAR_INCIDENCIA_TICKET_BAJA'
+]);
+
 const PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_ = Object.freeze([
   ...PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_,
-  ...PROCEDIMIENTOS_V19_ACCIONES_CONTINUIDAD_
+  ...PROCEDIMIENTOS_V19_ACCIONES_CONTINUIDAD_,
+  ...PROCEDIMIENTOS_V19_ACCIONES_PROVEEDOR_
 ]);
 
 const PROCEDIMIENTOS_V19_ACTUACIONES_SEGURIDAD_ = Object.freeze([
@@ -226,14 +236,16 @@ function procedimientosV19ValidarReglas_(input) {
     if (row.activo !== true && row.activo !== false) throw new Error(label + ': activo debe ser booleano.');
     const scope = String(row.alcance_tipo || '').trim().toUpperCase();
     const scopeId = String(row.alcance_id || '').trim();
+    const systemId = String(row.sistema_id || '').trim();
     if (!row.regla_hito_id || !['GENERAL', 'PERFIL', 'OPERACION'].includes(scope) || !['ONBOARDING', 'OFFBOARDING'].includes(String(row.tipo_movimiento || '').toUpperCase())) throw new Error(label + ': alcance y tipo de movimiento inválidos.');
     if (milestoneIds.has(String(row.regla_hito_id))) throw new Error(label + ': identificador duplicado.');
     milestoneIds.add(String(row.regla_hito_id));
     if ((scope === 'GENERAL' && scopeId) || (scope === 'PERFIL' && !profileIds.has(scopeId)) || (scope === 'OPERACION' && !operationIds.has(scopeId))) throw new Error(label + ': referencia de alcance inválida.');
+    if (systemId && !systemIds.has(systemId)) throw new Error(label + ': sistema_id no referencia un sistema activo.');
     if (!PROCEDIMIENTOS_V19_HITOS_.includes(row.hito_codigo) || !PROCEDIMIENTOS_V19_CONDICIONES_HITO_.includes(row.condicion_codigo) || !['RRHH', 'IT', 'GERENCIA', 'ADMIN'].includes(row.rol_aprobador)) throw new Error(label + ': hito, condición o rol no admitido.');
     if (typeof row.aprobacion_requerida !== 'boolean' || !Number.isInteger(Number(row.orden)) || Number(row.orden) < 1) throw new Error(label + ': aprobación requerida y orden deben ser válidos.');
-    const logicalKey = [scope, scopeId, row.tipo_movimiento, row.hito_codigo, row.condicion_codigo, row.rol_aprobador].join('|');
-    if (milestoneKeys.has(logicalKey)) throw new Error(label + ': hito, condición y rol duplican una regla del mismo alcance.');
+    const logicalKey = [scope, scopeId, String(row.tipo_movimiento).toUpperCase(), row.hito_codigo, row.condicion_codigo, systemId].join('|');
+    if (milestoneKeys.has(logicalKey)) throw new Error(label + ': hay reglas duplicadas para el mismo hito, condición, sistema y alcance.');
     milestoneKeys.add(logicalKey);
   });
   return { operaciones: operations.length, perfiles: profiles.length, ajustes_activos: adjustments.filter(r => r.activo === true).length, hitos_activos: milestones.filter(r => r.activo === true).length };
@@ -278,6 +290,14 @@ function procedimientosV19ValidarInstaladorPreflight_(ss) {
     hitos: procedimientosV19LeerFilasInstalador_(ss, 'ReglasHitos', DB.ReglasHitos),
     sistemas: procedimientosV19LeerFilasInstalador_(ss, 'Sistemas', DB.Sistemas)
   });
+  if (typeof bajaProveedorV19ValidarReglas_ === 'function') {
+    bajaProveedorV19ValidarReglas_(
+      procedimientosV19LeerFilasInstalador_(ss, 'ReglasProveedor', DB.ReglasProveedor),
+      operations,
+      Array.from(profilesById.values()),
+      procedimientosV19LeerFilasInstalador_(ss, 'Sistemas', DB.Sistemas)
+    );
+  }
 }
 
 function procedimientosV19EvaluarPlantillas_(input) {
