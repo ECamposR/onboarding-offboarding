@@ -6,6 +6,7 @@ const PROCEDIMIENTOS_V19_HITOS_ = Object.freeze([
   'TRANSFERIR_RESPONSABILIDADES',
   'RESOLVER_ACTIVOS',
   'SOLICITAR_BAJA_FRANQUICIANTE',
+  'CONTINUIDAD_CUENTA',
   'CIERRE_OPERATIVO',
   'CIERRE_DEFINITIVO'
 ]);
@@ -18,7 +19,10 @@ const PROCEDIMIENTOS_V19_CONDICIONES_HITO_ = Object.freeze([
   'ACTIVOS_RESUELTOS',
   'APROBACIONES_RESUELTAS',
   'BAJA_EXTERNA_VERIFICADA',
-  'OBLIGACIONES_FINALES_RESUELTAS'
+  'OBLIGACIONES_FINALES_RESUELTAS',
+  'CONTINUIDAD_SOLICITADA',
+  'CAMBIO_CUSTODIO_SOLICITADO',
+  'LIBERACION_CONTINUIDAD_SOLICITADA'
 ]);
 
 const PROCEDIMIENTOS_V19_ATRIBUTOS_ = Object.freeze({
@@ -52,6 +56,34 @@ const PROCEDIMIENTOS_V19_PERFILES_INICIALES_ = Object.freeze([
 const PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_ = Object.freeze([
   'SOLICITAR_CREDENCIALES', 'CONFIRMAR_CREDENCIALES', 'ASIGNAR_EQUIPO',
   'SOLICITAR_BAJA_EXTERNA', 'CONFIRMAR_BAJA_EXTERNA', 'CONFIRMAR_DEVOLUCION'
+]);
+
+const PROCEDIMIENTOS_V19_ACCIONES_CONTINUIDAD_ = Object.freeze([
+  'ASEGURAR_ACCESO_PERSONAL',
+  'SOLICITAR_CONTINUIDAD_ACCESO',
+  'REVISAR_CONTINUIDAD_ACCESO',
+  'CAMBIAR_CUSTODIO_CONTINUIDAD',
+  'LIBERAR_CONTINUIDAD_ACCESO'
+]);
+
+const PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_ = Object.freeze([
+  ...PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_,
+  ...PROCEDIMIENTOS_V19_ACCIONES_CONTINUIDAD_
+]);
+
+const PROCEDIMIENTOS_V19_ACTUACIONES_SEGURIDAD_ = Object.freeze([
+  'CAMBIO_CREDENCIALES',
+  'REVISION_SESIONES',
+  'REVISION_PERMISOS_PERSONALES',
+  'BLOQUEO_ACCESO_PERSONAL',
+  'OTRA_VERIFICACION_REGISTRADA'
+]);
+
+const PROCEDIMIENTOS_V19_DESTINOS_FINALES_ = Object.freeze([
+  'DESACTIVACION_INTERNA',
+  'DESACTIVACION_EXTERNA',
+  'TRANSFERENCIA_DEFINITIVA',
+  'RESOLUCION_ADMINISTRATIVA'
 ]);
 
 function asegurarConfiguracionProcedimientosV19_(ss) {
@@ -358,7 +390,7 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
     const scope = String(row.alcance_tipo || '').trim().toUpperCase();
     const scopeId = String(row.alcance_id || '').trim();
     const legacy = procedimientosV19EsLegacyResponsabilidad_(row);
-    if (!PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.includes(action)) {
+    if (!PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes(action)) {
       throw new Error('ReglasResponsables contiene una acción no admitida: ' + (action || '(vacía)') + '.');
     }
     if (legacy) {
@@ -770,8 +802,8 @@ function diagnosticarConfiguracionProcedimientosV19() {
     reglas_hito_activas: validation.hitos_activos,
     advertencias: [
       validation.hitos_activos ? '' : 'No hay reglas de hitos configuradas.',
-      'Las reglas de hitos son declarativas y se validan, pero todavía no gobiernan el cierre de offboarding; ese flujo requiere una integración completa posterior.',
-      'El seguimiento de continuidad de cuentas aún no tiene registro operativo ni acciones en esta fase.'
+      'Las reglas CONTINUIDAD_CUENTA gobiernan únicamente la autorización de los servicios internos de continuidad; no implementan cierres de offboarding.',
+      'Los servicios internos de continuidad todavía no están conectados a la Web App; la mutación permanece bloqueada mientras PROCEDIMIENTOS_V19_ACTIVO=NO.'
     ].filter(Boolean)
   };
   Logger.log(JSON.stringify(result, null, 2));

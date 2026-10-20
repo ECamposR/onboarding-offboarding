@@ -22,7 +22,7 @@
  * - No crea movimientos ni empleados ficticios.
  */
 
-const DB_VERSION = '1.2.0';
+const DB_VERSION = '1.3.0';
 
 const DB = {
 
@@ -204,6 +204,55 @@ const DB = {
     'movimiento_cancelacion_id'
   ],
 
+  ContinuidadAccesos: [
+    'continuidad_id',
+    'movimiento_baja_id',
+    'acceso_id',
+    'persona_id',
+    'operacion_id',
+    'sistema_id',
+    'estado_acceso_origen',
+    'movimiento_alta_origen_id',
+    'estado_aseguramiento',
+    'actuacion_seguridad',
+    'asegurado_por',
+    'asegurado_at',
+    'estado_continuidad',
+    'autorizacion_requerida',
+    'rol_aprobador',
+    'regla_hito_id',
+    'alcance_regla_tipo',
+    'alcance_regla_id',
+    'estado_autorizacion',
+    'solicitud_tipo',
+    'custodio_email',
+    'custodio_propuesto_email',
+    'justificacion',
+    'proxima_revision',
+    'proxima_revision_propuesta',
+    'solicitada_por',
+    'solicitada_at',
+    'decidida_por',
+    'decidida_at',
+    'motivo_decision',
+    'liberada_por',
+    'liberada_at',
+    'destino_final',
+    'destino_final_propuesto',
+    'destino_final_estado',
+    'creado_por',
+    'creado_at',
+    'actualizado_por',
+    'actualizado_at',
+    'ultima_accion',
+    'ultimo_estado_anterior',
+    'ultima_auditoria_id',
+    'ultima_auditoria_accion',
+    'ultima_auditoria_anterior_json',
+    'ultima_auditoria_nuevo_json',
+    'ultima_auditoria_motivo'
+  ],
+
   Activos: [
     'asignacion_id',
     'persona_id',
@@ -325,6 +374,9 @@ function instalarBaseDatos() {
     // hoja V1.9-D aún puede rechazar los eventos nuevos al insertar semillas.
     aplicarValidaciones_(ss);
     cargarReglasNotificacionV19_(ss);
+
+    // Publicar la versión solo cuando todas las fases de instalación terminaron.
+    instaladorActualizarVersionDB_(ss);
 
     SpreadsheetApp.flush();
 
@@ -792,6 +844,28 @@ function insertarIniciales_(ss, nombre, filas) {
     cantidadColumnas
   ).setValues(filas);
 
+}
+
+function instaladorActualizarVersionDB_(ss) {
+  const sh = ss.getSheetByName('Configuracion');
+  if (!sh || sh.getLastRow() < 1) throw new Error('No se encontró el encabezado de Configuracion.');
+  const headers = instaladorLeerEncabezados_(sh);
+  const keyCol = headers.indexOf('clave') + 1;
+  const valueCol = headers.indexOf('valor') + 1;
+  if (!keyCol || !valueCol) throw new Error('Configuracion no contiene las columnas clave/valor.');
+  const values = sh.getRange(2, keyCol, sh.getLastRow() - 1, 1).getValues();
+  const matches = values.map((row, index) => row[0] === 'VERSION_DB' ? index + 2 : 0).filter(Boolean);
+  if (matches.length > 1) throw new Error('Configuracion contiene claves VERSION_DB duplicadas.');
+  if (!matches.length) {
+    sh.getRange(sh.getLastRow() + 1, 1, 1, DB.Configuracion.length).setValues([[
+      'VERSION_DB', DB_VERSION, 'Versión del esquema de la base de datos.'
+    ]]);
+    return;
+  }
+  // Read through getValues(), which is also used by the V1.8 spreadsheet
+  // context and keeps the installer compatible with its range contract.
+  const current = sh.getRange(matches[0], valueCol, 1, 1).getValues()[0][0];
+  if (current !== DB_VERSION) sh.getRange(matches[0], valueCol).setValue(DB_VERSION);
 }
 
 
@@ -1973,6 +2047,7 @@ function aplicarValidaciones_(ss) {
   lista('AjustesPlantillas', 'tipo_movimiento', ['ONBOARDING', 'OFFBOARDING']);
   lista('AjustesPlantillas', 'accion', ['AGREGAR', 'MODIFICAR', 'EXCLUIR']);
   lista('ReglasResponsables', 'alcance_tipo', ['GENERAL', 'PERFIL', 'OPERACION']);
+  lista('ReglasResponsables', 'accion', PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_);
   lista('ReglasResponsables', 'rol_responsable', ['RRHH', 'IT', 'GERENCIA', 'VARIABLE']);
   booleano('ReglasResponsables', 'seleccion_manual');
   booleano('ReglasResponsables', 'activo');
@@ -1994,6 +2069,18 @@ function aplicarValidaciones_(ss) {
   booleano('ReglasHitos', 'aprobacion_requerida');
   booleano('ReglasHitos', 'activo');
   booleano('AjustesPlantillas', 'activo');
+
+  lista('ContinuidadAccesos', 'estado_acceso_origen', ['REPORTADO', 'HABILITADO', 'BAJA_SOLICITADA', 'REVOCADO', 'POR_VERIFICAR']);
+  lista('ContinuidadAccesos', 'estado_aseguramiento', ['PENDIENTE', 'ASEGURADO']);
+  lista('ContinuidadAccesos', 'actuacion_seguridad', PROCEDIMIENTOS_V19_ACTUACIONES_SEGURIDAD_);
+  lista('ContinuidadAccesos', 'estado_continuidad', ['NO_SOLICITADA', 'SOLICITADA', 'EN_CONTINUIDAD', 'RECHAZADA', 'LIBERADA']);
+  lista('ContinuidadAccesos', 'rol_aprobador', ['RRHH', 'IT', 'GERENCIA', 'ADMIN']);
+  lista('ContinuidadAccesos', 'estado_autorizacion', ['NO_REQUERIDA', 'PENDIENTE', 'AUTORIZADA', 'RECHAZADA']);
+  lista('ContinuidadAccesos', 'solicitud_tipo', ['CONSERVACION', 'RENOVACION', 'CAMBIO_CUSTODIO', 'LIBERACION']);
+  lista('ContinuidadAccesos', 'destino_final', PROCEDIMIENTOS_V19_DESTINOS_FINALES_);
+  lista('ContinuidadAccesos', 'destino_final_propuesto', PROCEDIMIENTOS_V19_DESTINOS_FINALES_);
+  lista('ContinuidadAccesos', 'destino_final_estado', ['PENDIENTE_RESOLUCION']);
+  booleano('ContinuidadAccesos', 'autorizacion_requerida');
 
   lista('Accesos', 'estado', [
     'REPORTADO',
@@ -2099,6 +2186,14 @@ function aplicarValidaciones_(ss) {
     ['Accesos', 'fecha_alta', false],
 
     ['Accesos', 'fecha_revocacion', true],
+    ['ContinuidadAccesos', 'asegurado_at', true],
+    ['ContinuidadAccesos', 'solicitada_at', true],
+    ['ContinuidadAccesos', 'decidida_at', true],
+    ['ContinuidadAccesos', 'liberada_at', true],
+    ['ContinuidadAccesos', 'creado_at', true],
+    ['ContinuidadAccesos', 'actualizado_at', true],
+    ['ContinuidadAccesos', 'proxima_revision', false],
+    ['ContinuidadAccesos', 'proxima_revision_propuesta', false],
 
     ['Activos', 'fecha_asignacion', false],
 

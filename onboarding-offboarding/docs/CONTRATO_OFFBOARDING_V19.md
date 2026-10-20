@@ -31,4 +31,8 @@ Este documento registra decisiones aprobadas para etapas posteriores. Describe r
 
 ## Estado de implementación
 
-En la fase de resolución de responsables se implementa únicamente la herencia declarativa con precedencia `OPERACIÓN > PERFIL > GENERAL`, diagnóstico y compatibilidad legacy. Los hitos de seguridad, continuidad por cuenta, autorizaciones, cierre operativo, cierre definitivo, excepciones e incidencias siguen pendientes de una integración completa de extremo a extremo. `ReglasHitos` continúa siendo declarativa y no gobierna todavía el proceso real de baja.
+Está implementada una capa interna, aún no conectada a la Web App, para seguimiento de continuidad por cuenta. Registra aseguramiento explícito, solicitud y decisión individual, custodio, justificación, revisión, cambio de custodio y liberación hacia un destino futuro. Consume reglas explícitas de responsables y `ReglasHitos`; la falta de configuración bloquea cada mutación correspondiente. El servicio rechaza escrituras mientras `PROCEDIMIENTOS_V19_ACTIVO=NO`, que continúa siendo el valor actual.
+
+La hoja nueva `ContinuidadAccesos` se propone como ledger por par movimiento de baja/acceso original. No modifica `Accesos`, tareas, personas ni movimientos. La auditoría de cada transición queda en `Auditoria`. Esta fase no migró el Spreadsheet real ni creó registros para movimientos abiertos.
+
+Todavía no están implementados la interfaz, la integración con la creación del offboarding, solicitudes o confirmaciones de desactivación externa, excepciones, los cierres operativo y definitivo, ni incidencias posteriores. La liberación solo registra el destino elegido como `PENDIENTE_RESOLUCION`; no ejecuta ni confirma una acción externa. Las reglas aprobadas de cierre y custodia de este documento siguen siendo contrato futuro salvo las operaciones internas de continuidad indicadas arriba.

@@ -1,0 +1,300 @@
+function pruebaContinuidadAccesosV19Pura() {
+  const assert = (condition, message) => { if (!condition) throw new Error('Continuidad V1.9: ' + message); };
+  const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxFilasPorIndiceV18_', 'ctxCabecerasV18_', 'ctxEscribirRangoV18_', 'ctxInsertarFilasV18_', 'authPerfilContextoV18_', 'authTienePermisoContextoV18_', 'authConstruirPerfilContextoV18_', 'authExigirAdminGlobal_', 'procedimientosV19ResolverResponsableContexto_', 'procedimientosV19FlagActivo_', 'dbNuevoId_'];
+  const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
+  const oldLock = LockService.getScriptLock;
+  const oldMail = MailApp.sendEmail;
+  const oldLogger = Logger.log;
+  const state = { actor: 'rrhh@example.test', roles: ['RRHH'], flag: false, lock: true, auditFailOnce: false, ledgerFailOnce: false, id: 0,
+    tables: {
+      Movimientos: [{ movimiento_id: 'OFF-1', codigo: 'OFF-2026-0001', tipo: 'OFFBOARDING', persona_id: 'P-1', operacion_id: 'SV-SS', estado: 'EN_BAJA' }],
+      Operaciones: [{ operacion_id: 'SV-SS', perfil_proceso_id: 'PP-SS', zona_horaria: 'America/El_Salvador', activa: true }],
+      PerfilesProceso: [{ perfil_proceso_id: 'PP-SS', codigo: 'PP-SS', nombre: 'San Salvador', activo: true }],
+      Usuarios: [
+        { email: 'rrhh@example.test', nombre: 'RRHH', activo: true },
+        { email: 'it@example.test', nombre: 'IT', activo: true },
+        { email: 'manager@example.test', nombre: 'Gerencia', activo: true },
+        { email: 'outsider@example.test', nombre: 'Fuera', activo: true }
+      ],
+      Permisos: [
+        { email: 'rrhh@example.test', rol: 'RRHH', operacion_id: 'SV-SS' },
+        { email: 'it@example.test', rol: 'IT', operacion_id: 'SV-SS' },
+        { email: 'manager@example.test', rol: 'GERENCIA', operacion_id: 'SV-SS' },
+        { email: 'outsider@example.test', rol: 'IT', operacion_id: 'SV-SA' }
+      ],
+      Sistemas: [{ sistema_id: 'SYS-A', nombre: 'Correo', activo: true }, { sistema_id: 'SYS-B', nombre: 'Drive', activo: true }],
+      Accesos: [
+        { acceso_id: 'A-1', persona_id: 'P-1', sistema_id: 'SYS-A', usuario_sistema: 'no-se-expone', estado: 'HABILITADO', movimiento_alta_id: 'ONB-1' },
+        { acceso_id: 'A-2', persona_id: 'P-1', sistema_id: 'SYS-A', usuario_sistema: 'no-se-expone-2', estado: 'HABILITADO', movimiento_alta_id: 'ONB-1' },
+        { acceso_id: 'A-3', persona_id: 'P-1', sistema_id: 'SYS-B', estado: 'REPORTADO' },
+        { acceso_id: 'A-4', persona_id: 'P-1', sistema_id: 'SYS-B', estado: 'HABILITADO' },
+        { acceso_id: 'A-5', persona_id: 'P-1', sistema_id: 'SYS-B', estado: 'HABILITADO' },
+        { acceso_id: 'A-FOREIGN', persona_id: 'P-OTHER', sistema_id: 'SYS-A', estado: 'HABILITADO' }
+      ],
+      ContinuidadAccesos: [], Auditoria: [], ReglasHitos: [
+        { regla_hito_id: 'H-1', alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', tipo_movimiento: 'OFFBOARDING', hito_codigo: 'CONTINUIDAD_CUENTA', condicion_codigo: 'CONTINUIDAD_SOLICITADA', rol_aprobador: 'GERENCIA', aprobacion_requerida: true, orden: 1, activo: true },
+        { regla_hito_id: 'H-2', alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', tipo_movimiento: 'OFFBOARDING', hito_codigo: 'CONTINUIDAD_CUENTA', condicion_codigo: 'CAMBIO_CUSTODIO_SOLICITADO', rol_aprobador: 'GERENCIA', aprobacion_requerida: true, orden: 1, activo: true },
+        { regla_hito_id: 'H-3', alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', tipo_movimiento: 'OFFBOARDING', hito_codigo: 'CONTINUIDAD_CUENTA', condicion_codigo: 'LIBERACION_CONTINUIDAD_SOLICITADA', rol_aprobador: 'GERENCIA', aprobacion_requerida: true, orden: 1, activo: true }
+      ],
+      ReglasResponsables: PROCEDIMIENTOS_V19_ACCIONES_CONTINUIDAD_.map((action, index) => ({ operacion_id: 'SV-SS', accion: action,
+        rol_responsable: action === 'SOLICITAR_CONTINUIDAD_ACCESO' ? 'RRHH' : action === 'CAMBIAR_CUSTODIO_CONTINUIDAD' || action === 'LIBERAR_CONTINUIDAD_ACCESO' ? 'GERENCIA' : 'IT',
+        seleccion_manual: false, alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', activo: true }))
+    }
+  };
+  const baseline = JSON.stringify({ movement: state.tables.Movimientos, access: state.tables.Accesos });
+  const responsibilityBaseline = JSON.stringify(state.tables.ReglasResponsables);
+  let mailCalls = 0;
+  try {
+    ctxCrearV18_ = () => ({ fixture: true });
+    ctxLeerTablaV18_ = (_ctx, table) => state.tables[table] || [];
+    ctxPorIndiceV18_ = (_ctx, table, key, value) => {
+      const rows = (state.tables[table] || []).filter(row => row[key] === value);
+      if (rows.length > 1) throw new Error('Se encontraron identificadores duplicados en ' + table);
+      return rows[0] || null;
+    };
+    ctxFilasPorIndiceV18_ = (_ctx, table, key, value) => (state.tables[table] || []).map((data, index) => ({ data, rowNumber: index + 2 })).filter(row => row.data[key] === value);
+    ctxCabecerasV18_ = (_ctx, table) => DB[table].slice();
+    ctxEscribirRangoV18_ = (_ctx, table, row, _column, matrix) => matrix.forEach((values, offset) => {
+      const headers = DB[table];
+      state.tables[table][row - 2 + offset] = Object.fromEntries(headers.map((header, index) => [header, values[index]]));
+    });
+    ctxInsertarFilasV18_ = (_ctx, table, rows) => {
+      if (table === 'Auditoria' && state.auditFailOnce) { state.auditFailOnce = false; throw new Error('simulated audit write failure'); }
+      if (table === 'ContinuidadAccesos' && state.ledgerFailOnce) { state.ledgerFailOnce = false; state.tables[table].push(Object.assign({}, rows[0])); throw new Error('simulated partial ledger write'); }
+      state.tables[table].push(...rows.map(row => Object.assign({}, row)));
+      return { firstRow: 2, lastRow: state.tables[table].length + 1 };
+    };
+    authPerfilContextoV18_ = () => ({ email: state.actor, roles: state.roles, permisos: state.tables.Permisos.filter(row => row.email === state.actor) });
+    authTienePermisoContextoV18_ = (profile, role, operationId) => profile.permisos.some(row => row.rol === role && (row.operacion_id === '*' || row.operacion_id === operationId)) || profile.permisos.some(row => row.rol === 'ADMIN' && row.operacion_id === '*');
+    authConstruirPerfilContextoV18_ = (_ctx, email) => {
+      const user = state.tables.Usuarios.find(row => row.email === email && row.activo === true);
+      if (!user) throw new Error('custodio no activo');
+      const permissions = state.tables.Permisos.filter(row => row.email === email);
+      if (!permissions.length) throw new Error('custodio sin permisos');
+      return { email, permisos: permissions };
+    };
+    procedimientosV19ResolverResponsableContexto_ = (ctx, operation, action) => procedimientosV19ResolverResponsable_({
+      operaciones: ctxLeerTablaV18_(ctx, 'Operaciones'), perfiles: ctxLeerTablaV18_(ctx, 'PerfilesProceso'), reglas_responsables: ctxLeerTablaV18_(ctx, 'ReglasResponsables')
+    }, operation, action);
+    procedimientosV19FlagActivo_ = () => state.flag;
+    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', roles: ['ADMIN'], permisos: [{ rol: 'ADMIN', operacion_id: '*' }] });
+    Logger.log = () => {};
+    dbNuevoId_ = () => 'CONT-' + (++state.id);
+    LockService.getScriptLock = () => ({ tryLock: () => state.lock, releaseLock: () => {} });
+    MailApp.sendEmail = () => { mailCalls++; throw new Error('Mail is forbidden in tests'); };
+
+    const ctx = { fixture: true };
+    assert(Object.keys(DB).length === 25 && DB.Accesos.join('|') === 'acceso_id|persona_id|sistema_id|usuario_sistema|estado|movimiento_alta_id|fecha_alta|movimiento_baja_id|fecha_revocacion|confirmado_por|movimiento_cancelacion_id' && DB.ContinuidadAccesos.includes('acceso_id'),
+      'la migración agrega solo el ledger nuevo y conserva intacto el esquema existente de Accesos');
+    const noSheetsPlan = verificarDestino_({ getSheets: () => [], getSheetByName: () => null });
+    assert(Array.isArray(noSheetsPlan) && noSheetsPlan.length === 0, 'la prevalidación reconoce ContinuidadAccesos ausente como hoja aditiva y no escribe');
+
+    const headersConfig = ['clave', 'valor', 'descripcion'];
+    const configRows = [headersConfig, ['VERSION_DB', '1.2.0', 'schema'], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag']];
+    const configSheet = {
+      getLastRow: () => configRows.length,
+      getMaxColumns: () => headersConfig.length,
+      getRange: (row, column, count, width) => ({
+        getValues: () => configRows.slice(row - 1, row - 1 + (count || 1)).map(values => values.slice(column - 1, column - 1 + (width || 1))),
+        getValue: () => configRows[row - 1][column - 1],
+        setValue: value => { configRows[row - 1][column - 1] = value; },
+        setValues: values => values.forEach((line, offset) => { configRows[row - 1 + offset] = line.slice(); })
+      })
+    };
+    instaladorActualizarVersionDB_({ getSheetByName: () => configSheet });
+    assert(configRows[1][1] === '1.3.0' && configRows[2][1] === 'NO' && configRows[2][0] === 'PROCEDIMIENTOS_V19_ACTIVO', 'migración de versión cambia únicamente VERSION_DB y conserva flag apagado');
+    const configWithoutVersion = [headersConfig, ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag']];
+    const configMissingVersionSheet = Object.assign({}, configSheet, {
+      getLastRow: () => configWithoutVersion.length,
+      getRange: (row, column, count, width) => ({
+        getValues: () => configWithoutVersion.slice(row - 1, row - 1 + (count || 1)).map(values => values.slice(column - 1, column - 1 + (width || 1))),
+        getValue: () => configWithoutVersion[row - 1][column - 1],
+        setValue: value => { configWithoutVersion[row - 1][column - 1] = value; },
+        setValues: values => values.forEach((line, offset) => { configWithoutVersion[row - 1 + offset] = line.slice(); })
+      })
+    });
+    instaladorActualizarVersionDB_({ getSheetByName: () => configMissingVersionSheet });
+    assert(configWithoutVersion[1][0] === 'PROCEDIMIENTOS_V19_ACTIVO' && configWithoutVersion[1][1] === 'NO' && configWithoutVersion[2][0] === 'VERSION_DB' && configWithoutVersion[2][1] === '1.3.0',
+      'si VERSION_DB falta, la migración la agrega sin modificar flags ni otras claves');
+
+    const savedMilestones = state.tables.ReglasHitos.slice();
+    state.tables.ReglasHitos.push(
+      { regla_hito_id: 'H-PROFILE', alcance_tipo: 'PERFIL', alcance_id: 'PP-SS', tipo_movimiento: 'OFFBOARDING', hito_codigo: 'CONTINUIDAD_CUENTA', condicion_codigo: 'CONTINUIDAD_SOLICITADA', rol_aprobador: 'IT', aprobacion_requerida: false, activo: true },
+      { regla_hito_id: 'H-GENERAL', alcance_tipo: 'GENERAL', alcance_id: '', tipo_movimiento: 'OFFBOARDING', hito_codigo: 'CONTINUIDAD_CUENTA', condicion_codigo: 'CONTINUIDAD_SOLICITADA', rol_aprobador: 'RRHH', aprobacion_requerida: false, activo: true }
+    );
+    assert(continuidadV19ResolverHito_(ctx, state.tables.Movimientos[0], 'CONTINUIDAD_SOLICITADA').scope === 'OPERACION', 'hito de operación tiene precedencia sobre perfil y general');
+    state.tables.ReglasHitos = state.tables.ReglasHitos.filter(rule => rule.regla_hito_id !== 'H-1');
+    assert(continuidadV19ResolverHito_(ctx, state.tables.Movimientos[0], 'CONTINUIDAD_SOLICITADA').scope === 'PERFIL', 'hito de perfil sustituye al general cuando no hay excepción de operación');
+    state.tables.ReglasHitos = state.tables.ReglasHitos.filter(rule => rule.regla_hito_id !== 'H-PROFILE');
+    assert(continuidadV19ResolverHito_(ctx, state.tables.Movimientos[0], 'CONTINUIDAD_SOLICITADA').scope === 'GENERAL', 'hito general funciona como fallback');
+    state.tables.ReglasHitos = savedMilestones;
+
+    const listing = continuidadV19ListarRecursos_(ctx, 'OFF-1');
+    assert(listing.length === 5 && listing[0].acceso_id === 'A-1' && listing[1].acceso_id === 'A-2', 'la lectura conserva cuentas separadas aunque compartan sistema');
+    assert(!JSON.stringify(listing).includes('no-se-expone') && state.tables.ContinuidadAccesos.length === 0, 'lectura no expone usuario del sistema ni crea registros');
+
+    let disabled = '';
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-1', 'REVISION_SESIONES'); } catch (error) { disabled = error.message; }
+    assert(disabled.includes('todavía no está habilitada') && state.tables.ContinuidadAccesos.length === 0, 'el servicio rechaza mutaciones con el motor apagado');
+    state.flag = true;
+
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    const ensured = continuidadV19AsegurarAcceso_('OFF-1', 'A-1', 'REVISION_SESIONES');
+    assert(ensured.cambios === 1 && state.tables.ContinuidadAccesos[0].estado_aseguramiento === 'ASEGURADO', 'aseguramiento explícito crea seguimiento con actor y fecha');
+    assert(state.tables.Accesos[0].estado === 'HABILITADO', 'asegurar no modifica el estado compartido del onboarding');
+
+    state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
+    let invalidBatch = '';
+    try { continuidadV19SolicitarLote_('OFF-1', [
+      { acceso_id: 'A-1', custodio_email: 'it@example.test', justificacion: 'Continuidad', proxima_revision: '2026-11-15' },
+      { acceso_id: 'NO-EXISTE', custodio_email: 'it@example.test', justificacion: 'Continuidad', proxima_revision: '2026-11-15' }
+    ]); } catch (error) { invalidBatch = error.message; }
+    assert(invalidBatch.includes('no existe') && state.tables.ContinuidadAccesos.length === 1, 'un elemento inválido bloquea el lote antes de escribir');
+
+    const batchRequest = ['A-1', 'A-2'].map(id => ({ acceso_id: id, custodio_email: 'it@example.test', justificacion: 'Continuidad operativa de la cuenta', proxima_revision: '2026-11-15' }));
+    state.ledgerFailOnce = true;
+    let partialBatchError = '';
+    try { continuidadV19SolicitarLote_('OFF-1', batchRequest); } catch (error) { partialBatchError = error.message; }
+    assert(partialBatchError.includes('simulated partial ledger write') && state.tables.ContinuidadAccesos.length === 2 && state.tables.Auditoria.length === 1 &&
+      state.tables.ContinuidadAccesos.every(row => row.estado_continuidad === 'SOLICITADA'),
+      'fallo parcial puede persistir filas de ledger antes de fallar auditoría: ' + partialBatchError);
+    const batch = continuidadV19SolicitarLote_('OFF-1', batchRequest);
+    assert(batch.cambios === 0 && state.tables.ContinuidadAccesos.length === 2 && state.tables.ContinuidadAccesos.every(row => row.estado_autorizacion === 'PENDIENTE') && state.tables.Auditoria.length === 3,
+      'reintento completa las auditorías faltantes y no duplica filas ni transiciones');
+    state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
+    const auditBeforeInvalidApproval = state.tables.Auditoria.length;
+    let invalidApprovalBatch = '';
+    try { continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-1', decision: 'AUTORIZAR' }, { acceso_id: 'NO-REQUEST', decision: 'AUTORIZAR' }]); } catch (error) { invalidApprovalBatch = error.message; }
+    assert(invalidApprovalBatch.includes('No existe una solicitud') && state.tables.Auditoria.length === auditBeforeInvalidApproval && state.tables.ContinuidadAccesos.every(row => row.estado_autorizacion === 'PENDIENTE'),
+      'una cuenta inválida bloquea el lote de autorizaciones sin aplicar decisiones parciales');
+    continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-1', decision: 'AUTORIZAR' }, { acceso_id: 'A-2', decision: 'AUTORIZAR' }]);
+    assert(state.tables.ContinuidadAccesos[0].estado_continuidad === 'EN_CONTINUIDAD' && state.tables.ContinuidadAccesos[1].estado_continuidad === 'SOLICITADA', 'aprobación no implica continuidad operativa hasta asegurar el acceso personal');
+    let duplicateApproval = '';
+    try { continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-1', decision: 'AUTORIZAR' }]); } catch (error) { duplicateApproval = error.message; }
+    assert(!duplicateApproval && state.tables.ContinuidadAccesos[0].estado_continuidad === 'EN_CONTINUIDAD', 'reintento de aprobación idéntica es idempotente');
+
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    continuidadV19AsegurarAcceso_('OFF-1', 'A-2', 'CAMBIO_CREDENCIALES');
+    assert(state.tables.ContinuidadAccesos[1].estado_continuidad === 'EN_CONTINUIDAD' && state.tables.ContinuidadAccesos[1].estado_aseguramiento === 'ASEGURADO', 'asegurar después de aprobar habilita seguimiento bajo custodia');
+    const beforeIdempotent = state.tables.Auditoria.length;
+    state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
+    assert(continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-1', custodio_email: 'it@example.test', justificacion: 'Continuidad operativa de la cuenta', proxima_revision: '2026-11-15' }]).cambios === 0 && state.tables.Auditoria.length === beforeIdempotent,
+      'repetir una solicitud ya resuelta no duplica auditoría');
+
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    continuidadV19Revisar_('OFF-1', 'A-1', { proxima_revision: '2026-12-01' });
+    assert(state.tables.ContinuidadAccesos[0].estado_continuidad === 'EN_CONTINUIDAD' && state.tables.ContinuidadAccesos[0].proxima_revision_propuesta, 'renovación pendiente conserva continuidad vigente y su fecha anterior');
+    state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
+    continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-1', decision: 'AUTORIZAR' }]);
+    assert(calendarioV19FechaClave_(state.tables.ContinuidadAccesos[0].proxima_revision, 'UTC') === '2026-12-01', 'aprobación aplica la nueva fecha de revisión');
+
+    state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
+    continuidadV19CambiarCustodio_('OFF-1', 'A-1', 'rrhh@example.test', 'Cambio de responsable');
+    assert(state.tables.ContinuidadAccesos[0].custodio_email === 'it@example.test' && state.tables.ContinuidadAccesos[0].custodio_propuesto_email === 'rrhh@example.test', 'el custodio actual se mantiene hasta autorizar el cambio');
+    continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-1', decision: 'AUTORIZAR' }]);
+    assert(state.tables.ContinuidadAccesos[0].custodio_email === 'rrhh@example.test' && !state.tables.ContinuidadAccesos[0].custodio_propuesto_email, 'el cambio autorizado de custodio se aplica individualmente');
+    continuidadV19Liberar_('OFF-1', 'A-1', 'DESACTIVACION_EXTERNA', 'Cuenta ya no requerida');
+    assert(state.tables.ContinuidadAccesos[0].estado_continuidad === 'EN_CONTINUIDAD' && !state.tables.ContinuidadAccesos[0].destino_final, 'destino con autorización pendiente no finge liberación');
+    continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-1', decision: 'AUTORIZAR' }]);
+    assert(state.tables.ContinuidadAccesos[0].estado_continuidad === 'LIBERADA' && state.tables.ContinuidadAccesos[0].destino_final_estado === 'PENDIENTE_RESOLUCION', 'liberación conserva el destino técnico como pendiente, sin ejecutar la desactivación');
+    assert(continuidadV19Liberar_('OFF-1', 'A-1', 'DESACTIVACION_EXTERNA', 'Cuenta ya no requerida').cambios === 0, 'reintentar liberación no crea cambios');
+
+    state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
+    let invalidCustodian = '';
+    try { continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-4', custodio_email: 'outsider@example.test', justificacion: 'Continuidad de prueba', proxima_revision: '2026-11-15' }]); } catch (error) { invalidCustodian = error.message; }
+    assert(invalidCustodian.includes('no tiene alcance') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-4'), 'custodio fuera de operación bloquea la solicitud');
+    let invalidDate = '';
+    try { continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-4', custodio_email: 'it@example.test', justificacion: 'Continuidad de prueba', proxima_revision: '2026-10-01' }]); } catch (error) { invalidDate = error.message; }
+    assert(invalidDate.includes('no puede estar en el pasado') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-4'), 'fecha de revisión vencida se rechaza sin escrituras');
+    let duplicateIds = '';
+    try { continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-3' }, { acceso_id: 'A-3' }]); } catch (error) { duplicateIds = error.message; }
+    assert(duplicateIds.includes('duplicados') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-3'), 'duplicados de acceso bloquean el lote');
+    const savedHitoRules = state.tables.ReglasHitos.slice();
+    state.tables.ReglasHitos = state.tables.ReglasHitos.filter(rule => rule.condicion_codigo !== 'CONTINUIDAD_SOLICITADA');
+    let missingHito = '';
+    try { continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-5', custodio_email: 'it@example.test', justificacion: 'Continuidad de prueba', proxima_revision: '2026-11-15' }]); } catch (error) { missingHito = error.message; }
+    assert(missingHito.includes('Falta configurar el hito') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-5'), 'falta de regla de aprobación bloquea la solicitud antes de escribir');
+    state.tables.ReglasHitos = savedHitoRules;
+    let missingCustodian = '';
+    try { continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-5', justificacion: 'Continuidad de prueba', proxima_revision: '2026-11-15' }]); } catch (error) { missingCustodian = error.message; }
+    assert(missingCustodian.includes('custodio') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-5'), 'custodio ausente bloquea la solicitud');
+    let reportedRequest = '';
+    try { continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-3', custodio_email: 'it@example.test', justificacion: 'Continuidad de prueba', proxima_revision: '2026-11-15' }]); } catch (error) { reportedRequest = error.message; }
+    assert(reportedRequest.includes('habilitada o con baja externa solicitada') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-3'), 'estado REPORTADO no se trata como una cuenta habilitada para conservación');
+
+    state.tables.ReglasHitos[0].aprobacion_requerida = false;
+    const withoutApproval = continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-4', custodio_email: 'it@example.test', justificacion: 'Continuidad sin aprobación requerida', proxima_revision: '2026-11-15' }]);
+    assert(withoutApproval.cambios === 1 && state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-4').estado_autorizacion === 'NO_REQUERIDA' && state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-4').estado_continuidad === 'SOLICITADA', 'configuración puede declarar que no se requiere aprobación, pero la solicitud sigue pendiente de aseguramiento');
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    continuidadV19AsegurarAcceso_('OFF-1', 'A-4', 'REVISION_SESIONES');
+    assert(state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-4').estado_continuidad === 'EN_CONTINUIDAD', 'sin aprobación requerida, la continuidad se activa solo tras asegurar el acceso personal');
+    state.tables.ReglasHitos[0].aprobacion_requerida = true;
+    state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
+    continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-5', custodio_email: 'it@example.test', justificacion: 'Continuidad operativa', proxima_revision: '2026-11-15' }]);
+    state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
+    continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-5', decision: 'RECHAZAR', motivo: 'No se requiere conservar la cuenta.' }]);
+    assert(state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-5').estado_continuidad === 'RECHAZADA', 'rechazo de una solicitud individual queda auditado y no activa continuidad');
+    let foreignAccess = '';
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-FOREIGN', 'REVISION_SESIONES'); } catch (error) { foreignAccess = error.message; }
+    assert(foreignAccess.includes('no pertenece') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-FOREIGN'), 'acceso de otra persona se rechaza');
+
+    state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
+    let unauthorized = '';
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { unauthorized = error.message; }
+    assert(unauthorized.includes('permisos') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-3'), 'rol sin responsabilidad de aseguramiento no puede mutar');
+    state.actor = 'outsider@example.test'; state.roles = ['IT'];
+    let outOfScope = '';
+    try { continuidadV19ListarRecursos_(ctx, 'OFF-1'); } catch (error) { outOfScope = error.message; }
+    assert(outOfScope.includes('acceso') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-3'), 'consulta deniega operación fuera de alcance');
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+
+    state.auditFailOnce = true;
+    let auditFailure = '';
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { auditFailure = error.message; }
+    assert(auditFailure.includes('auditoría requiere recuperación') && state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-3' && row.estado_aseguramiento === 'ASEGURADO'), 'escritura parcial deja marcador recuperable y reporta claramente');
+    const auditCountBeforeUnauthorizedRecovery = state.tables.Auditoria.length;
+    state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
+    let unauthorizedRecovery = '';
+    try { continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-1', decision: 'AUTORIZAR' }]); } catch (error) { unauthorizedRecovery = error.message; }
+    assert(unauthorizedRecovery.includes('autorización') && state.tables.Auditoria.length === auditCountBeforeUnauthorizedRecovery,
+      'un aprobador no autorizado no dispara la recuperación de auditoría como efecto lateral');
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES');
+    assert(state.tables.Auditoria.some(row => row.evento_id === state.tables.ContinuidadAccesos.find(item => item.acceso_id === 'A-3').ultima_auditoria_id), 'reintento recupera la auditoría sin duplicar la continuidad');
+
+    let wrongType = '';
+    state.tables.Movimientos[0].tipo = 'ONBOARDING';
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { wrongType = error.message; }
+    assert(wrongType.includes('solo corresponde a un offboarding'), 'movimiento de onboarding se rechaza');
+    state.tables.Movimientos[0].tipo = 'OFFBOARDING';
+    state.tables.Movimientos[0].estado = 'COMPLETADO';
+    let terminal = '';
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { terminal = error.message; }
+    assert(terminal.includes('movimiento cerrado'), 'movimiento terminal rechaza mutaciones');
+    state.tables.Movimientos[0].estado = 'EN_BAJA';
+    state.lock = false;
+    let lockError = '';
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { lockError = error.message; }
+    assert(lockError.includes('procesando otra operación'), 'el servicio protege concurrencia con ScriptLock');
+    state.lock = true;
+
+    const ledgerBeforeDiagnostic = JSON.stringify(state.tables.ContinuidadAccesos);
+    const auditBeforeDiagnostic = JSON.stringify(state.tables.Auditoria);
+    const diagnostic = diagnosticarContinuidadAccesosV19();
+    assert(diagnostic.solo_lectura === true && diagnostic.schema_disponible === true && diagnostic.errores.length === 0 && diagnostic.modelo_activo === true,
+      'diagnóstico valida referencias y configuración con un resumen legible');
+    assert(JSON.stringify(state.tables.ContinuidadAccesos) === ledgerBeforeDiagnostic && JSON.stringify(state.tables.Auditoria) === auditBeforeDiagnostic,
+      'diagnóstico no escribe ledger ni Auditoría');
+
+    assert(JSON.stringify({ movement: state.tables.Movimientos, access: state.tables.Accesos }) === baseline, 'ningún estado de movimiento ni acceso original fue alterado');
+    assert(JSON.stringify(state.tables.ReglasResponsables) === responsibilityBaseline, 'la matriz de responsabilidades existente no se altera');
+    assert(mailCalls === 0, 'no hay correos reales');
+    return { ok: true, ledgerRows: state.tables.ContinuidadAccesos.length, auditRows: state.tables.Auditoria.length };
+  } finally {
+    names.forEach(name => { globalThis[name] = saved[name]; });
+    LockService.getScriptLock = oldLock;
+    MailApp.sendEmail = oldMail;
+    Logger.log = oldLogger;
+  }
+}

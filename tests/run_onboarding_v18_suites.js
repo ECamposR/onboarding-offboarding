@@ -27,6 +27,7 @@ const context = vm.createContext({
 const files = [
   'Instalador.js',
   'ProcedimientosV19.js',
+  'ContinuidadAccesosV19.js',
   'BackendDB.js',
   'BackendDBV18.js',
   'BackendAuth.js',
@@ -60,7 +61,8 @@ const files = [
   'PruebasLimpiezaDatosV19.js',
   'PruebasOnboardingV19E.js',
   'PruebasCancelacionV19.js',
-  'PruebasProcedimientosV19.js'
+  'PruebasProcedimientosV19.js',
+  'PruebasContinuidadAccesosV19.js'
 ];
 
 for (const file of files) {
@@ -86,7 +88,8 @@ const suites = [
   'pruebaCancelacionProcesoBackendV19Pura',
   'pruebaHistorialMovimientosV19Pura',
   'pruebaDetalleTerminalHistorialV19Pura',
-  'pruebaProcedimientosV19Pura'
+  'pruebaProcedimientosV19Pura',
+  'pruebaContinuidadAccesosV19Pura'
 ];
 const requestedSuite = process.env.ONB_SUITE || '';
 const suitesToRun = requestedSuite ? suites.filter(suite => suite === requestedSuite) : suites;
