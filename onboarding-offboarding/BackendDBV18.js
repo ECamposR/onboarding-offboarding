@@ -373,7 +373,15 @@ function ctxLeerTablaInternaV18_(ctx, tabla) {
 
     const fila = valores[indice];
 
-    if (fila[0] === '' || fila[0] == null) {
+    // ReglasResponsables admite filas GENERAL/PERFIL sin operacion_id.
+    // En esas filas el alcance explícito y la acción forman una clave lógica;
+    // se conservan en el contexto sin relajar el requisito de clave de otras tablas.
+    const scopeIndex = tabla === 'ReglasResponsables' ? columnas.indexOf('alcance_tipo') : -1;
+    const actionIndex = tabla === 'ReglasResponsables' ? columnas.indexOf('accion') : -1;
+    const isScopedResponsibility = scopeIndex >= 0 && actionIndex >= 0 &&
+      String(fila[scopeIndex] || '').trim() !== '' && String(fila[actionIndex] || '').trim() !== '';
+
+    if ((fila[0] === '' || fila[0] == null) && !isScopedResponsibility) {
       continue;
     }
 

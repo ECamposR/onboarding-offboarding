@@ -798,7 +798,8 @@ function onbGenerarCondicionalesSinLock_(
         const responsable =
           movResolverResponsable_(
             datos,
-            p.regla_responsable
+            p.regla_responsable,
+            calendarioCtx
           );
 
         return {

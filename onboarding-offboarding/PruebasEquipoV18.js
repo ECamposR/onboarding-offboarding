@@ -421,6 +421,7 @@ function pruebaRegistroEquipoV18Pura() {
     equipoContextoV18_({
       Operaciones: [{ operacion_id: 'OP-EQ', activa: true, pais: 'SV' }],
       Plantillas: [equipoPlantillaV18_('P-ROLE', 'ON-ROLE', 'EQUIPO_ASIGNADO', 'ASIGNAR_EQUIPO', '')],
+      Configuracion: [],
       ReglasResponsables: [], Tareas: [tarea011, tarea012]
     }), movimiento, perfil, [tarea011, tarea012]
   ), 'No existe una regla de responsable');

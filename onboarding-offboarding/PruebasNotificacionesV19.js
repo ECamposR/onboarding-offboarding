@@ -368,6 +368,28 @@ function pruebaMigracionSchemaNotificacionesV19_(afirmar) {
     const validacionFinal = verificarInstalacion();
     afirmar(validacionFinal.every(linea => !linea.includes(': ERROR')), 'verificarInstalacion reconoce la instalación migrada');
 
+    const responsablesLegacy = makeSpreadsheet('ninguna', [], null);
+    const responsableSheet = responsablesLegacy.getSheetByName('ReglasResponsables');
+    responsableSheet.cells[0] = INSTALADOR_REGLAS_RESPONSABLES_LEGACY_V19_.slice();
+    const legacyActions = ['SOLICITAR_CREDENCIALES', 'CONFIRMAR_CREDENCIALES', 'ASIGNAR_EQUIPO', 'SOLICITAR_BAJA_EXTERNA', 'CONFIRMAR_BAJA_EXTERNA', 'CONFIRMAR_DEVOLUCION'];
+    ['SV-SS', 'SV-SA', 'SV-SM', 'MX-AGS', 'MX-GPE', 'MX-01', 'MX-02'].forEach(operationId => legacyActions.forEach(action => {
+      const role = ['SV-SA', 'SV-SM'].includes(operationId) ? 'GERENCIA' :
+        operationId === 'SV-SS' ? (action === 'ASIGNAR_EQUIPO' ? 'IT' : action === 'CONFIRMAR_DEVOLUCION' ? 'GERENCIA' : 'RRHH') :
+        ['MX-01', 'MX-02'].includes(operationId) && (action === 'SOLICITAR_BAJA_EXTERNA' || action === 'CONFIRMAR_BAJA_EXTERNA') ? 'VARIABLE' :
+        action === 'SOLICITAR_CREDENCIALES' || action === 'CONFIRMAR_CREDENCIALES' ? 'RRHH' : 'GERENCIA';
+      responsableSheet.cells.push([operationId, action, role, role === 'VARIABLE']);
+    }));
+    const originalResponsibilityRows = JSON.stringify(responsableSheet.cells.slice(1));
+    runInstall(responsablesLegacy);
+    afirmar(JSON.stringify(instaladorLeerEncabezados_(responsableSheet)) === JSON.stringify(DB.ReglasResponsables), 'migra encabezados de ReglasResponsables agregando solamente columnas de alcance');
+    const migratedResponsibilityRows = responsableSheet.getRange(2, 1, 42, DB.ReglasResponsables.length).getValues();
+    afirmar(JSON.stringify(migratedResponsibilityRows.map(row => row.slice(0, 4))) === originalResponsibilityRows &&
+      migratedResponsibilityRows.every(row => row[4] === '' && row[5] === '' && row[6] === ''),
+    'preserva exactamente las 42 reglas legacy y deja los campos de alcance vacíos');
+    runInstall(responsablesLegacy); runInstall(responsablesLegacy);
+    afirmar(responsableSheet.cells.length === 43 && verificarDestinoEstrictamente_(responsablesLegacy) === undefined,
+      'migración de responsabilidades es idempotente en ejecuciones posteriores');
+
     const parcialProceso = makeSpreadsheet('ninguna', [], null);
     const operacionesProceso = parcialProceso.getSheetByName('Operaciones');
     operacionesProceso.cells[0] = INSTALADOR_OPERACIONES_V19_D_.slice();

@@ -49,6 +49,11 @@ const PROCEDIMIENTOS_V19_PERFILES_INICIALES_ = Object.freeze([
   ['PP-MX', 'México', 'Perfil inicial compartido por las operaciones de México.']
 ]);
 
+const PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_ = Object.freeze([
+  'SOLICITAR_CREDENCIALES', 'CONFIRMAR_CREDENCIALES', 'ASIGNAR_EQUIPO',
+  'SOLICITAR_BAJA_EXTERNA', 'CONFIRMAR_BAJA_EXTERNA', 'CONFIRMAR_DEVOLUCION'
+]);
+
 function asegurarConfiguracionProcedimientosV19_(ss) {
   const sh = ss.getSheetByName('Configuracion');
   const last = sh.getLastRow();
@@ -151,6 +156,7 @@ function procedimientosV19ValidarReglas_(input) {
   operations.forEach(op => {
     if (op.perfil_proceso_id && !profileIds.has(String(op.perfil_proceso_id))) throw new Error('La operación ' + op.operacion_id + ' referencia un perfil inexistente.');
   });
+  procedimientosV19ValidarResponsabilidades_(input.reglas_responsables || [], operations, profiles);
   const keys = new Set();
   const adjustmentIds = new Set();
   const systemIds = new Set((input.sistemas || []).filter(system => system.activo === true).map(system => String(system.sistema_id || '')));
@@ -258,7 +264,6 @@ function procedimientosV19EvaluarPlantillas_(input) {
   ];
   const templates = (input.plantillas || []).filter(row => row.tipo_movimiento === input.datos.tipo && row.activa === true).map(row => Object.assign({}, row));
   const relevant = (input.ajustes || []).filter(row => row.activo === true && row.tipo_movimiento === input.datos.tipo && scopes.some(scope => scope.tipo === row.alcance_tipo && scope.id === String(row.alcance_id || '')));
-  const rules = (input.reglas_responsables || []).filter(row => row.operacion_id === operationId);
   const baseCodes = new Set();
   templates.forEach(row => {
     if (!row.codigo || baseCodes.has(String(row.codigo))) throw new Error('Las plantillas base tienen códigos vacíos o duplicados para el tipo de movimiento.');
@@ -303,8 +308,7 @@ function procedimientosV19EvaluarPlantillas_(input) {
     if (!row.codigo || codes.has(row.codigo)) throw new Error('La configuración efectiva contiene código de tarea vacío o duplicado.');
     codes.add(row.codigo);
     if (row.regla_responsable && !['RRHH', 'IT', 'GERENCIA'].includes(row.regla_responsable)) {
-      const matches = rules.filter(rule => rule.accion === row.regla_responsable);
-      if (matches.length !== 1) throw new Error('No existe una regla de responsable única para ' + row.regla_responsable + ' en ' + operationId + '.');
+      procedimientosV19ResolverResponsable_(input, operationId, row.regla_responsable);
     }
   });
   finalTemplates.forEach(row => {
@@ -340,6 +344,264 @@ function procedimientosV19EvaluarPlantillas_(input) {
     }))
   };
   return { perfil_proceso_id: profileId, plantillas: finalTemplates, hitos: effectiveMilestones, snapshot, validacion: validation };
+}
+
+/** Valida tanto filas legacy (solo operación) como filas con alcance explícito. */
+function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) {
+  const operationIds = new Set(operations.map(row => String(row.operacion_id || '')));
+  const profileIds = new Set(profiles.map(row => String(row.perfil_proceso_id || '')));
+  const keys = new Set();
+  (rows || []).forEach(row => {
+    const operationId = String(row.operacion_id || '').trim();
+    const action = String(row.accion || '').trim().toUpperCase();
+    const role = String(row.rol_responsable || '').trim().toUpperCase();
+    const scope = String(row.alcance_tipo || '').trim().toUpperCase();
+    const scopeId = String(row.alcance_id || '').trim();
+    const legacy = !scope && !scopeId;
+    if (!PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.includes(action)) {
+      throw new Error('ReglasResponsables contiene una acción no admitida: ' + (action || '(vacía)') + '.');
+    }
+    if (legacy) {
+      if (!['RRHH', 'IT', 'GERENCIA', 'VARIABLE'].includes(role)) {
+        throw new Error('ReglasResponsables contiene un rol no admitido para ' + action + '.');
+      }
+      if (typeof row.seleccion_manual !== 'boolean' || (row.seleccion_manual !== (role === 'VARIABLE'))) {
+        throw new Error('ReglasResponsables tiene una combinación inválida de rol y selección manual para ' + action + '.');
+      }
+      if (role === 'VARIABLE' && action !== 'SOLICITAR_BAJA_EXTERNA' && action !== 'CONFIRMAR_BAJA_EXTERNA') {
+        throw new Error('La selección manual solo está admitida para acciones de baja externa.');
+      }
+      if (!operationIds.has(operationId)) throw new Error('Regla legacy refiere una operación inexistente: ' + operationId + '.');
+      if (row.activo !== '' && row.activo != null && typeof row.activo !== 'boolean') {
+        throw new Error('Regla legacy tiene un valor activo inválido para ' + action + '.');
+      }
+      const key = 'LEGACY|' + operationId + '|' + action;
+      if (keys.has(key)) throw new Error('ReglasResponsables contiene reglas legacy duplicadas para ' + operationId + ' / ' + action + '.');
+      keys.add(key);
+      return;
+    }
+    if (!['GENERAL', 'PERFIL', 'OPERACION'].includes(scope)) throw new Error('ReglasResponsables contiene un alcance inválido para ' + action + '.');
+    if (typeof row.activo !== 'boolean') throw new Error('La regla explícita de ' + action + ' debe tener activo como booleano.');
+    const hasRole = role !== '';
+    const hasManual = row.seleccion_manual !== '' && row.seleccion_manual != null;
+    if (hasRole && !['RRHH', 'IT', 'GERENCIA', 'VARIABLE'].includes(role)) {
+      throw new Error('ReglasResponsables contiene un rol no admitido para ' + action + '.');
+    }
+    if (hasManual && typeof row.seleccion_manual !== 'boolean') {
+      throw new Error('ReglasResponsables tiene un valor de selección manual inválido para ' + action + '.');
+    }
+    if (!hasRole && !hasManual) throw new Error('La regla explícita de ' + action + ' no modifica ningún atributo.');
+    if (hasRole && hasManual && row.seleccion_manual !== (role === 'VARIABLE')) {
+      throw new Error('ReglasResponsables tiene una combinación inválida de rol y selección manual para ' + action + '.');
+    }
+    if (role === 'VARIABLE' && action !== 'SOLICITAR_BAJA_EXTERNA' && action !== 'CONFIRMAR_BAJA_EXTERNA') {
+      throw new Error('La selección manual solo está admitida para acciones de baja externa.');
+    }
+    if (scope === 'GENERAL' && (scopeId || operationId)) throw new Error('Una regla GENERAL no debe referir operación ni alcance_id.');
+    if (scope === 'PERFIL' && (!profileIds.has(scopeId) || operationId)) throw new Error('La regla PERFIL refiere un perfil inexistente o contiene operación_id.');
+    if (scope === 'OPERACION' && (!operationIds.has(scopeId) || (operationId && operationId !== scopeId))) throw new Error('La regla OPERACION refiere una operación inexistente o contradictoria.');
+    const key = scope + '|' + scopeId + '|' + action;
+    if (keys.has(key)) throw new Error('ReglasResponsables contiene reglas duplicadas para el mismo alcance y acción: ' + key + '.');
+    keys.add(key);
+  });
+  return { reglas: (rows || []).length, legacy: (rows || []).filter(row => !row.alcance_tipo && !row.alcance_id).length,
+    explicitas: (rows || []).filter(row => row.alcance_tipo || row.alcance_id).length };
+}
+
+/** Resuelve por atributo: las filas explícitas se fusionan GENERAL < PERFIL < OPERACION. */
+function procedimientosV19ResolverResponsable_(input, operationId, action) {
+  const operation = (input.operaciones || []).find(row => String(row.operacion_id) === String(operationId));
+  if (!operation) throw new Error('No se encontró la operación para resolver responsable: ' + operationId + '.');
+  if (operation.perfil_proceso_id && !(input.perfiles || []).some(row => row.perfil_proceso_id === operation.perfil_proceso_id && row.activo === true)) {
+    throw new Error('El perfil de proceso de ' + operationId + ' no existe o está inactivo.');
+  }
+  const validation = procedimientosV19ValidarResponsabilidades_(input.reglas_responsables || [], input.operaciones || [], input.perfiles || []);
+  const legacy = (input.reglas_responsables || []).find(row =>
+    !row.alcance_tipo && !row.alcance_id && String(row.operacion_id) === String(operationId) &&
+    String(row.accion || '').trim().toUpperCase() === String(action).trim().toUpperCase() && row.activo !== false
+  );
+  let role = legacy ? String(legacy.rol_responsable).trim().toUpperCase() : '';
+  let manual = legacy ? legacy.seleccion_manual === true : null;
+  let roleSource = legacy ? 'LEGACY_OPERACION' : '';
+  let manualSource = legacy ? 'LEGACY_OPERACION' : '';
+  let roleScopeId = legacy ? String(operationId) : '';
+  let manualScopeId = legacy ? String(operationId) : '';
+  const scopes = [
+    { tipo: 'GENERAL', id: '' },
+    { tipo: 'PERFIL', id: String(operation.perfil_proceso_id || '') },
+    { tipo: 'OPERACION', id: String(operationId) }
+  ];
+  for (const scope of scopes) {
+    if (scope.tipo === 'PERFIL' && !scope.id) continue;
+    const match = (input.reglas_responsables || []).find(row =>
+      String(row.alcance_tipo || '').trim().toUpperCase() === scope.tipo &&
+      String(row.alcance_id || '').trim() === scope.id &&
+      String(row.accion || '').trim().toUpperCase() === String(action).trim().toUpperCase() &&
+      row.activo === true
+    );
+    if (!match) continue;
+    const configuredRole = String(match.rol_responsable || '').trim().toUpperCase();
+    const configuredManual = match.seleccion_manual;
+    if (configuredRole) { role = configuredRole; roleSource = scope.tipo; roleScopeId = scope.id; }
+    if (configuredManual !== '' && configuredManual != null) { manual = configuredManual === true; manualSource = scope.tipo; manualScopeId = scope.id; }
+  }
+  if (!role || manual == null) throw new Error('No existe una resolución completa de responsable para ' + action + ' en ' + operationId + '.');
+  if (manual !== (role === 'VARIABLE')) throw new Error('La resolución efectiva combina rol y selección manual incompatibles para ' + action + ' en ' + operationId + '.');
+  if (role === 'VARIABLE' && action !== 'SOLICITAR_BAJA_EXTERNA' && action !== 'CONFIRMAR_BAJA_EXTERNA') {
+    throw new Error('La selección manual solo está admitida para acciones de baja externa.');
+  }
+  const origin = roleSource === manualSource ? roleSource : 'MIXTO';
+  const effectiveRule = { rol_responsable: role, seleccion_manual: manual };
+  return { rol: role, seleccion_manual: manual, origen: origin,
+    origen_rol: roleSource, origen_seleccion_manual: manualSource,
+    alcance_id: roleScopeId || manualScopeId, regla: effectiveRule, validacion: validation };
+}
+
+function procedimientosV19ResolverResponsableContexto_(ctx, operationId, action) {
+  return procedimientosV19ResolverResponsable_({
+    operaciones: ctxLeerTablaV18_(ctx, 'Operaciones'),
+    perfiles: ctxLeerTablaV18_(ctx, 'PerfilesProceso'),
+    reglas_responsables: ctxLeerTablaV18_(ctx, 'ReglasResponsables')
+  }, operationId, action);
+}
+
+/** Propone filas por alcance a partir de la configuración legacy sin editarla. */
+function procedimientosV19PlanificarNormalizacionResponsables_(input) {
+  const operations = input.operaciones || [];
+  const profiles = input.perfiles || [];
+  const rows = input.reglas_responsables || [];
+  procedimientosV19ValidarResponsabilidades_(rows, operations, profiles);
+  const byKey = new Map();
+  rows.filter(row => !row.alcance_tipo && !row.alcance_id).forEach(row => {
+    byKey.set(String(row.operacion_id) + '|' + String(row.accion), row);
+  });
+  const explicit = new Map();
+  rows.filter(row => row.alcance_tipo || row.alcance_id).forEach(row => {
+    explicit.set(String(row.alcance_tipo).toUpperCase() + '|' + String(row.alcance_id || '') + '|' + String(row.accion), row);
+  });
+  const proposed = [];
+  const errors = [];
+  const profileIds = Array.from(new Set(operations.map(op => String(op.perfil_proceso_id || '')).filter(Boolean)));
+  profileIds.forEach(profileId => {
+    const members = operations.filter(op => String(op.perfil_proceso_id || '') === profileId);
+    if (!profiles.some(profile => profile.perfil_proceso_id === profileId && profile.activo === true)) {
+      errors.push('Perfil inexistente o inactivo: ' + profileId);
+      return;
+    }
+    PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.forEach(action => {
+      const memberRules = members.map(op => ({ op, rule: byKey.get(op.operacion_id + '|' + action) }));
+      if (memberRules.some(item => !item.rule)) {
+        errors.push('No hay una regla legacy única para cada operación de ' + profileId + ' / ' + action + '.');
+        return;
+      }
+      const signature = item => String(item.rule.rol_responsable).trim().toUpperCase() + '|' + (item.rule.seleccion_manual === true);
+      const same = memberRules.every(item => signature(item) === signature(memberRules[0]));
+      const targets = same
+        ? [{ scope: 'PERFIL', id: profileId, operationId: '', rule: memberRules[0].rule }]
+        : memberRules.map(item => ({ scope: 'OPERACION', id: item.op.operacion_id, operationId: item.op.operacion_id, rule: item.rule }));
+      targets.forEach(target => {
+        const key = target.scope + '|' + target.id + '|' + action;
+        const current = explicit.get(key);
+        if (current) {
+          const matches = String(current.rol_responsable).trim().toUpperCase() === String(target.rule.rol_responsable).trim().toUpperCase() &&
+            current.seleccion_manual === target.rule.seleccion_manual && current.activo === true;
+          if (!matches) errors.push('La regla explícita existente contradice el valor legacy de ' + key + '.');
+          return;
+        }
+        proposed.push({
+          operacion_id: target.operationId,
+          accion: action,
+          rol_responsable: String(target.rule.rol_responsable).trim().toUpperCase(),
+          seleccion_manual: target.rule.seleccion_manual === true,
+          alcance_tipo: target.scope,
+          alcance_id: target.id,
+          activo: true
+        });
+      });
+    });
+  });
+  return {
+    solo_lectura: true,
+    reglas_legacy: rows.filter(row => !row.alcance_tipo && !row.alcance_id).length,
+    reglas_explicitas_existentes: explicit.size,
+    filas_propuestas: proposed,
+    cantidad_propuesta: proposed.length,
+    errores: errors,
+    aplicable_sin_conflictos: errors.length === 0
+  };
+}
+
+function procedimientosV19LeerDatosResponsables_(ctx) {
+  return {
+    operaciones: ctxLeerTablaV18_(ctx, 'Operaciones'),
+    perfiles: ctxLeerTablaV18_(ctx, 'PerfilesProceso'),
+    reglas_responsables: ctxLeerTablaV18_(ctx, 'ReglasResponsables')
+  };
+}
+
+/** Diagnóstico acotado de solo lectura; incluye resolución y procedencia. */
+function diagnosticarResponsabilidadesV19() {
+  authExigirAdminGlobal_();
+  const ctx = ctxCrearV18_();
+  const input = procedimientosV19LeerDatosResponsables_(ctx);
+  let validation = { reglas: input.reglas_responsables.length, legacy: 0, explicitas: 0 };
+  const errors = [];
+  try { validation = procedimientosV19ValidarResponsabilidades_(input.reglas_responsables, input.operaciones, input.perfiles); }
+  catch (error) { errors.push(String(error.message || error)); }
+  const effective = [];
+  const active = procedimientosV19FlagActivo_(ctx);
+  const runtimeInput = active ? input : Object.assign({}, input, {
+    reglas_responsables: input.reglas_responsables.filter(row => !row.alcance_tipo && !row.alcance_id)
+  });
+  if (!errors.length) input.operaciones.forEach(operation => {
+    PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.forEach(action => {
+      try {
+        const result = procedimientosV19ResolverResponsable_(runtimeInput, operation.operacion_id, action);
+        effective.push({ operacion_id: operation.operacion_id, accion: action, rol: result.rol,
+          seleccion_manual: result.seleccion_manual, origen: result.origen,
+          origen_rol: result.origen_rol, origen_seleccion_manual: result.origen_seleccion_manual,
+          alcance_id: result.alcance_id });
+      } catch (error) { errors.push(operation.operacion_id + ' / ' + action + ': ' + String(error.message || error)); }
+    });
+  });
+  const result = { solo_lectura: true, modelo_activo: active,
+    perfiles: input.perfiles.length, operaciones: input.operaciones.length,
+    reglas_analizadas: validation.reglas, reglas_legacy: validation.legacy,
+    reglas_explicitas: validation.explicitas, responsables_efectivos: effective,
+    errores: errors, advertencias: ['Las filas legacy se conservan sin cambios y se usan como fallback hasta que existan reglas con alcance explícito.'] };
+  const compact = {
+    solo_lectura: result.solo_lectura,
+    modelo_activo: result.modelo_activo,
+    perfiles: result.perfiles,
+    operaciones: result.operaciones,
+    reglas_analizadas: result.reglas_analizadas,
+    reglas_legacy: result.reglas_legacy,
+    reglas_explicitas: result.reglas_explicitas,
+    responsables_efectivos: effective.map(item => ({
+      operacion_id: item.operacion_id,
+      accion: item.accion,
+      rol: item.rol,
+      manual: item.seleccion_manual,
+      origen: item.origen === 'LEGACY_OPERACION' ? 'LEGACY' : item.origen + (item.alcance_id ? ':' + item.alcance_id : ''),
+      origen_rol: item.origen_rol,
+      origen_seleccion_manual: item.origen_seleccion_manual
+    })),
+    errores: errors,
+    advertencias: result.advertencias
+  };
+  Logger.log(JSON.stringify(compact));
+  return result;
+}
+
+/** Diagnóstico manual del plan de normalización; no escribe ni cambia el flag. */
+function previsualizarNormalizacionResponsablesV19() {
+  authExigirAdminGlobal_();
+  const ctx = ctxCrearV18_();
+  const result = procedimientosV19PlanificarNormalizacionResponsables_(procedimientosV19LeerDatosResponsables_(ctx));
+  Logger.log(JSON.stringify({ solo_lectura: true, cantidad_propuesta: result.cantidad_propuesta,
+    errores: result.errores, aplicable_sin_conflictos: result.aplicable_sin_conflictos,
+    filas_propuestas: result.filas_propuestas }));
+  return result;
 }
 
 function procedimientosV19EvaluarContexto_(ctx, datos, plantillasBase, contexto) {

@@ -36,7 +36,7 @@ function pruebaProcedimientosV19Pura() {
   const input = {
     datos: { operacion_id: 'SV-SS', tipo: 'ONBOARDING', pais: 'SV', departamento_id: 'VENTAS', puesto_id: 'VENDEDOR', perfil: 'NO_TECNICO', condiciones: {} },
     operaciones: operations, perfiles: profiles, ajustes: adjustments, hitos: milestones,
-    reglas_responsables: [{ operacion_id: 'SV-SS', accion: 'ASIGNAR_IT', rol_responsable: 'IT', seleccion_manual: false }],
+    reglas_responsables: [{ operacion_id: 'SV-SS', accion: 'ASIGNAR_EQUIPO', rol_responsable: 'IT', seleccion_manual: false }],
     plantillas: base
   };
   const result = procedimientosV19EvaluarPlantillas_(input);
@@ -84,6 +84,82 @@ function pruebaProcedimientosV19Pura() {
   'asigna los tres perfiles iniciales a las siete operaciones acordadas');
   assert(PROCEDIMIENTOS_V19_HITOS_.includes('CIERRE_DEFINITIVO') &&
     PROCEDIMIENTOS_V19_CONDICIONES_HITO_.includes('CONTINUIDAD_LIBERADA'), 'el catálogo de hitos incluye cierre final y seguimiento de continuidad');
+
+  const currentAssignments = {
+    'SV-SS': ['RRHH', 'RRHH', 'IT', 'RRHH', 'RRHH', 'GERENCIA'],
+    'SV-SA': ['GERENCIA', 'GERENCIA', 'GERENCIA', 'GERENCIA', 'GERENCIA', 'GERENCIA'],
+    'SV-SM': ['GERENCIA', 'GERENCIA', 'GERENCIA', 'GERENCIA', 'GERENCIA', 'GERENCIA'],
+    'MX-AGS': ['RRHH', 'RRHH', 'GERENCIA', 'GERENCIA', 'GERENCIA', 'GERENCIA'],
+    'MX-GPE': ['RRHH', 'RRHH', 'GERENCIA', 'GERENCIA', 'GERENCIA', 'GERENCIA'],
+    'MX-01': ['RRHH', 'RRHH', 'GERENCIA', 'VARIABLE', 'VARIABLE', 'GERENCIA'],
+    'MX-02': ['RRHH', 'RRHH', 'GERENCIA', 'VARIABLE', 'VARIABLE', 'GERENCIA']
+  };
+  const legacyResponsibilities = operations.flatMap(operation => PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.map((action, index) => ({
+    operacion_id: operation.operacion_id, accion: action,
+    rol_responsable: currentAssignments[operation.operacion_id][index],
+    seleccion_manual: currentAssignments[operation.operacion_id][index] === 'VARIABLE'
+  })));
+  const responsibilityInput = { operaciones: operations, perfiles: profiles, reglas_responsables: legacyResponsibilities };
+  const auditBeforeNormalization = JSON.stringify(legacyResponsibilities);
+  assert(procedimientosV19ValidarResponsabilidades_(legacyResponsibilities, operations, profiles).legacy === 42,
+    'valida las 42 reglas actuales como filas legacy sin reescribirlas');
+  operations.forEach(operation => PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.forEach((action, index) => {
+    const effective = procedimientosV19ResolverResponsable_(responsibilityInput, operation.operacion_id, action);
+    assert(effective.rol === currentAssignments[operation.operacion_id][index], 'conserva la responsabilidad de ' + operation.operacion_id + ' / ' + action);
+    assert(effective.seleccion_manual === (effective.rol === 'VARIABLE') && effective.origen === 'LEGACY_OPERACION', 'conserva selección manual y origen legacy');
+  }));
+  const normalization = procedimientosV19PlanificarNormalizacionResponsables_(responsibilityInput);
+  assert(normalization.cantidad_propuesta === 24 && normalization.aplicable_sin_conflictos,
+    'propone compartir reglas homogéneas por perfil y conserva las dos acciones mexicanas sin consenso como reglas explícitas por operación');
+  assert(JSON.stringify(legacyResponsibilities) === auditBeforeNormalization, 'el dry-run no muta ni convierte las 42 filas originales');
+  const normalizedInput = Object.assign({}, responsibilityInput, { reglas_responsables: legacyResponsibilities.concat(normalization.filas_propuestas) });
+  assert(procedimientosV19PlanificarNormalizacionResponsables_(normalizedInput).cantidad_propuesta === 0,
+    'la propuesta es idempotente cuando sus filas ya existen');
+
+  const explicitRules = [
+    { operacion_id: '', accion: 'SOLICITAR_CREDENCIALES', rol_responsable: 'RRHH', seleccion_manual: false, alcance_tipo: 'GENERAL', alcance_id: '', activo: true },
+    { operacion_id: '', accion: 'SOLICITAR_CREDENCIALES', rol_responsable: 'GERENCIA', seleccion_manual: false, alcance_tipo: 'PERFIL', alcance_id: 'PP-SV-SS', activo: true },
+    { operacion_id: '', accion: 'SOLICITAR_CREDENCIALES', rol_responsable: 'GERENCIA', seleccion_manual: false, alcance_tipo: 'PERFIL', alcance_id: 'PP-SV-SA-SM', activo: true },
+    { operacion_id: 'SV-SS', accion: 'SOLICITAR_CREDENCIALES', rol_responsable: 'IT', seleccion_manual: false, alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', activo: true }
+  ];
+  const scopedInput = Object.assign({}, responsibilityInput, { reglas_responsables: legacyResponsibilities.concat(explicitRules) });
+  assert(procedimientosV19ResolverResponsable_(scopedInput, 'SV-SS', 'SOLICITAR_CREDENCIALES').rol === 'IT' &&
+    procedimientosV19ResolverResponsable_(scopedInput, 'SV-SA', 'SOLICITAR_CREDENCIALES').rol === 'GERENCIA' &&
+    procedimientosV19ResolverResponsable_(scopedInput, 'MX-AGS', 'SOLICITAR_CREDENCIALES').rol === 'RRHH',
+  'aplica precedencia OPERACION > PERFIL > GENERAL');
+  const partialOverride = legacyResponsibilities.concat([
+    { operacion_id: '', accion: 'SOLICITAR_CREDENCIALES', rol_responsable: 'GERENCIA', seleccion_manual: '', alcance_tipo: 'PERFIL', alcance_id: 'PP-SV-SS', activo: true }
+  ]);
+  const partialResolution = procedimientosV19ResolverResponsable_(
+    Object.assign({}, responsibilityInput, { reglas_responsables: partialOverride }), 'SV-SS', 'SOLICITAR_CREDENCIALES'
+  );
+  assert(partialResolution.rol === 'GERENCIA' && partialResolution.seleccion_manual === false &&
+    partialResolution.origen_rol === 'PERFIL' && partialResolution.origen_seleccion_manual === 'LEGACY_OPERACION',
+  'una excepción cambia solo el rol y conserva la selección manual heredada');
+  explicitRules[3].activo = false;
+  assert(procedimientosV19ResolverResponsable_(scopedInput, 'SV-SS', 'SOLICITAR_CREDENCIALES').origen === 'PERFIL',
+    'una regla de operación desactivada hereda desde perfil');
+  explicitRules[1].activo = false;
+  assert(procedimientosV19ResolverResponsable_(scopedInput, 'SV-SS', 'SOLICITAR_CREDENCIALES').origen === 'GENERAL',
+    'una regla de perfil desactivada hereda desde general');
+  explicitRules[0].activo = false;
+  assert(procedimientosV19ResolverResponsable_(scopedInput, 'SV-SS', 'SOLICITAR_CREDENCIALES').origen === 'LEGACY_OPERACION',
+    'si toda la configuración explícita está desactivada, conserva fallback legacy');
+  const variableInput = Object.assign({}, responsibilityInput, { reglas_responsables: legacyResponsibilities.concat([
+    { operacion_id: '', accion: 'SOLICITAR_BAJA_EXTERNA', rol_responsable: 'VARIABLE', seleccion_manual: true, alcance_tipo: 'PERFIL', alcance_id: 'PP-MX', activo: true }
+  ]) });
+  const variableResolution = procedimientosV19ResolverResponsable_(variableInput, 'MX-AGS', 'SOLICITAR_BAJA_EXTERNA');
+  assert(variableResolution.rol === 'VARIABLE' && variableResolution.seleccion_manual && variableResolution.origen === 'PERFIL',
+    'conserva responsabilidad variable y selección manual desde perfil');
+  const duplicatedResponsibility = legacyResponsibilities.concat([Object.assign({}, legacyResponsibilities[0])]);
+  let duplicateMessage = '';
+  try { procedimientosV19ValidarResponsabilidades_(duplicatedResponsibility, operations, profiles); } catch (error) { duplicateMessage = error.message; }
+  assert(duplicateMessage.includes('legacy duplicadas'), 'detecta filas de responsable legacy duplicadas');
+  const invalidScope = legacyResponsibilities.concat([{ operacion_id: '', accion: 'ASIGNAR_EQUIPO', rol_responsable: 'IT', seleccion_manual: false, alcance_tipo: 'PERFIL', alcance_id: 'NO-EXISTE', activo: true }]);
+  let invalidReferenceMessage = '';
+  try { procedimientosV19ValidarResponsabilidades_(invalidScope, operations, profiles); } catch (error) { invalidReferenceMessage = error.message; }
+  assert(invalidReferenceMessage.includes('perfil inexistente'), 'rechaza referencias de perfil inexistentes');
+
   assert(procedimientosV19FlagActivo_({ tables: { Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'NO' }] } }) === false &&
     procedimientosV19FlagActivo_({ tables: { Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'SI' }] } }) === true,
   'el flag NO conserva el generador actual y SI activa evaluación para nuevos movimientos');

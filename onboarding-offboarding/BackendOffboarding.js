@@ -296,7 +296,7 @@ function offEsActivoAdicional_(tipo) {
  * ============================================================
  */
 
-function offPreparar_(entrada) {
+function offPreparar_(entrada, responsabilidadCtx) {
 
   if (
     !entrada ||
@@ -766,17 +766,12 @@ function offPreparar_(entrada) {
    * ----------------------------------------------------------
    */
 
-  const reglaBaja =
-    dbBuscar_(
-      'ReglasResponsables',
-      {
-        operacion_id:
-          operacionId,
-
-        accion:
-          'SOLICITAR_BAJA_EXTERNA'
-      }
-    );
+  const flagResponsablesNuevo = !!responsabilidadCtx && procedimientosV19FlagActivo_(responsabilidadCtx);
+  const reglasConfiguradas = flagResponsablesNuevo
+    ? [procedimientosV19ResolverResponsableContexto_(responsabilidadCtx || ctxCrearV18_(), operacionId, 'SOLICITAR_BAJA_EXTERNA').regla]
+    : dbBuscar_('ReglasResponsables', { operacion_id: operacionId, accion: 'SOLICITAR_BAJA_EXTERNA' })
+      .filter(rule => !rule.alcance_tipo && !rule.alcance_id);
+  const reglaBaja = reglasConfiguradas;
 
   if (
     reglaBaja.length !== 1
@@ -1219,7 +1214,8 @@ function offAplicaCondicion_(
 
 function offResolverResponsable_(
   datos,
-  reglaResponsable
+  reglaResponsable,
+  responsabilidadCtx
 ) {
 
   let rol =
@@ -1233,6 +1229,20 @@ function offResolverResponsable_(
     ].includes(rol)
   ) {
 
+    const ctx = responsabilidadCtx || (procedimientosV19FlagActivoLegacy_() ? ctxCrearV18_() : null);
+    if (ctx && procedimientosV19FlagActivo_(ctx)) {
+      const configurado = procedimientosV19ResolverResponsableContexto_(ctx, datos.operacion_id, reglaResponsable);
+      if (configurado.seleccion_manual || configurado.rol === 'VARIABLE') {
+        if (reglaResponsable === 'SOLICITAR_BAJA_EXTERNA' || reglaResponsable === 'CONFIRMAR_BAJA_EXTERNA') {
+          rol = datos.responsable_baja_externa_rol;
+        } else {
+          throw new Error('La tarea requiere selección manual de responsable.');
+        }
+      } else {
+        rol = configurado.rol;
+      }
+    } else {
+
     const reglas =
       dbBuscar_(
         'ReglasResponsables',
@@ -1243,7 +1253,7 @@ function offResolverResponsable_(
           accion:
             reglaResponsable
         }
-      );
+      ).filter(rule => !rule.alcance_tipo && !rule.alcance_id);
 
     if (
       reglas.length !== 1
@@ -1288,6 +1298,8 @@ function offResolverResponsable_(
 
       rol =
         regla.rol_responsable;
+
+    }
 
     }
 
@@ -1338,10 +1350,11 @@ function offResolverResponsable_(
 
 function offGenerarTareas_(
   datos,
-  contexto
+  contexto,
+  responsabilidadCtx
 ) {
 
-  const calendarioCtx = ctxCrearV18_();
+  const calendarioCtx = responsabilidadCtx || ctxCrearV18_();
 
   const plantillas =
     dbBuscar_(
@@ -1397,7 +1410,7 @@ function offGenerarTareas_(
     );
 
   let procedimiento = null;
-  if (procedimientosV19FlagActivoLegacy_()) {
+  if (procedimientosV19FlagActivo_(calendarioCtx)) {
     const procedimientoCtx = calendarioCtx;
     procedimiento = procedimientosV19EvaluarContexto_(
       procedimientoCtx,
@@ -1435,7 +1448,8 @@ function offGenerarTareas_(
         const responsable =
           offResolverResponsable_(
             datos,
-            p.regla_responsable
+            p.regla_responsable,
+            calendarioCtx
           );
 
         return {
@@ -1523,9 +1537,12 @@ function apiPrevisualizarOffboarding(
   entrada
 ) {
 
+  const responsabilidadCtx = procedimientosV19FlagActivoLegacy_() ? ctxCrearV18_() : null;
+
   const datos =
     offPreparar_(
-      entrada
+      entrada,
+      responsabilidadCtx
     );
 
   const contexto =
@@ -1536,7 +1553,8 @@ function apiPrevisualizarOffboarding(
   const tareas =
     offGenerarTareas_(
       datos,
-      contexto
+      contexto,
+      responsabilidadCtx
     );
 
   const hoy =
@@ -1629,10 +1647,12 @@ function apiCrearOffboarding(
   entrada
 ) {
 
+  const responsabilidadCtx = procedimientosV19FlagActivoLegacy_() ? ctxCrearV18_() : null;
+
   const datos =
     perfV18Fase_(
       'offboarding.validacion_autorizacion',
-      () => offPreparar_(entrada),
+      () => offPreparar_(entrada, responsabilidadCtx),
       'authMs'
     );
 
@@ -1645,7 +1665,7 @@ function apiCrearOffboarding(
   const tareas =
     perfV18Fase_(
       'offboarding.generacion_tareas',
-      () => offGenerarTareas_(datos, contexto)
+      () => offGenerarTareas_(datos, contexto, responsabilidadCtx)
     );
 
   if (

@@ -567,15 +567,15 @@ function webBootstrapRespuestaV18_(ctx, perfil) {
 
   });
 
-  const reglasVariables = ctxLeerTablaV18_(ctx, 'ReglasResponsables')
-    .filter(r =>
-      r.accion === 'SOLICITAR_BAJA_EXTERNA' &&
-      (
-        r.seleccion_manual === true ||
-        r.rol_responsable === 'VARIABLE'
-      )
-    )
-    .map(r => r.operacion_id);
+  const reglasVariables = procedimientosV19FlagActivo_(ctx)
+    ? operaciones.filter(op => {
+        const regla = procedimientosV19ResolverResponsableContexto_(ctx, op.operacion_id, 'SOLICITAR_BAJA_EXTERNA');
+        return regla.seleccion_manual || regla.rol === 'VARIABLE';
+      }).map(op => op.operacion_id)
+    : ctxLeerTablaV18_(ctx, 'ReglasResponsables')
+      .filter(r => !r.alcance_tipo && !r.alcance_id && r.accion === 'SOLICITAR_BAJA_EXTERNA' &&
+        (r.seleccion_manual === true || r.rol_responsable === 'VARIABLE'))
+      .map(r => r.operacion_id);
 
   const puedeCrear = operaciones.some(op =>
     authTienePermisoContextoV18_(perfil, 'RRHH', op.operacion_id, ctx) ||

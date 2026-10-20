@@ -163,7 +163,10 @@ const DB = {
     'operacion_id',
     'accion',
     'rol_responsable',
-    'seleccion_manual'
+    'seleccion_manual',
+    'alcance_tipo',
+    'alcance_id',
+    'activo'
   ],
 
   ReglasHitos: [
@@ -418,6 +421,11 @@ function verificarDestino_(ss) {
       return;
     }
 
+    if (nombre === 'ReglasResponsables' && JSON.stringify(actuales) === JSON.stringify(INSTALADOR_REGLAS_RESPONSABLES_LEGACY_V19_)) {
+      migraciones.push(() => instaladorAnexarColumnasV19_(sh, nombre, INSTALADOR_REGLAS_RESPONSABLES_LEGACY_V19_, columnas));
+      return;
+    }
+
     if (nombre === 'Movimientos' && [
       INSTALADOR_MOVIMIENTOS_V19_E_,
       INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_,
@@ -491,6 +499,7 @@ const INSTALADOR_SCHEMAS_V19_E_ = Object.freeze({
 });
 
 const INSTALADOR_OPERACIONES_V19_D_ = ['operacion_id','pais','nombre','zona_horaria','activa'];
+const INSTALADOR_REGLAS_RESPONSABLES_LEGACY_V19_ = ['operacion_id','accion','rol_responsable','seleccion_manual'];
 const INSTALADOR_MOVIMIENTOS_V19_E_ = INSTALADOR_SCHEMAS_V19_E_.Movimientos;
 const INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_ = INSTALADOR_MOVIMIENTOS_V19_E_.concat(['estado_incorporacion','fecha_incorporacion_real','incorporacion_confirmada_por','incorporacion_confirmada_at','motivo_cancelacion','detalle_cancelacion','cancelacion_solicitada_por','cancelacion_solicitada_at']);
 const INSTALADOR_MOVIMIENTOS_PROCESO_PARCIAL_V19_ = INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_.concat(['perfil_proceso_id']);
@@ -1023,42 +1032,48 @@ function cargarResponsables_(ss) {
       op,
       'SOLICITAR_CREDENCIALES',
       responsableIngreso,
-      false
+      false,
+      '', '', ''
     ]);
 
     filas.push([
       op,
       'CONFIRMAR_CREDENCIALES',
       responsableIngreso,
-      false
+      false,
+      '', '', ''
     ]);
 
     filas.push([
       op,
       'ASIGNAR_EQUIPO',
       responsableEquipo,
-      false
+      false,
+      '', '', ''
     ]);
 
     filas.push([
       op,
       'SOLICITAR_BAJA_EXTERNA',
       responsableBaja,
-      seleccionManual
+      seleccionManual,
+      '', '', ''
     ]);
 
     filas.push([
       op,
       'CONFIRMAR_BAJA_EXTERNA',
       responsableBaja,
-      seleccionManual
+      seleccionManual,
+      '', '', ''
     ]);
 
     filas.push([
       op,
       'CONFIRMAR_DEVOLUCION',
       'GERENCIA',
-      false
+      false,
+      '', '', ''
     ]);
 
   });
@@ -1957,6 +1972,10 @@ function aplicarValidaciones_(ss) {
   lista('AjustesPlantillas', 'alcance_tipo', ['GENERAL', 'PERFIL', 'OPERACION']);
   lista('AjustesPlantillas', 'tipo_movimiento', ['ONBOARDING', 'OFFBOARDING']);
   lista('AjustesPlantillas', 'accion', ['AGREGAR', 'MODIFICAR', 'EXCLUIR']);
+  lista('ReglasResponsables', 'alcance_tipo', ['GENERAL', 'PERFIL', 'OPERACION']);
+  lista('ReglasResponsables', 'rol_responsable', ['RRHH', 'IT', 'GERENCIA', 'VARIABLE']);
+  booleano('ReglasResponsables', 'seleccion_manual');
+  booleano('ReglasResponsables', 'activo');
   const profileSheet = ss.getSheetByName('PerfilesProceso');
   if (profileSheet && profileSheet.getMaxRows() > 1) {
     const profileIds = profileSheet.getRange(2, 1, profileSheet.getMaxRows() - 1, 1);

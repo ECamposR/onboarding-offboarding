@@ -40,7 +40,15 @@ El evaluador valida tipos, campos permitidos, referencias de operación/perfil/s
 
 ## Responsabilidades y snapshots
 
-Las filas actuales de `ReglasResponsables` siguen resolviendo las acciones por operación. Un ajuste por perfil u operación puede sustituir `regla_responsable` en una tarea concreta; después se resuelve con las reglas existentes de la operación. La matriz de roles, las autorizaciones y los responsables asignados al movimiento no cambian.
+Las responsabilidades por acción se resuelven en `ReglasResponsables`. Un ajuste de plantilla por perfil u operación puede sustituir `regla_responsable` en una tarea concreta; luego se resuelve la regla configurada para esa acción. La matriz de permisos del usuario y los responsables ya asignados a movimientos existentes no cambian.
+
+### Responsabilidades configurables
+
+`ReglasResponsables` conserva sus cuatro columnas originales y añade `alcance_tipo`, `alcance_id` y `activo`. Las filas antiguas con alcance vacío se reconocen como reglas legacy por operación y conservan su rol y `seleccion_manual`. Las filas nuevas declaran alcance `GENERAL`, `PERFIL` u `OPERACION`; su resolución sigue `OPERACION > PERFIL > GENERAL` y fusiona los atributos definidos en cada nivel. En una fila explícita, un atributo vacío hereda su valor del nivel inferior; `activo=FALSE` desactiva toda esa regla y deja continuar la herencia. Las reglas legacy sirven como valor base de compatibilidad y nunca alteran permisos del usuario. El diagnóstico identifica por separado el origen del rol y de la selección manual.
+
+La fase no convierte automáticamente las 42 filas existentes. `previsualizarNormalizacionResponsablesV19()` propone filas explícitas sin escrituras. Agrupa bajo perfil solo cuando todas las operaciones del perfil tienen la misma combinación rol/selección manual; cuando difieren, propone una fila por operación. Para las seis reglas por perfil actualmente la propuesta pura resulta en 24 filas: seis para San Salvador, seis para Santa Ana/San Miguel, cuatro reglas mexicanas comunes y las ocho filas de las dos acciones mexicanas que tienen grupos 2/2 sin un valor base aprobado. No se infiere un valor por mayoría en ese empate. La propuesta conserva las 42 filas y es idempotente por clave de alcance/acción. No se debe habilitar el flag nuevo hasta revisar esta propuesta y agregar las filas resultantes con autorización administrativa. Las únicas acciones configurables en esta fase son las seis acciones históricas; no se inventan reglas para los hitos futuros.
+
+`diagnosticarResponsabilidadesV19()` es un diagnóstico administrativo de solo lectura que resume el flag, número de reglas, rol efectivo y procedencia por operación/acción, además de errores de validación.
 
 El snapshot registra el perfil, los ajustes aplicados, tareas efectivas y reglas declarativas de hitos, sin datos personales. Las filas de `Tareas` conservan además la descripción, responsabilidad, fecha y obligatoriedad ya materializadas. Cambios futuros en Sheets no alteran esos movimientos.
 

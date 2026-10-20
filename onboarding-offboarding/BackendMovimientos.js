@@ -621,14 +621,22 @@ function movResolverResponsable_(
     ].includes(rol)
   ) {
 
+    if (ctx && procedimientosV19FlagActivo_(ctx)) {
+      const configurado = procedimientosV19ResolverResponsableContexto_(ctx, datos.operacion_id, reglaResponsable);
+      if (configurado.seleccion_manual || configurado.rol === 'VARIABLE') {
+        throw new Error('La responsabilidad requiere selección manual.');
+      }
+      rol = configurado.rol;
+    } else {
+
     const reglas = ctx
       ? ctxFilasPorIndiceV18_(ctx, 'ReglasResponsables', 'operacion_id', datos.operacion_id)
           .map(registro => registro.data)
-          .filter(regla => regla.accion === reglaResponsable)
+          .filter(regla => !regla.alcance_tipo && !regla.alcance_id && regla.accion === reglaResponsable)
       : dbBuscar_('ReglasResponsables', {
           operacion_id: datos.operacion_id,
           accion: reglaResponsable
-        });
+        }).filter(regla => !regla.alcance_tipo && !regla.alcance_id);
 
     if (
       reglas.length !== 1
@@ -658,6 +666,8 @@ function movResolverResponsable_(
 
     rol =
       regla.rol_responsable;
+
+    }
 
   }
 
@@ -854,7 +864,7 @@ function movGenerarTareas_(datos, ctx) {
           movResolverResponsable_(
             datos,
             p.regla_responsable,
-            ctx
+            calendarioCtx
           );
 
         const fechaLimite =

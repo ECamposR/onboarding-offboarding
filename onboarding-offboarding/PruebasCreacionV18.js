@@ -28,6 +28,64 @@ function pruebaCreacionOnboardingV18Pura() {
   onboardingAfirmarV18_(configurableTasks[0].descripcion === 'Tarea configurada solo para nuevas altas' &&
     configurableTasks.procedimiento_snapshot_json.includes('AJ-OP-ON1') && configurableTasks.perfil_proceso_id === 'PP-SV-SS',
   'modelo activo aplica ajuste de operación solo al generar tareas nuevas y conserva el snapshot');
+
+  const responsibilityBase = {
+    operacion_id: 'OP-1', pais: 'SV', departamento_id: 'TECNICOS', puesto_id: 'SOPORTE', perfil: 'TECNICO',
+    rrhh_email: 'rrhh@example.test', it_email: 'it@example.test', jefatura_email: 'gerencia@example.test',
+    fecha_ingreso: '2026-11-02', fecha_ingreso_iso: '2026-11-02', condiciones: {}
+  };
+  const responsibilityRows = [
+    { operacion_id: 'OP-1', accion: 'SOLICITAR_CREDENCIALES', rol_responsable: 'IT', seleccion_manual: false },
+    { operacion_id: '', accion: 'SOLICITAR_CREDENCIALES', rol_responsable: 'GERENCIA', seleccion_manual: false, alcance_tipo: 'PERFIL', alcance_id: 'PP-SV-SS', activo: true }
+  ];
+  const responsibilityTemplate = [onboardingPlantillaV18_('ON-001', 'SOLICITAR_CREDENCIALES')];
+  const responsibilityFixture = onboardingFixtureTablasV18_({
+    Operaciones: [{ operacion_id: 'OP-1', pais: 'SV', nombre: 'El Salvador', zona_horaria: 'America/El_Salvador', activa: true, perfil_proceso_id: 'PP-SV-SS' }],
+    PerfilesProceso: [{ perfil_proceso_id: 'PP-SV-SS', codigo: 'PP-SV-SS', nombre: 'San Salvador', descripcion: '', activo: true }],
+    Plantillas: responsibilityTemplate,
+    ReglasResponsables: responsibilityRows,
+    Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'SI', descripcion: 'Prueba aislada' }]
+  });
+  const responsibilityCtx = webTestContextoV18_(responsibilityFixture, true);
+  onboardingAfirmarV18_(procedimientosV19FlagActivo_(responsibilityCtx) === true &&
+    procedimientosV19ResolverResponsableContexto_(responsibilityCtx, 'OP-1', 'SOLICITAR_CREDENCIALES').rol === 'GERENCIA',
+  'contexto nuevo carga el flag y la regla de perfil');
+  const profileResolvedTasks = movGenerarTareas_(responsibilityBase, responsibilityCtx);
+  onboardingAfirmarV18_(profileResolvedTasks[0].responsable_rol === 'GERENCIA' && profileResolvedTasks[0].responsable_email === 'gerencia@example.test',
+    'al activar el modelo, una regla de perfil se integra a la generación real de tareas y prevalece sobre legado (' + profileResolvedTasks[0].responsable_rol + ')');
+  responsibilityRows.push({ operacion_id: 'OP-1', accion: 'SOLICITAR_CREDENCIALES', rol_responsable: 'RRHH', seleccion_manual: false, alcance_tipo: 'OPERACION', alcance_id: 'OP-1', activo: true });
+  const operationFixture = onboardingFixtureTablasV18_({
+    Operaciones: [{ operacion_id: 'OP-1', pais: 'SV', nombre: 'El Salvador', zona_horaria: 'America/El_Salvador', activa: true, perfil_proceso_id: 'PP-SV-SS' }],
+    PerfilesProceso: [{ perfil_proceso_id: 'PP-SV-SS', codigo: 'PP-SV-SS', nombre: 'San Salvador', descripcion: '', activo: true }],
+    Plantillas: responsibilityTemplate, ReglasResponsables: responsibilityRows,
+    Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'SI', descripcion: 'Prueba aislada' }]
+  });
+  const operationResolved = movGenerarTareas_(responsibilityBase, webTestContextoV18_(operationFixture, true));
+  onboardingAfirmarV18_(operationResolved[0].responsable_rol === 'RRHH', 'la regla de operación reemplaza solamente la resolución heredada para ese ámbito');
+  const legacyFixture = onboardingFixtureTablasV18_({
+    Operaciones: [{ operacion_id: 'OP-1', pais: 'SV', nombre: 'El Salvador', zona_horaria: 'America/El_Salvador', activa: true, perfil_proceso_id: 'PP-SV-SS' }],
+    PerfilesProceso: [{ perfil_proceso_id: 'PP-SV-SS', codigo: 'PP-SV-SS', nombre: 'San Salvador', descripcion: '', activo: true }],
+    Plantillas: responsibilityTemplate, ReglasResponsables: responsibilityRows,
+    Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'NO', descripcion: 'Prueba aislada' }]
+  });
+  const legacyResolved = movGenerarTareas_(responsibilityBase, webTestContextoV18_(legacyFixture, true));
+  onboardingAfirmarV18_(legacyResolved[0].responsable_rol === 'IT', 'con el flag NO se conserva exactamente el responsable legacy');
+
+  const offboardingResponsibilityCtx = webTestContextoV18_({
+    Operaciones: [DB.Operaciones, webTestRegistroV18_('Operaciones', { operacion_id: 'OP-1', pais: 'SV', nombre: 'El Salvador', zona_horaria: 'America/El_Salvador', activa: true, perfil_proceso_id: 'PP-SV-SS' })],
+    PerfilesProceso: [DB.PerfilesProceso, webTestRegistroV18_('PerfilesProceso', { perfil_proceso_id: 'PP-SV-SS', codigo: 'PP-SV-SS', nombre: 'San Salvador', activo: true })],
+    ReglasResponsables: [DB.ReglasResponsables,
+      webTestRegistroV18_('ReglasResponsables', { operacion_id: 'OP-1', accion: 'SOLICITAR_BAJA_EXTERNA', rol_responsable: 'RRHH', seleccion_manual: false }),
+      webTestRegistroV18_('ReglasResponsables', { accion: 'SOLICITAR_BAJA_EXTERNA', rol_responsable: 'GERENCIA', seleccion_manual: false, alcance_tipo: 'PERFIL', alcance_id: 'PP-SV-SS', activo: true })],
+    Configuracion: [DB.Configuracion, webTestRegistroV18_('Configuracion', { clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'SI' })]
+  }, true);
+  const offboardingResponsibility = offResolverResponsable_({
+    operacion_id: 'OP-1', rrhh_email: 'rrhh@example.test', it_email: 'it@example.test',
+    jefatura_email: 'gerencia@example.test', responsable_baja_externa_rol: 'RRHH'
+  }, 'SOLICITAR_BAJA_EXTERNA', offboardingResponsibilityCtx);
+  onboardingAfirmarV18_(offboardingResponsibility.rol === 'GERENCIA' && offboardingResponsibility.email === 'gerencia@example.test',
+    'el resolutor de tareas de offboarding respeta la regla de perfil y conserva la asignación de responsables');
+
   onboardingAfirmarV18_(movSiguienteCodigo_('ONBOARDING', new Date('2026-10-01T12:00:00Z'), ctx) === 'ONB-2026-0008', 'correlativo usa el mayor del año desde snapshot');
 
   const personaNueva = {
@@ -181,11 +239,15 @@ function onboardingFixtureTablasV18_(overrides) {
     Personas: [],
     Movimientos: [{ movimiento_id: 'M-PREV', codigo: 'ONB-2026-0007', tipo: 'ONBOARDING', estado: 'COMPLETADO' }],
     Tareas: [],
+    PerfilesProceso: [],
+    AjustesPlantillas: [],
+    ReglasHitos: [],
+    Sistemas: [],
     Plantillas: [
       onboardingPlantillaV18_('ON-001', 'RRHH'),
-      { ...onboardingPlantillaV18_('ON-002', 'ASIGNAR_IT'), condicion: 'EQUIPO_ASIGNADO', dependencia_codigo: 'ON-001' }
+      { ...onboardingPlantillaV18_('ON-002', 'ASIGNAR_EQUIPO'), condicion: 'EQUIPO_ASIGNADO', dependencia_codigo: 'ON-001' }
     ],
-    ReglasResponsables: [{ operacion_id: 'OP-1', accion: 'ASIGNAR_IT', rol_responsable: 'IT', seleccion_manual: false }],
+    ReglasResponsables: [{ operacion_id: 'OP-1', accion: 'ASIGNAR_EQUIPO', rol_responsable: 'IT', seleccion_manual: false }],
     Accesos: [],
     Activos: [],
     Auditoria: [],
