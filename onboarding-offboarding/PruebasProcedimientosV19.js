@@ -103,6 +103,14 @@ function pruebaProcedimientosV19Pura() {
   const auditBeforeNormalization = JSON.stringify(legacyResponsibilities);
   assert(procedimientosV19ValidarResponsabilidades_(legacyResponsibilities, operations, profiles).legacy === 42,
     'valida las 42 reglas actuales como filas legacy sin reescribirlas');
+  [false, '', null].forEach(activeValue => {
+    const legacyWithNewColumnValue = legacyResponsibilities.map(row => Object.assign({}, row, { activo: activeValue }));
+    assert(procedimientosV19ValidarResponsabilidades_(legacyWithNewColumnValue, operations, profiles).legacy === 42,
+      'la fila legacy sigue válida aunque activo sea ' + String(activeValue));
+    const result = procedimientosV19ResolverResponsable_(Object.assign({}, responsibilityInput,
+      { reglas_responsables: legacyWithNewColumnValue }), 'SV-SS', 'SOLICITAR_CREDENCIALES');
+    assert(result.rol === 'RRHH', 'activo no desactiva una responsabilidad legacy (' + String(activeValue) + ')');
+  });
   operations.forEach(operation => PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.forEach((action, index) => {
     const effective = procedimientosV19ResolverResponsable_(responsibilityInput, operation.operacion_id, action);
     assert(effective.rol === currentAssignments[operation.operacion_id][index], 'conserva la responsabilidad de ' + operation.operacion_id + ' / ' + action);
@@ -115,6 +123,9 @@ function pruebaProcedimientosV19Pura() {
   const normalizedInput = Object.assign({}, responsibilityInput, { reglas_responsables: legacyResponsibilities.concat(normalization.filas_propuestas) });
   assert(procedimientosV19PlanificarNormalizacionResponsables_(normalizedInput).cantidad_propuesta === 0,
     'la propuesta es idempotente cuando sus filas ya existen');
+  const equivalence = procedimientosV19ComprobarEquivalenciaNormalizacion_(responsibilityInput, normalization.filas_propuestas);
+  assert(equivalence.errores.length === 0 && equivalence.responsabilidades_comprobadas === 42,
+    'verifica la equivalencia completa de las 42 responsabilidades antes de escribir');
 
   const explicitRules = [
     { operacion_id: '', accion: 'SOLICITAR_CREDENCIALES', rol_responsable: 'RRHH', seleccion_manual: false, alcance_tipo: 'GENERAL', alcance_id: '', activo: true },
@@ -160,9 +171,132 @@ function pruebaProcedimientosV19Pura() {
   try { procedimientosV19ValidarResponsabilidades_(invalidScope, operations, profiles); } catch (error) { invalidReferenceMessage = error.message; }
   assert(invalidReferenceMessage.includes('perfil inexistente'), 'rechaza referencias de perfil inexistentes');
 
+  // Ejercita la función pública de normalización con un Spreadsheet falso que
+  // persiste exactamente las siete columnas y permite simular escrituras parciales.
+  const makeAdminSpreadsheet = (ruleRows, flagValue) => {
+    const data = Object.create(null);
+    const makeRows = (columns, rows) => [columns].concat(rows.map(row => columns.map(column => row[column] == null ? '' : row[column])));
+    data.Configuracion = makeRows(DB.Configuracion, [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: flagValue || 'NO', descripcion: 'test' }]);
+    data.Operaciones = makeRows(DB.Operaciones, operations.map(row => Object.assign({ nombre: row.operacion_id, activo: true }, row)));
+    data.PerfilesProceso = makeRows(DB.PerfilesProceso, profiles.map(row => Object.assign({ descripcion: '', activo: true }, row)));
+    data.ReglasResponsables = makeRows(DB.ReglasResponsables, ruleRows);
+    const sheets = Object.create(null);
+    Object.keys(data).forEach(name => {
+      const values = data[name];
+      sheets[name] = {
+        getLastRow: () => values.length,
+        getMaxRows: () => Math.max(values.length, 100),
+        getMaxColumns: () => values[0].length,
+        getRange: (row, column, height, width) => ({
+          getValues: () => Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) =>
+            values[row - 1 + r] && values[row - 1 + r][column - 1 + c] !== undefined ? values[row - 1 + r][column - 1 + c] : '')),
+          setValues: matrix => {
+            for (let r = 0; r < matrix.length; r++) {
+              const targetRow = row - 1 + r;
+              if (!values[targetRow]) values[targetRow] = Array(values[0].length).fill('');
+              for (let c = 0; c < matrix[r].length; c++) values[targetRow][column - 1 + c] = matrix[r][c];
+              if (sheets[name].failAfterRows != null && r + 1 >= sheets[name].failAfterRows) {
+                sheets[name].failAfterRows = null;
+                throw new Error('simulated partial write');
+              }
+            }
+          }
+        })
+      };
+    });
+    return {
+      getSheetByName: name => sheets[name] || null,
+      sheets,
+      rows: name => data[name]
+    };
+  };
+  const originalSpreadsheet = SpreadsheetApp.activeSpreadsheet;
+  const originalAuth = authExigirAdminGlobal_;
+  const originalLockFactory = LockService.getScriptLock;
+  let lockAcquisitions = 0;
+  try {
+    authExigirAdminGlobal_ = () => ({ ok: true });
+    LockService.getScriptLock = () => ({ tryLock: () => { lockAcquisitions++; return true; }, releaseLock: () => {} });
+    const adminDb = makeAdminSpreadsheet(legacyResponsibilities.map(row => Object.assign({}, row, { activo: false })), 'NO');
+    const legacySheetRowsBefore = JSON.stringify(adminDb.rows('ReglasResponsables').slice(1, 43));
+    SpreadsheetApp.activeSpreadsheet = adminDb;
+    const adminResult = aplicarNormalizacionResponsablesV19();
+    assert(adminResult.filas_agregadas === 24 && adminResult.reglas_legacy_conservadas === 42 && adminResult.responsabilidades_equivalentes === 42,
+      'la función administrativa agrega las 24 reglas y conserva las 42 responsabilidades');
+    const rowCountAfterFirstRun = adminDb.rows('ReglasResponsables').length;
+    const secondRun = aplicarNormalizacionResponsablesV19();
+    assert(secondRun.filas_agregadas === 0 && secondRun.escrituras === 0 && adminDb.rows('ReglasResponsables').length === rowCountAfterFirstRun,
+      'la segunda normalización es idempotente y no escribe');
+    assert(JSON.stringify(adminDb.rows('ReglasResponsables').slice(1, 43)) === legacySheetRowsBefore,
+      'las filas legacy originales permanecen byte por byte iguales');
+    assert(lockAcquisitions === 2, 'cada intento administrativo mantiene su propio lock');
+
+    const partialDb = makeAdminSpreadsheet(legacyResponsibilities, 'NO');
+    partialDb.sheets.ReglasResponsables.failAfterRows = 9;
+    SpreadsheetApp.activeSpreadsheet = partialDb;
+    let partialError = '';
+    try { aplicarNormalizacionResponsablesV19(); } catch (error) { partialError = error.message || ''; }
+    assert(partialError.includes('simulated partial write') && partialDb.rows('ReglasResponsables').length === 52,
+      'una interrupción parcial se hace visible y deja las filas ya escritas para recuperación segura');
+    const recovered = aplicarNormalizacionResponsablesV19();
+    assert(recovered.filas_agregadas === 15 && recovered.reglas_legacy_conservadas === 42 && recovered.responsabilidades_equivalentes === 42,
+      'el reintento reconoce las nueve filas persistidas y agrega únicamente las faltantes');
+
+    const conflictDb = makeAdminSpreadsheet(legacyResponsibilities.concat([Object.assign({}, normalization.filas_propuestas[0], { rol_responsable: 'IT' })]), 'NO');
+    SpreadsheetApp.activeSpreadsheet = conflictDb;
+    const beforeConflict = conflictDb.rows('ReglasResponsables').length;
+    let conflictError = '';
+    try { aplicarNormalizacionResponsablesV19(); } catch (error) { conflictError = error.message || ''; }
+    assert(conflictError.includes('contradice') && conflictDb.rows('ReglasResponsables').length === beforeConflict,
+      'un conflicto explícito aborta sin modificar datos');
+
+    const enabledDb = makeAdminSpreadsheet(legacyResponsibilities, 'SI');
+    SpreadsheetApp.activeSpreadsheet = enabledDb;
+    let enabledError = '';
+    try { aplicarNormalizacionResponsablesV19(); } catch (error) { enabledError = error.message || ''; }
+    assert(enabledError.includes('requiere PROCEDIMIENTOS_V19_ACTIVO=NO') && enabledDb.rows('ReglasResponsables').length === 43,
+      'la normalización se bloquea si el motor ya está activo');
+
+    const diagnosticDb = makeAdminSpreadsheet(legacyResponsibilities.map(row => Object.assign({}, row, { activo: false })), 'NO');
+    SpreadsheetApp.activeSpreadsheet = diagnosticDb;
+    const diagnostic = diagnosticarResponsabilidadesV19();
+    assert(diagnostic.reglas_legacy === 42 && diagnostic.reglas_explicitas === 0 && diagnostic.responsables_efectivos.length === 42 &&
+      diagnostic.errores.length === 0 && diagnostic.advertencias.some(value => value.includes('normalización administrativa está pendiente')),
+      'el diagnóstico reconoce el fallback legacy sin errores espurios y advierte la normalización pendiente');
+
+    SpreadsheetApp.activeSpreadsheet = makeAdminSpreadsheet(legacyResponsibilities, 'NO');
+    authExigirAdminGlobal_ = () => { throw new Error('sin ADMIN global'); };
+    const lockCountBeforeUnauthorized = lockAcquisitions;
+    let authError = '';
+    try { aplicarNormalizacionResponsablesV19(); } catch (error) { authError = error.message || ''; }
+    assert(authError.includes('sin ADMIN global') && lockAcquisitions === lockCountBeforeUnauthorized,
+      'rechaza un usuario no autorizado antes de adquirir el lock');
+
+    authExigirAdminGlobal_ = () => ({ ok: true });
+    LockService.getScriptLock = () => ({ tryLock: () => false, releaseLock: () => {} });
+    let lockError = '';
+    try { aplicarNormalizacionResponsablesV19(); } catch (error) { lockError = error.message || ''; }
+    assert(lockError.includes('No se pudo adquirir el lock') && diagnosticDb.rows('ReglasResponsables').length === 43,
+      'un lock no disponible impide escribir');
+  } finally {
+    SpreadsheetApp.activeSpreadsheet = originalSpreadsheet;
+    authExigirAdminGlobal_ = originalAuth;
+    LockService.getScriptLock = originalLockFactory;
+  }
+
   assert(procedimientosV19FlagActivo_({ tables: { Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'NO' }] } }) === false &&
     procedimientosV19FlagActivo_({ tables: { Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'SI' }] } }) === true,
   'el flag NO conserva el generador actual y SI activa evaluación para nuevos movimientos');
+  const originalDbBuscar = dbBuscar_;
+  try {
+    dbBuscar_ = (table, filter) => table === 'Configuracion'
+      ? [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'NO' }]
+      : [{ operacion_id: 'SV-SS', accion: filter.accion, rol_responsable: 'RRHH', seleccion_manual: false, alcance_tipo: '', alcance_id: '', activo: false }];
+    const legacyAssignment = { operacion_id: 'SV-SS', rrhh_email: 'rrhh@example.invalid', it_email: 'it@example.invalid', jefatura_email: 'gerencia@example.invalid' };
+    assert(movResolverResponsable_(legacyAssignment, 'SOLICITAR_CREDENCIALES', null).rol === 'RRHH' &&
+      offResolverResponsable_(legacyAssignment, 'CONFIRMAR_CREDENCIALES', null).rol === 'RRHH',
+      'con el flag NO, onboarding y offboarding conservan el fallback legacy aunque activo esté desmarcado');
+  } finally { dbBuscar_ = originalDbBuscar; }
   let flagInvalido = '';
   try { procedimientosV19FlagActivo_({ tables: { Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'TRUE' }] } }); } catch (error) { flagInvalido = error.message; }
   assert(flagInvalido.includes('debe ser SI o NO'), 'valor de flag desconocido aborta en vez de activar o degradar silenciosamente');

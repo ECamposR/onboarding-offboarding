@@ -357,7 +357,7 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
     const role = String(row.rol_responsable || '').trim().toUpperCase();
     const scope = String(row.alcance_tipo || '').trim().toUpperCase();
     const scopeId = String(row.alcance_id || '').trim();
-    const legacy = !scope && !scopeId;
+    const legacy = procedimientosV19EsLegacyResponsabilidad_(row);
     if (!PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.includes(action)) {
       throw new Error('ReglasResponsables contiene una acción no admitida: ' + (action || '(vacía)') + '.');
     }
@@ -372,9 +372,8 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
         throw new Error('La selección manual solo está admitida para acciones de baja externa.');
       }
       if (!operationIds.has(operationId)) throw new Error('Regla legacy refiere una operación inexistente: ' + operationId + '.');
-      if (row.activo !== '' && row.activo != null && typeof row.activo !== 'boolean') {
-        throw new Error('Regla legacy tiene un valor activo inválido para ' + action + '.');
-      }
+      // El campo activo se agregó al modelo explícito. En una fila legacy,
+      // cuyo alcance sigue vacío, no tiene semántica y no invalida la regla.
       const key = 'LEGACY|' + operationId + '|' + action;
       if (keys.has(key)) throw new Error('ReglasResponsables contiene reglas legacy duplicadas para ' + operationId + ' / ' + action + '.');
       keys.add(key);
@@ -404,8 +403,12 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
     if (keys.has(key)) throw new Error('ReglasResponsables contiene reglas duplicadas para el mismo alcance y acción: ' + key + '.');
     keys.add(key);
   });
-  return { reglas: (rows || []).length, legacy: (rows || []).filter(row => !row.alcance_tipo && !row.alcance_id).length,
-    explicitas: (rows || []).filter(row => row.alcance_tipo || row.alcance_id).length };
+  return { reglas: (rows || []).length, legacy: (rows || []).filter(procedimientosV19EsLegacyResponsabilidad_).length,
+    explicitas: (rows || []).filter(row => !procedimientosV19EsLegacyResponsabilidad_(row)).length };
+}
+
+function procedimientosV19EsLegacyResponsabilidad_(row) {
+  return !String(row && row.alcance_tipo || '').trim() && !String(row && row.alcance_id || '').trim();
 }
 
 /** Resuelve por atributo: las filas explícitas se fusionan GENERAL < PERFIL < OPERACION. */
@@ -417,8 +420,8 @@ function procedimientosV19ResolverResponsable_(input, operationId, action) {
   }
   const validation = procedimientosV19ValidarResponsabilidades_(input.reglas_responsables || [], input.operaciones || [], input.perfiles || []);
   const legacy = (input.reglas_responsables || []).find(row =>
-    !row.alcance_tipo && !row.alcance_id && String(row.operacion_id) === String(operationId) &&
-    String(row.accion || '').trim().toUpperCase() === String(action).trim().toUpperCase() && row.activo !== false
+    procedimientosV19EsLegacyResponsabilidad_(row) && String(row.operacion_id) === String(operationId) &&
+    String(row.accion || '').trim().toUpperCase() === String(action).trim().toUpperCase()
   );
   let role = legacy ? String(legacy.rol_responsable).trim().toUpperCase() : '';
   let manual = legacy ? legacy.seleccion_manual === true : null;
@@ -472,15 +475,16 @@ function procedimientosV19PlanificarNormalizacionResponsables_(input) {
   const rows = input.reglas_responsables || [];
   procedimientosV19ValidarResponsabilidades_(rows, operations, profiles);
   const byKey = new Map();
-  rows.filter(row => !row.alcance_tipo && !row.alcance_id).forEach(row => {
+  rows.filter(procedimientosV19EsLegacyResponsabilidad_).forEach(row => {
     byKey.set(String(row.operacion_id) + '|' + String(row.accion), row);
   });
   const explicit = new Map();
-  rows.filter(row => row.alcance_tipo || row.alcance_id).forEach(row => {
-    explicit.set(String(row.alcance_tipo).toUpperCase() + '|' + String(row.alcance_id || '') + '|' + String(row.accion), row);
+  rows.filter(row => !procedimientosV19EsLegacyResponsabilidad_(row)).forEach(row => {
+    explicit.set(String(row.alcance_tipo).trim().toUpperCase() + '|' + String(row.alcance_id || '').trim() + '|' + String(row.accion).trim().toUpperCase(), row);
   });
   const proposed = [];
   const errors = [];
+  let targetCount = 0;
   const profileIds = Array.from(new Set(operations.map(op => String(op.perfil_proceso_id || '')).filter(Boolean)));
   profileIds.forEach(profileId => {
     const members = operations.filter(op => String(op.perfil_proceso_id || '') === profileId);
@@ -500,6 +504,7 @@ function procedimientosV19PlanificarNormalizacionResponsables_(input) {
         ? [{ scope: 'PERFIL', id: profileId, operationId: '', rule: memberRules[0].rule }]
         : memberRules.map(item => ({ scope: 'OPERACION', id: item.op.operacion_id, operationId: item.op.operacion_id, rule: item.rule }));
       targets.forEach(target => {
+        targetCount++;
         const key = target.scope + '|' + target.id + '|' + action;
         const current = explicit.get(key);
         if (current) {
@@ -522,8 +527,9 @@ function procedimientosV19PlanificarNormalizacionResponsables_(input) {
   });
   return {
     solo_lectura: true,
-    reglas_legacy: rows.filter(row => !row.alcance_tipo && !row.alcance_id).length,
+    reglas_legacy: rows.filter(procedimientosV19EsLegacyResponsabilidad_).length,
     reglas_explicitas_existentes: explicit.size,
+    cantidad_objetivo: targetCount,
     filas_propuestas: proposed,
     cantidad_propuesta: proposed.length,
     errores: errors,
@@ -539,6 +545,97 @@ function procedimientosV19LeerDatosResponsables_(ctx) {
   };
 }
 
+/** Compara la matriz legacy con la configuración que resultaría de agregar las filas explícitas. */
+function procedimientosV19ComprobarEquivalenciaNormalizacion_(input, proposedRows) {
+  const legacyRows = (input.reglas_responsables || []).filter(procedimientosV19EsLegacyResponsabilidad_);
+  const candidateRows = (input.reglas_responsables || []).concat(proposedRows || []);
+  const errors = [];
+  try {
+    procedimientosV19ValidarResponsabilidades_(candidateRows, input.operaciones || [], input.perfiles || []);
+  } catch (error) {
+    errors.push(String(error.message || error));
+  }
+  const baseline = Object.assign({}, input, { reglas_responsables: legacyRows });
+  const candidate = Object.assign({}, input, { reglas_responsables: candidateRows });
+  const comparisons = [];
+  (input.operaciones || []).forEach(operation => PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.forEach(action => {
+    try {
+      const before = procedimientosV19ResolverResponsable_(baseline, operation.operacion_id, action);
+      const after = procedimientosV19ResolverResponsable_(candidate, operation.operacion_id, action);
+      const equal = before.rol === after.rol && before.seleccion_manual === after.seleccion_manual;
+      comparisons.push({ operacion_id: operation.operacion_id, accion: action, equivalente: equal,
+        rol_anterior: before.rol, seleccion_manual_anterior: before.seleccion_manual,
+        rol_resultante: after.rol, seleccion_manual_resultante: after.seleccion_manual });
+      if (!equal) errors.push('La normalización cambiaría la responsabilidad de ' + operation.operacion_id + ' / ' + action + '.');
+    } catch (error) {
+      errors.push(operation.operacion_id + ' / ' + action + ': ' + String(error.message || error));
+    }
+  }));
+  if (comparisons.length !== 42) errors.push('Se esperaban 42 combinaciones operación/acción; se comprobaron ' + comparisons.length + '.');
+  if (legacyRows.length !== 42) errors.push('Se esperaban conservar 42 reglas legacy; se encontraron ' + legacyRows.length + '.');
+  return { errores: errors, comparaciones: comparisons, reglas_legacy: legacyRows.length,
+    responsabilidades_comprobadas: comparisons.length };
+}
+
+/** Acción administrativa manual. No se invoca desde el instalador ni desde la Web App. */
+function aplicarNormalizacionResponsablesV19() {
+  authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) {
+    const error = new Error('No se pudo adquirir el lock para normalizar responsabilidades.');
+    Logger.log(JSON.stringify({ ok: false, etapa: 'LOCK', error: error.message }));
+    throw error;
+  }
+  try {
+    const ctx = ctxCrearV18_();
+    if (procedimientosV19FlagActivo_(ctx)) throw new Error('La normalización requiere PROCEDIMIENTOS_V19_ACTIVO=NO.');
+    const input = procedimientosV19LeerDatosResponsables_(ctx);
+    const plan = procedimientosV19PlanificarNormalizacionResponsables_(input);
+    if (plan.errores.length || !plan.aplicable_sin_conflictos || plan.cantidad_objetivo !== 24) {
+      throw new Error('Normalización cancelada por conflictos: ' + plan.errores.join(' | '));
+    }
+    const equivalence = procedimientosV19ComprobarEquivalenciaNormalizacion_(input, plan.filas_propuestas);
+    if (equivalence.errores.length) throw new Error('Normalización cancelada: no se garantiza equivalencia: ' + equivalence.errores.join(' | '));
+
+    const legacyBefore = input.reglas_responsables.filter(procedimientosV19EsLegacyResponsabilidad_)
+      .map(row => DB.ReglasResponsables.map(column => row[column] == null ? '' : row[column]));
+    if (plan.cantidad_propuesta) {
+      const sheet = ctxHojaV18_(ctx, 'ReglasResponsables');
+      const values = plan.filas_propuestas.map(row => DB.ReglasResponsables.map(column => row[column] == null ? '' : row[column]));
+      sheet.getRange(sheet.getLastRow() + 1, 1, values.length, DB.ReglasResponsables.length).setValues(values);
+    }
+
+    // Releer con contexto nuevo: no verificar contra las tablas cacheadas antes del append.
+    const verifyCtx = ctxCrearV18_();
+    if (procedimientosV19FlagActivo_(verifyCtx)) throw new Error('Verificación fallida: el flag de procedimientos cambió durante la operación.');
+    const verifiedInput = procedimientosV19LeerDatosResponsables_(verifyCtx);
+    const verifiedValidation = procedimientosV19ValidarResponsabilidades_(verifiedInput.reglas_responsables,
+      verifiedInput.operaciones, verifiedInput.perfiles);
+    const legacyAfter = verifiedInput.reglas_responsables.filter(procedimientosV19EsLegacyResponsabilidad_)
+      .map(row => DB.ReglasResponsables.map(column => row[column] == null ? '' : row[column]));
+    if (JSON.stringify(legacyBefore) !== JSON.stringify(legacyAfter)) throw new Error('Verificación fallida: las filas legacy cambiaron. No se intentó revertir; inspeccione las filas agregadas antes de reintentar.');
+    const postPlan = procedimientosV19PlanificarNormalizacionResponsables_(verifiedInput);
+    if (postPlan.errores.length || postPlan.cantidad_propuesta !== 0 || postPlan.cantidad_objetivo !== 24) {
+      throw new Error('Verificación fallida: quedan reglas por aplicar o conflictos. Puede volver a ejecutar tras revisar el estado persistido.');
+    }
+    const postEquivalence = procedimientosV19ComprobarEquivalenciaNormalizacion_(verifiedInput, []);
+    if (postEquivalence.errores.length) throw new Error('Verificación fallida de equivalencia: ' + postEquivalence.errores.join(' | '));
+    const summary = { ok: true, solo_admin_global: true, modelo_activo: false,
+      filas_agregadas: plan.cantidad_propuesta, reglas_legacy_conservadas: verifiedValidation.legacy,
+      reglas_explicitas_para_normalizacion: postPlan.cantidad_objetivo, reglas_explicitas_totales: verifiedValidation.explicitas,
+      responsabilidades_equivalentes: postEquivalence.responsabilidades_comprobadas,
+      seleccion_manual_preservada: postEquivalence.comparaciones.filter(row => row.rol_resultante === 'VARIABLE' && row.seleccion_manual_resultante).length,
+      duplicados: 0, escrituras: plan.cantidad_propuesta > 0 ? 1 : 0 };
+    Logger.log(JSON.stringify(summary));
+    return summary;
+  } catch (error) {
+    Logger.log(JSON.stringify({ ok: false, etapa: 'NORMALIZACION', error: String(error && error.message || error) }));
+    throw error;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** Diagnóstico acotado de solo lectura; incluye resolución y procedencia. */
 function diagnosticarResponsabilidadesV19() {
   authExigirAdminGlobal_();
@@ -549,9 +646,11 @@ function diagnosticarResponsabilidadesV19() {
   try { validation = procedimientosV19ValidarResponsabilidades_(input.reglas_responsables, input.operaciones, input.perfiles); }
   catch (error) { errors.push(String(error.message || error)); }
   const effective = [];
-  const active = procedimientosV19FlagActivo_(ctx);
+  let active = false;
+  try { active = procedimientosV19FlagActivo_(ctx); }
+  catch (error) { errors.push(String(error.message || error)); }
   const runtimeInput = active ? input : Object.assign({}, input, {
-    reglas_responsables: input.reglas_responsables.filter(row => !row.alcance_tipo && !row.alcance_id)
+    reglas_responsables: input.reglas_responsables.filter(procedimientosV19EsLegacyResponsabilidad_)
   });
   if (!errors.length) input.operaciones.forEach(operation => {
     PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_.forEach(action => {
@@ -564,11 +663,15 @@ function diagnosticarResponsabilidadesV19() {
       } catch (error) { errors.push(operation.operacion_id + ' / ' + action + ': ' + String(error.message || error)); }
     });
   });
+  const warnings = [];
+  if (!active) warnings.push('PROCEDIMIENTOS_V19_ACTIVO=NO: se conserva la matriz legacy; el motor configurable no está habilitado.');
+  if (!validation.explicitas) warnings.push('No hay reglas explícitas; la normalización administrativa está pendiente y las 42 reglas legacy siguen siendo la fuente de respaldo.');
+  else warnings.push('Las reglas explícitas se validan, pero no gobiernan la resolución mientras el feature flag esté en NO.');
   const result = { solo_lectura: true, modelo_activo: active,
     perfiles: input.perfiles.length, operaciones: input.operaciones.length,
     reglas_analizadas: validation.reglas, reglas_legacy: validation.legacy,
     reglas_explicitas: validation.explicitas, responsables_efectivos: effective,
-    errores: errors, advertencias: ['Las filas legacy se conservan sin cambios y se usan como fallback hasta que existan reglas con alcance explícito.'] };
+    errores: errors, advertencias: warnings };
   const compact = {
     solo_lectura: result.solo_lectura,
     modelo_activo: result.modelo_activo,
