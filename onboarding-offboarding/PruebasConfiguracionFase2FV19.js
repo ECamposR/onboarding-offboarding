@@ -69,9 +69,8 @@ function pruebaConfiguracionFase2FV19Pura() {
     assert(preview.configuracion_proveedor_efectiva.length === 7 && preview.configuracion_proveedor_efectiva.every(row => row.configurada && row.sistemas.length === 5),
       'la aplicabilidad actual del ticket conjunto se conserva para las siete operaciones');
     assert(preview.condiciones_de_continuidad_pendientes.join('|') === 'CAMBIO_CUSTODIO_SOLICITADO|LIBERACION_CONTINUIDAD_SOLICITADA' &&
-      preview.responsabilidades_ticket.filter(row => !['MX-01','MX-02'].includes(row.operacion_id)).every(row => row.acciones.find(item => item.accion === 'REGISTRAR_TICKET_BAJA_CONJUNTA').estado === 'RESUELTA' && row.acciones.find(item => item.accion === 'REGISTRAR_TICKET_BAJA_CONJUNTA').origen === 'MATRIZ_LEGACY_EQUIVALENTE') &&
-      preview.responsabilidades_ticket.filter(row => ['MX-01','MX-02'].includes(row.operacion_id)).every(row => row.acciones.find(item => item.accion === 'REGISTRAR_TICKET_BAJA_CONJUNTA').estado === 'BLOQUEADA_SELECCION_MANUAL_SIN_IDENTIDAD_SNAPSHOT'),
-      'solo se propone el hito de conservación y se identifican correspondencias seguras: ' + JSON.stringify({ conditions: preview.condiciones_de_continuidad_pendientes, tickets: preview.responsabilidades_ticket }));
+      preview.acciones_ticket_sin_correspondencia.length === 6 && preview.responsabilidades_ticket.every(row => row.acciones.every(item => item.estado === 'BLOQUEADA')),
+      'sin relaciones declarativas instaladas las seis acciones del ticket permanecen bloqueadas; no se infiere responsabilidad desde código');
     assert(state.writes === 0 && JSON.stringify(state.tables.ReglasResponsables) === beforeResponsibilities && state.tables.ReglasHitos.length === 0,
       'previsualización no escribe ni altera las 66 responsabilidades');
     state.logs = [];
@@ -126,6 +125,16 @@ function pruebaConfiguracionFase2FV19Pura() {
     state.tables.ReglasHitos = [];
 
     const ctx = { fixture: true };
+    const originalResponsibilityRows = state.tables.ReglasResponsables;
+    const ticketRelations = [
+      ['PREPARAR_BAJA_CONJUNTA', 'SOLICITAR_BAJA_EXTERNA'],
+      ['REGISTRAR_TICKET_BAJA_CONJUNTA', 'SOLICITAR_BAJA_EXTERNA'],
+      ['SEGUIR_TICKET_BAJA_CONJUNTA', 'SOLICITAR_BAJA_EXTERNA'],
+      ['CONFIRMAR_BAJA_CONJUNTA', 'CONFIRMAR_BAJA_EXTERNA'],
+      ['CONFIRMAR_REDIRECCION_CORREO', 'CONFIRMAR_BAJA_EXTERNA'],
+      ['REGISTRAR_INCIDENCIA_TICKET_BAJA', 'SEGUIR_TICKET_BAJA_CONJUNTA']
+    ].map(([accion, hereda_de_accion]) => ({ operacion_id: '', accion, rol_responsable: '', seleccion_manual: '', alcance_tipo: 'GENERAL', alcance_id: '', activo: true, hereda_de_accion }));
+    state.tables.ReglasResponsables = originalResponsibilityRows.concat(ticketRelations);
     for (const operationId of ['SV-SS','SV-SA','SV-SM','MX-AGS','MX-GPE']) {
       for (const action of ['REGISTRAR_TICKET_BAJA_CONJUNTA','CONFIRMAR_BAJA_CONJUNTA']) {
         const result = continuidadV19ResolverResponsable_(ctx, { operacion_id: operationId }, action, { permisos: [] });
@@ -150,8 +159,14 @@ function pruebaConfiguracionFase2FV19Pura() {
       assert(blocked.includes('selección manual') && blocked.includes('identidad estable'), operationId + ' bloquea VARIABLE sin snapshot nominativo');
     }
     let missingAction = '';
+    state.allowPermission = false;
     try { continuidadV19ResolverResponsable_(ctx, { operacion_id: 'SV-SS' }, 'PREPARAR_BAJA_CONJUNTA', { permisos: [] }); } catch (error) { missingAction = error.message; }
-    assert(missingAction.includes('No existe una resolución completa'), 'preparar el ticket no hereda responsabilidad sin equivalencia aprobada');
+    assert(missingAction.includes('No tenés permisos'), 'heredar responsabilidad no otorga permisos al actor');
+    state.allowPermission = true;
+    const incident = continuidadV19ReglaResponsable_(ctx, 'SV-SS', 'REGISTRAR_INCIDENCIA_TICKET_BAJA');
+    assert(incident.rol === 'RRHH' && incident.accion_legacy_equivalente === 'SOLICITAR_BAJA_EXTERNA',
+      'la herencia encadenada de incidencias se resuelve mediante seguimiento hasta la acción base configurada');
+    state.tables.ReglasResponsables = originalResponsibilityRows;
 
     const future = { operacion_id: 'FUTURE', perfil_proceso_id: 'PP-MX', activa: true };
     state.tables.Operaciones.push(future);

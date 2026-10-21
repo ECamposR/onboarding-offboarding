@@ -3,7 +3,7 @@
  * ============================================================
  * ONBOARDING / OFFBOARDING
  * INSTALADOR DE BASE DE DATOS
- * Versión: 1.5.0
+ * Versión: 1.6.0
  * ============================================================
  *
  * Ejecutar desde Apps Script vinculado a un Spreadsheet vacío.
@@ -22,7 +22,7 @@
  * - No crea movimientos ni empleados ficticios.
  */
 
-const DB_VERSION = '1.5.0';
+const DB_VERSION = '1.6.0';
 
 const DB = {
 
@@ -183,7 +183,8 @@ const DB = {
     'seleccion_manual',
     'alcance_tipo',
     'alcance_id',
-    'activo'
+    'activo',
+    'hereda_de_accion'
   ],
 
   ReglasHitos: [
@@ -502,7 +503,7 @@ function verificarDestino_(ss) {
 
     if (!sh || sh.getLastRow() === 0) return;
 
-    if (sh.getMaxColumns() < columnas.length && !['Notificaciones', 'EventosNotificacion', 'Movimientos', 'Accesos', 'Activos', 'Operaciones', 'Usuarios', 'Personas', 'ContinuidadAccesos'].includes(nombre)) {
+    if (sh.getMaxColumns() < columnas.length && !['Notificaciones', 'EventosNotificacion', 'Movimientos', 'Accesos', 'Activos', 'Operaciones', 'Usuarios', 'Personas', 'ContinuidadAccesos', 'ReglasResponsables'].includes(nombre)) {
       throw new Error(
         'La hoja "' + nombre +
         '" tiene menos columnas de las esperadas.'
@@ -531,6 +532,11 @@ function verificarDestino_(ss) {
 
     if (nombre === 'ReglasResponsables' && JSON.stringify(actuales) === JSON.stringify(INSTALADOR_REGLAS_RESPONSABLES_LEGACY_V19_)) {
       migraciones.push(() => instaladorAnexarColumnasV19_(sh, nombre, INSTALADOR_REGLAS_RESPONSABLES_LEGACY_V19_, columnas));
+      return;
+    }
+
+    if (nombre === 'ReglasResponsables' && JSON.stringify(actuales) === JSON.stringify(INSTALADOR_REGLAS_RESPONSABLES_V19_5_)) {
+      migraciones.push(() => instaladorMigrarHerenciaResponsablesV19_(sh, columnas));
       return;
     }
 
@@ -712,6 +718,7 @@ const INSTALADOR_SCHEMAS_V19_E_ = Object.freeze({
 
 const INSTALADOR_OPERACIONES_V19_D_ = ['operacion_id','pais','nombre','zona_horaria','activa'];
 const INSTALADOR_REGLAS_RESPONSABLES_LEGACY_V19_ = ['operacion_id','accion','rol_responsable','seleccion_manual'];
+const INSTALADOR_REGLAS_RESPONSABLES_V19_5_ = ['operacion_id','accion','rol_responsable','seleccion_manual','alcance_tipo','alcance_id','activo'];
 const INSTALADOR_REGLAS_HITOS_V19_3_ = ['regla_hito_id','alcance_tipo','alcance_id','tipo_movimiento','hito_codigo','condicion_codigo','rol_aprobador','aprobacion_requerida','orden','activo','comentario'];
 const INSTALADOR_MOVIMIENTOS_V19_E_ = INSTALADOR_SCHEMAS_V19_E_.Movimientos;
 const INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_ = INSTALADOR_MOVIMIENTOS_V19_E_.concat(['estado_incorporacion','fecha_incorporacion_real','incorporacion_confirmada_por','incorporacion_confirmada_at','motivo_cancelacion','detalle_cancelacion','cancelacion_solicitada_por','cancelacion_solicitada_at']);
@@ -743,6 +750,23 @@ function instaladorAnexarColumnasV19_(sh, nombre, anteriores, actuales, extras) 
       sh.getRange(2, headers.length + 1, last - 1, faltantes.length).clearContent();
     }
   }
+}
+
+/** Migración aditiva 1.5.0 -> 1.6.0; reconoce únicamente la octava columna vacía. */
+function instaladorMigrarHerenciaResponsablesV19_(sheet, columnas) {
+  const headers = instaladorLeerEncabezados_(sheet);
+  if (JSON.stringify(headers) === JSON.stringify(columnas)) return;
+  if (JSON.stringify(headers) !== JSON.stringify(INSTALADOR_REGLAS_RESPONSABLES_V19_5_)) {
+    throw new Error('ReglasResponsables no conserva exactamente el esquema 1.5.0; no se migrará.');
+  }
+  const nextColumn = headers.length + 1;
+  if (sheet.getMaxColumns() >= nextColumn && sheet.getLastRow() > 0) {
+    const existing = sheet.getRange(1, nextColumn, sheet.getLastRow(), 1).getValues();
+    if (existing.some(row => row[0] !== '' && row[0] != null)) {
+      throw new Error('La columna destinada a hereda_de_accion contiene datos; no se migrará.');
+    }
+  }
+  instaladorAnexarColumnasV19_(sheet, 'ReglasResponsables', INSTALADOR_REGLAS_RESPONSABLES_V19_5_, columnas);
 }
 
 function instaladorPerfilInicialPorOperacionV19_() {
@@ -1276,7 +1300,7 @@ function cargarResponsables_(ss) {
       'SOLICITAR_CREDENCIALES',
       responsableIngreso,
       false,
-      '', '', ''
+      '', '', '', ''
     ]);
 
     filas.push([
@@ -1284,7 +1308,7 @@ function cargarResponsables_(ss) {
       'CONFIRMAR_CREDENCIALES',
       responsableIngreso,
       false,
-      '', '', ''
+      '', '', '', ''
     ]);
 
     filas.push([
@@ -1292,7 +1316,7 @@ function cargarResponsables_(ss) {
       'ASIGNAR_EQUIPO',
       responsableEquipo,
       false,
-      '', '', ''
+      '', '', '', ''
     ]);
 
     filas.push([
@@ -1300,7 +1324,7 @@ function cargarResponsables_(ss) {
       'SOLICITAR_BAJA_EXTERNA',
       responsableBaja,
       seleccionManual,
-      '', '', ''
+      '', '', '', ''
     ]);
 
     filas.push([
@@ -1308,7 +1332,7 @@ function cargarResponsables_(ss) {
       'CONFIRMAR_BAJA_EXTERNA',
       responsableBaja,
       seleccionManual,
-      '', '', ''
+      '', '', '', ''
     ]);
 
     filas.push([
@@ -1316,7 +1340,7 @@ function cargarResponsables_(ss) {
       'CONFIRMAR_DEVOLUCION',
       'GERENCIA',
       false,
-      '', '', ''
+      '', '', '', ''
     ]);
 
   });

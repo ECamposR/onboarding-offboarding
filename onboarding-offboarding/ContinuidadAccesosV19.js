@@ -4,11 +4,6 @@ const CONTINUIDAD_V19_ESTADOS_ORIGEN_ = Object.freeze([
   'REPORTADO', 'HABILITADO', 'BAJA_SOLICITADA', 'REVOCADO', 'POR_VERIFICAR'
 ]);
 const CONTINUIDAD_V19_MAX_LOTE_ = 100;
-const CONTINUIDAD_V19_ACCIONES_LEGACY_EQUIVALENTES_ = Object.freeze({
-  REGISTRAR_TICKET_BAJA_CONJUNTA: 'SOLICITAR_BAJA_EXTERNA',
-  CONFIRMAR_BAJA_CONJUNTA: 'CONFIRMAR_BAJA_EXTERNA'
-});
-
 // Read the shared catalog only when the operation runs. Apps Script does not
 // guarantee a useful initialization order for file-level const declarations.
 function continuidadV19Destinos_() {
@@ -37,21 +32,14 @@ function continuidadV19ExigirAcceso_(ctx, movement, profile) {
 }
 
 function continuidadV19ReglaResponsable_(ctx, operationId, action) {
-  const mappedAction = continuidadV19AccionLegacyEquivalente_(action);
-  let legacyAction = '';
-  let resolved;
-  try {
-    resolved = procedimientosV19ResolverResponsableContexto_(ctx, operationId, action);
-  } catch (error) {
-    const message = String(error && error.message || error);
-    if (!mappedAction || !message.startsWith('No existe una resolución completa de responsable')) throw error;
-    legacyAction = mappedAction;
-    resolved = procedimientosV19ResolverResponsableContexto_(ctx, operationId, legacyAction);
-  }
-  if (!legacyAction && (resolved.origen === 'LEGACY_OPERACION' || resolved.origen_rol === 'LEGACY_OPERACION' || resolved.origen_seleccion_manual === 'LEGACY_OPERACION')) {
+  const actionCode = String(action || '').trim().toUpperCase();
+  const resolved = procedimientosV19ResolverResponsableContexto_(ctx, operationId, actionCode);
+  const newAction = (PROCEDIMIENTOS_V19_ACCIONES_CONTINUIDAD_ || []).concat(PROCEDIMIENTOS_V19_ACCIONES_PROVEEDOR_ || []).includes(actionCode);
+  if (newAction && (resolved.origen === 'LEGACY_OPERACION' || resolved.origen_rol === 'LEGACY_OPERACION' || resolved.origen_seleccion_manual === 'LEGACY_OPERACION')) {
     throw new Error('La acción nueva ' + action + ' requiere una regla explícita por alcance; no se usa fallback legacy.');
   }
-  return Object.assign({}, resolved, legacyAction ? { accion_legacy_equivalente: legacyAction } : {});
+  const sourceAction = resolved.accion_base && resolved.accion_base !== actionCode ? resolved.accion_base : '';
+  return Object.assign({}, resolved, sourceAction ? { accion_legacy_equivalente: sourceAction } : {});
 }
 
 function continuidadV19ResolverResponsable_(ctx, movement, action, profile) {
@@ -68,11 +56,6 @@ function continuidadV19ResolverResponsable_(ctx, movement, action, profile) {
     throw new Error('No tenés permisos para la acción ' + action + ' en esta operación.');
   }
   return resolved;
-}
-
-/** Correspondencias semánticas aprobadas; otras acciones nuevas no heredan reglas legacy. */
-function continuidadV19AccionLegacyEquivalente_(action) {
-  return CONTINUIDAD_V19_ACCIONES_LEGACY_EQUIVALENTES_[String(action || '').trim()] || '';
 }
 
 function continuidadV19ResolverHito_(ctx, movement, condition, systemId, rulesOverride) {

@@ -137,7 +137,7 @@ function pruebaContinuidadAccesosV19Pura() {
       })
     };
     instaladorActualizarVersionDB_({ getSheetByName: () => configSheet });
-    assert(configRows[1][1] === '1.5.0' && configFormats['2:2'] === '@' && configRows[2][1] === 'NO' && configRows[2][0] === 'PROCEDIMIENTOS_V19_ACTIVO', 'corrige VERSION_DB previamente interpretada como fecha, fuerza texto y conserva el resto');
+    assert(configRows[1][1] === DB_VERSION && configFormats['2:2'] === '@' && configRows[2][1] === 'NO' && configRows[2][0] === 'PROCEDIMIENTOS_V19_ACTIVO', 'corrige VERSION_DB previamente interpretada como fecha, fuerza texto y conserva el resto');
     const versionRowCount = configRows.filter(row => row[0] === 'VERSION_DB').length;
     instaladorActualizarVersionDB_({ getSheetByName: () => configSheet });
     assert(configRows.filter(row => row[0] === 'VERSION_DB').length === versionRowCount, 'reejecución mantiene VERSION_DB idempotente');
@@ -154,7 +154,7 @@ function pruebaContinuidadAccesosV19Pura() {
       })
     });
     instaladorActualizarVersionDB_({ getSheetByName: () => configMissingVersionSheet });
-    assert(configWithoutVersion[1][0] === 'PROCEDIMIENTOS_V19_ACTIVO' && configWithoutVersion[1][1] === 'NO' && configWithoutVersion[2][0] === 'VERSION_DB' && configWithoutVersion[2][1] === '1.5.0' && configWithoutVersionFormats['3:2'] === '@',
+    assert(configWithoutVersion[1][0] === 'PROCEDIMIENTOS_V19_ACTIVO' && configWithoutVersion[1][1] === 'NO' && configWithoutVersion[2][0] === 'VERSION_DB' && configWithoutVersion[2][1] === DB_VERSION && configWithoutVersionFormats['3:2'] === '@',
       'si VERSION_DB falta, la migración la agrega sin modificar flags ni otras claves');
     const emptyConfigRows = [headersConfig.slice()];
     const emptyConfigFormats = {};
@@ -165,7 +165,7 @@ function pruebaContinuidadAccesosV19Pura() {
       setValues: values => values.forEach((line, offset) => { emptyConfigRows[row - 1 + offset] = line.slice(); })
     }) };
     instaladorActualizarVersionDB_({ getSheetByName: () => emptyConfigSheet });
-    assert(emptyConfigRows.length === 2 && emptyConfigRows[1][0] === 'VERSION_DB' && emptyConfigRows[1][1] === '1.5.0' && emptyConfigFormats['2:2'] === '@',
+    assert(emptyConfigRows.length === 2 && emptyConfigRows[1][0] === 'VERSION_DB' && emptyConfigRows[1][1] === DB_VERSION && emptyConfigFormats['2:2'] === '@',
       'hoja Configuracion solo con encabezados agrega VERSION_DB como texto sin crear una lectura de cero filas');
     const existingTextRows = [headersConfig.slice(), ['VERSION_DB', '1.4.0', 'schema'], ['ANTICIPACION_ONBOARDING', 5, 'config']];
     const existingTextFormats = {};
@@ -175,7 +175,7 @@ function pruebaContinuidadAccesosV19Pura() {
       setValue: value => { existingTextRows[row - 1][column - 1] = value; }
     }) };
     instaladorActualizarVersionDB_({ getSheetByName: () => existingTextSheet });
-    assert(existingTextRows[1][1] === '1.5.0' && existingTextFormats['2:2'] === '@' && existingTextRows[2][1] === 5,
+    assert(existingTextRows[1][1] === DB_VERSION && existingTextFormats['2:2'] === '@' && existingTextRows[2][1] === 5,
       'actualización desde versión textual conserva el resto de valores de configuración');
 
     const savedMilestones = state.tables.ReglasHitos.slice();

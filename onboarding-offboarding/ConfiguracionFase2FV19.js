@@ -146,8 +146,9 @@ function configFase2FPlanificar_(ctx) {
     }
   });
 
+  const ticketActions = PROCEDIMIENTOS_V19_ACCIONES_PROVEEDOR_ || [];
   const ticketResponsibilityStatus = CONFIG_FASE2F_OPERACIONES_.map(operationId => {
-    const actions = Object.keys(CONTINUIDAD_V19_ACCIONES_LEGACY_EQUIVALENTES_).map(newAction => {
+    const actions = ticketActions.map(newAction => {
       try {
         const resolved = continuidadV19ReglaResponsable_(ctx, operationId, newAction);
         const manual = resolved.rol === 'VARIABLE' || resolved.seleccion_manual;
@@ -155,7 +156,7 @@ function configFase2FPlanificar_(ctx) {
           seleccion_manual: !!manual, identidad_persistida: !manual,
           estado: manual ? 'BLOQUEADA_SELECCION_MANUAL_SIN_IDENTIDAD_SNAPSHOT' : 'RESUELTA',
           origen: resolved.accion_legacy_equivalente ? 'MATRIZ_LEGACY_EQUIVALENTE' : resolved.origen };
-      } catch (error) { return { accion: newAction, equivalente: CONTINUIDAD_V19_ACCIONES_LEGACY_EQUIVALENTES_[newAction], estado: 'BLOQUEADA', error: String(error.message || error) }; }
+      } catch (error) { return { accion: newAction, equivalente: '', estado: 'BLOQUEADA', error: String(error.message || error) }; }
     });
     return { operacion_id: operationId, acciones: actions };
   });
@@ -207,7 +208,9 @@ function configFase2FPlanificar_(ctx) {
     autorizaciones_efectivas_actuales: currentEffective, autorizaciones_efectivas_propuestas: proposedEffective,
     condiciones_de_continuidad_pendientes: ['CAMBIO_CUSTODIO_SOLICITADO', 'LIBERACION_CONTINUIDAD_SOLICITADA'],
     responsabilidades_ticket: ticketResponsibilityStatus,
-    acciones_ticket_sin_correspondencia: ['PREPARAR_BAJA_CONJUNTA', 'SEGUIR_TICKET_BAJA_CONJUNTA', 'CONFIRMAR_REDIRECCION_CORREO', 'REGISTRAR_INCIDENCIA_TICKET_BAJA'],
+    acciones_ticket_sin_correspondencia: [...new Set(ticketResponsibilityStatus.flatMap(row => row.acciones
+      .filter(action => action.estado === 'BLOQUEADA' && String(action.error || '').includes('No existe una resolución completa'))
+      .map(action => action.accion)))],
     responsabilidades_nuevas_sin_regla: missingResponsibilities,
     reglas_proveedor_no_modificadas: providers.length,
     movimientos_offboarding_abiertos: openOffboardings.length,

@@ -738,7 +738,7 @@ function pruebaVerificacionInstalacionV19_(afirmar) {
     serviceCounts.getLastRow = 0;
     serviceCounts.getSheetByName = 0;
     const quick = verificarEstructuraInstalacionV19();
-    afirmar(quick.solo_lectura && quick.version_esperada === DB_VERSION && quick.version_registrada === DB_VERSION && quick.hojas_esperadas === 27 && quick.hojas_encontradas === 27 && quick.errores.length === 0, 'verificador rápido valida esquema 1.5.0 y 27 hojas');
+    afirmar(quick.solo_lectura && quick.version_esperada === DB_VERSION && quick.version_registrada === DB_VERSION && quick.hojas_esperadas === 27 && quick.hojas_encontradas === 27 && quick.errores.length === 0, 'verificador rápido valida la versión de esquema actual y 27 hojas');
     afirmar(serviceCounts.getSheets === 1 && serviceCounts.getSheetByName === 0 && serviceCounts.getLastRow === 1 && serviceCounts.getRange === Object.keys(DB).length + 1, 'verificador rápido lee encabezados y versión sin recorrer filas operativas');
     afirmar(serviceCounts.writes === 0, 'verificador rápido no escribe');
 

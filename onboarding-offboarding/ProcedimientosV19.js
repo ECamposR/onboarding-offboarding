@@ -409,6 +409,7 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
     const role = String(row.rol_responsable || '').trim().toUpperCase();
     const scope = String(row.alcance_tipo || '').trim().toUpperCase();
     const scopeId = String(row.alcance_id || '').trim();
+    const inheritedAction = String(row.hereda_de_accion || '').trim().toUpperCase();
     const legacy = procedimientosV19EsLegacyResponsabilidad_(row);
     if (!PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes(action)) {
       throw new Error('ReglasResponsables contiene una acción no admitida: ' + (action || '(vacía)') + '.');
@@ -435,13 +436,19 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
     if (typeof row.activo !== 'boolean') throw new Error('La regla explícita de ' + action + ' debe tener activo como booleano.');
     const hasRole = role !== '';
     const hasManual = row.seleccion_manual !== '' && row.seleccion_manual != null;
+    if (inheritedAction && !PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes(inheritedAction)) {
+      throw new Error('ReglasResponsables hereda una acción inexistente para ' + action + ': ' + inheritedAction + '.');
+    }
+    if (inheritedAction && inheritedAction === action) throw new Error('ReglasResponsables no permite autorreferencia de acción: ' + action + '.');
+    if (inheritedAction && (hasRole || hasManual)) throw new Error('La regla heredada de ' + action + ' no puede definir rol ni selección manual a la vez.');
+    if (inheritedAction && row.activo !== true && row.activo !== false) throw new Error('La relación heredada de ' + action + ' debe tener activo como booleano.');
     if (hasRole && !['RRHH', 'IT', 'GERENCIA', 'VARIABLE'].includes(role)) {
       throw new Error('ReglasResponsables contiene un rol no admitido para ' + action + '.');
     }
     if (hasManual && typeof row.seleccion_manual !== 'boolean') {
       throw new Error('ReglasResponsables tiene un valor de selección manual inválido para ' + action + '.');
     }
-    if (!hasRole && !hasManual) throw new Error('La regla explícita de ' + action + ' no modifica ningún atributo.');
+    if (!hasRole && !hasManual && !inheritedAction) throw new Error('La regla explícita de ' + action + ' no modifica ningún atributo.');
     if (hasRole && hasManual && row.seleccion_manual !== (role === 'VARIABLE')) {
       throw new Error('ReglasResponsables tiene una combinación inválida de rol y selección manual para ' + action + '.');
     }
@@ -455,12 +462,30 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
     if (keys.has(key)) throw new Error('ReglasResponsables contiene reglas duplicadas para el mismo alcance y acción: ' + key + '.');
     keys.add(key);
   });
+  const edges = new Map();
+  (rows || []).filter(row => !procedimientosV19EsLegacyResponsabilidad_(row) && row.activo === true && String(row.hereda_de_accion || '').trim())
+    .forEach(row => {
+      const action = String(row.accion || '').trim().toUpperCase();
+      if (!edges.has(action)) edges.set(action, new Set());
+      edges.get(action).add(String(row.hereda_de_accion).trim().toUpperCase());
+    });
+  const visiting = new Set(), visited = new Set();
+  const visit = action => {
+    if (visiting.has(action)) throw new Error('ReglasResponsables contiene una herencia circular que incluye ' + action + '.');
+    if (visited.has(action)) return;
+    visiting.add(action);
+    (edges.get(action) || []).forEach(visit);
+    visiting.delete(action);
+    visited.add(action);
+  };
+  edges.forEach((_targets, action) => visit(action));
   return { reglas: (rows || []).length, legacy: (rows || []).filter(procedimientosV19EsLegacyResponsabilidad_).length,
     explicitas: (rows || []).filter(row => !procedimientosV19EsLegacyResponsabilidad_(row)).length };
 }
 
 function procedimientosV19EsLegacyResponsabilidad_(row) {
-  return !String(row && row.alcance_tipo || '').trim() && !String(row && row.alcance_id || '').trim();
+  return !String(row && row.alcance_tipo || '').trim() && !String(row && row.alcance_id || '').trim() &&
+    !String(row && row.hereda_de_accion || '').trim();
 }
 
 /** Resuelve por atributo: las filas explícitas se fusionan GENERAL < PERFIL < OPERACION. */
@@ -471,45 +496,71 @@ function procedimientosV19ResolverResponsable_(input, operationId, action) {
     throw new Error('El perfil de proceso de ' + operationId + ' no existe o está inactivo.');
   }
   const validation = procedimientosV19ValidarResponsabilidades_(input.reglas_responsables || [], input.operaciones || [], input.perfiles || []);
-  const legacy = (input.reglas_responsables || []).find(row =>
-    procedimientosV19EsLegacyResponsabilidad_(row) && String(row.operacion_id) === String(operationId) &&
-    String(row.accion || '').trim().toUpperCase() === String(action).trim().toUpperCase()
-  );
-  let role = legacy ? String(legacy.rol_responsable).trim().toUpperCase() : '';
-  let manual = legacy ? legacy.seleccion_manual === true : null;
-  let roleSource = legacy ? 'LEGACY_OPERACION' : '';
-  let manualSource = legacy ? 'LEGACY_OPERACION' : '';
-  let roleScopeId = legacy ? String(operationId) : '';
-  let manualScopeId = legacy ? String(operationId) : '';
-  const scopes = [
-    { tipo: 'GENERAL', id: '' },
-    { tipo: 'PERFIL', id: String(operation.perfil_proceso_id || '') },
-    { tipo: 'OPERACION', id: String(operationId) }
-  ];
-  for (const scope of scopes) {
-    if (scope.tipo === 'PERFIL' && !scope.id) continue;
-    const match = (input.reglas_responsables || []).find(row =>
-      String(row.alcance_tipo || '').trim().toUpperCase() === scope.tipo &&
-      String(row.alcance_id || '').trim() === scope.id &&
-      String(row.accion || '').trim().toUpperCase() === String(action).trim().toUpperCase() &&
-      row.activo === true
-    );
-    if (!match) continue;
-    const configuredRole = String(match.rol_responsable || '').trim().toUpperCase();
-    const configuredManual = match.seleccion_manual;
-    if (configuredRole) { role = configuredRole; roleSource = scope.tipo; roleScopeId = scope.id; }
-    if (configuredManual !== '' && configuredManual != null) { manual = configuredManual === true; manualSource = scope.tipo; manualScopeId = scope.id; }
-  }
-  if (!role || manual == null) throw new Error('No existe una resolución completa de responsable para ' + action + ' en ' + operationId + '.');
-  if (manual !== (role === 'VARIABLE')) throw new Error('La resolución efectiva combina rol y selección manual incompatibles para ' + action + ' en ' + operationId + '.');
-  if (role === 'VARIABLE' && action !== 'SOLICITAR_BAJA_EXTERNA' && action !== 'CONFIRMAR_BAJA_EXTERNA') {
-    throw new Error('La selección manual solo está admitida para acciones de baja externa.');
-  }
-  const origin = roleSource === manualSource ? roleSource : 'MIXTO';
-  const effectiveRule = { rol_responsable: role, seleccion_manual: manual };
-  return { rol: role, seleccion_manual: manual, origen: origin,
-    origen_rol: roleSource, origen_seleccion_manual: manualSource,
-    alcance_id: roleScopeId || manualScopeId, regla: effectiveRule, validacion: validation };
+  const stack = new Set();
+  const resolve = currentAction => {
+    const normalizedAction = String(currentAction || '').trim().toUpperCase();
+    if (stack.has(normalizedAction)) throw new Error('Herencia circular al resolver ' + normalizedAction + ' para ' + operationId + '.');
+    stack.add(normalizedAction);
+    const legacy = (input.reglas_responsables || []).find(row => procedimientosV19EsLegacyResponsabilidad_(row) &&
+      String(row.operacion_id) === String(operationId) && String(row.accion || '').trim().toUpperCase() === normalizedAction);
+    let role = legacy ? String(legacy.rol_responsable).trim().toUpperCase() : '';
+    let manual = legacy ? legacy.seleccion_manual === true : null;
+    let roleSource = legacy ? 'LEGACY_OPERACION' : '';
+    let manualSource = legacy ? 'LEGACY_OPERACION' : '';
+    let roleScopeId = legacy ? String(operationId) : '';
+    let manualScopeId = legacy ? String(operationId) : '';
+    let inheritedFrom = '';
+    let inheritedScope = '';
+    let baseAction = normalizedAction;
+    const scopes = [
+      { tipo: 'GENERAL', id: '' },
+      { tipo: 'PERFIL', id: String(operation.perfil_proceso_id || '') },
+      { tipo: 'OPERACION', id: String(operationId) }
+    ];
+    for (const scope of scopes) {
+      if (scope.tipo === 'PERFIL' && !scope.id) continue;
+      const match = (input.reglas_responsables || []).find(row =>
+        !procedimientosV19EsLegacyResponsabilidad_(row) &&
+        String(row.alcance_tipo || '').trim().toUpperCase() === scope.tipo &&
+        String(row.alcance_id || '').trim() === scope.id &&
+        String(row.accion || '').trim().toUpperCase() === normalizedAction && row.activo === true
+      );
+      if (!match) continue;
+      const sourceAction = String(match.hereda_de_accion || '').trim().toUpperCase();
+      if (sourceAction) {
+        const source = resolve(sourceAction);
+        role = source.rol;
+        manual = source.seleccion_manual;
+        roleSource = source.origen_rol;
+        manualSource = source.origen_seleccion_manual;
+        roleScopeId = source.alcance_id;
+        manualScopeId = source.alcance_id;
+        inheritedFrom = sourceAction;
+        inheritedScope = scope.tipo;
+        baseAction = source.accion_base || sourceAction;
+        continue;
+      }
+      const configuredRole = String(match.rol_responsable || '').trim().toUpperCase();
+      const configuredManual = match.seleccion_manual;
+      if (configuredRole) {
+        role = configuredRole;
+        roleSource = scope.tipo;
+        roleScopeId = scope.id;
+        inheritedFrom = '';
+        inheritedScope = '';
+        baseAction = normalizedAction;
+      }
+      if (configuredManual !== '' && configuredManual != null) { manual = configuredManual === true; manualSource = scope.tipo; manualScopeId = scope.id; }
+    }
+    stack.delete(normalizedAction);
+    if (!role || manual == null) throw new Error('No existe una resolución completa de responsable para ' + normalizedAction + ' en ' + operationId + '.');
+    if (manual !== (role === 'VARIABLE')) throw new Error('La resolución efectiva combina rol y selección manual incompatibles para ' + normalizedAction + ' en ' + operationId + '.');
+    const origin = inheritedFrom ? 'HEREDADA:' + inheritedScope : (roleSource === manualSource ? roleSource : 'MIXTO');
+    return { accion: normalizedAction, accion_base: baseAction, rol: role, seleccion_manual: manual, origen: origin,
+      origen_rol: roleSource, origen_seleccion_manual: manualSource, hereda_de_accion: inheritedFrom,
+      alcance_id: roleScopeId || manualScopeId, regla: { rol_responsable: role, seleccion_manual: manual }, validacion: validation };
+  };
+  return resolve(action);
 }
 
 function procedimientosV19ResolverResponsableContexto_(ctx, operationId, action) {
