@@ -35,6 +35,7 @@ function verificarInicializacionGlobalAppsScript() {
       phase2PreviewLoaded: typeof previsualizarConfiguracionFase2CV19 === 'function',
       phase2ApplyLoaded: typeof aplicarConfiguracionProveedorFase2CV19 === 'function',
       phase2FAuthorizationPreviewLoaded: typeof previsualizarAutorizacionesFase2FV19 === 'function',
+      phase2FCompactSummaryLoaded: typeof resumenConfiguracionFase2FV19 === 'function',
       phase2FAuthorizationApplyLoaded: typeof aplicarAutorizacionJefeContinuidadFase2FV19 === 'function',
       jefaturaDiagnosticLoaded: typeof diagnosticarJefaturasV19 === 'function',
       jefaturaServiceLoaded: typeof jefaturaV19ConfirmarReasignacion_ === 'function',
@@ -44,7 +45,7 @@ function verificarInicializacionGlobalAppsScript() {
     })`, gas);
     if (JSON.stringify(contract.destinations) !== JSON.stringify(contract.continuityDestinations) ||
         contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded || !contract.providerServiceLoaded || !contract.providerDiagnosticLoaded ||
-        !contract.phase2PreviewLoaded || !contract.phase2ApplyLoaded || !contract.phase2FAuthorizationPreviewLoaded || !contract.phase2FAuthorizationApplyLoaded || !contract.jefaturaDiagnosticLoaded ||
+        !contract.phase2PreviewLoaded || !contract.phase2ApplyLoaded || !contract.phase2FAuthorizationPreviewLoaded || !contract.phase2FCompactSummaryLoaded || !contract.phase2FAuthorizationApplyLoaded || !contract.jefaturaDiagnosticLoaded ||
         !contract.jefaturaServiceLoaded || !contract.jefaturaAdminApiLoaded || !contract.jefaturaLinkServiceLoaded || !contract.jefaturaIdentityCatalogLoaded) {
       throw new Error('Apps Script global initialization produced an incomplete continuity and manager identity contract.');
     }

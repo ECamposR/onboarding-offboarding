@@ -26,9 +26,19 @@ function configFase2FPlanificar_(ctx) {
   const tickets = ctxLeerTablaV18_(ctx, 'SolicitudesBajaExterna');
   const movements = ctxLeerTablaV18_(ctx, 'Movimientos');
   const errors = [];
+  const applicationBlockers = [];
   let motorActivo = false;
   try { motorActivo = procedimientosV19FlagActivo_(ctx); }
-  catch (error) { errors.push(String(error && error.message || error)); }
+  catch (error) {
+    const message = 'No se pudo verificar PROCEDIMIENTOS_V19_ACTIVO: ' + String(error && error.message || error);
+    errors.push(message);
+    applicationBlockers.push(message);
+  }
+  if (motorActivo) {
+    const message = 'PROCEDIMIENTOS_V19_ACTIVO está en SI; la aplicación administrativa está bloqueada.';
+    errors.push(message);
+    applicationBlockers.push(message);
+  }
   const warnings = [
     'México utiliza provisionalmente el criterio de jefe inmediato hasta formalizar su procedimiento.',
     'La solicitud operativa de conservación sigue bloqueada hasta configurar quién la ejecuta; definir al aprobador no asigna ese permiso.',
@@ -36,14 +46,27 @@ function configFase2FPlanificar_(ctx) {
   ];
   const activeIds = operations.filter(row => row.activa === true).map(row => String(row.operacion_id || '')).sort();
   CONFIG_FASE2F_OPERACIONES_.forEach(id => {
-    if (activeIds.filter(value => value === id).length !== 1) errors.push('Operación objetivo ausente, inactiva o duplicada: ' + id + '.');
+    if (activeIds.filter(value => value === id).length !== 1) {
+      const message = 'Operación objetivo ausente, inactiva o duplicada: ' + id + '.';
+      errors.push(message);
+      applicationBlockers.push(message);
+    }
   });
   const unexpected = activeIds.filter(id => !CONFIG_FASE2F_OPERACIONES_.includes(id));
   if (unexpected.length) warnings.push('Operaciones activas fuera del conjunto inicial: ' + unexpected.join(', ') + '; no recibirán reglas automáticamente.');
+  if (!systems.some(row => row.activo === true)) {
+    const message = 'No hay sistemas activos para completar la simulación efectiva de autorizaciones.';
+    errors.push(message);
+    applicationBlockers.push(message);
+  }
   try {
     procedimientosV19ValidarReglas_({ operaciones: operations, perfiles: profiles, ajustes: ctxLeerTablaV18_(ctx, 'AjustesPlantillas'),
       hitos: milestones, reglas_responsables: responsibilities, sistemas: systems });
-  } catch (error) { errors.push(String(error && error.message || error)); }
+  } catch (error) {
+    const message = String(error && error.message || error);
+    errors.push(message);
+    applicationBlockers.push('La configuración existente no supera la validación estructural: ' + message);
+  }
 
   const proposals = [];
   const targetExisting = new Map();
@@ -58,13 +81,17 @@ function configFase2FPlanificar_(ctx) {
   CONFIG_FASE2F_OPERACIONES_.forEach(operationId => {
     const current = targetExisting.get(operationId) || [];
     if (current.length > 1) {
-      errors.push('ReglasHitos tiene reglas genéricas duplicadas para ' + operationId + '; no se modificará ninguna.');
+      const message = 'ReglasHitos tiene reglas genéricas duplicadas para ' + operationId + '; no se modificará ninguna.';
+      errors.push(message);
+      applicationBlockers.push(message);
       return;
     }
     if (current.length === 1) {
       const row = current[0];
       if (row.activo !== true || row.aprobacion_requerida !== true || row.rol_aprobador !== 'JEFE_INMEDIATO') {
-        errors.push('La regla genérica existente de ' + operationId + ' contradice la autorización aprobada; no se reemplazará.');
+        const message = 'La regla genérica existente de ' + operationId + ' contradice la autorización aprobada; no se reemplazará.';
+        errors.push(message);
+        applicationBlockers.push(message);
       }
       return;
     }
@@ -91,9 +118,17 @@ function configFase2FPlanificar_(ctx) {
       try {
         const planned = continuidadV19ResolverHito_(ctx, operation, CONFIG_FASE2F_CONDICION_, label.sistema_id, simulated);
         const matches = planned.role === 'JEFE_INMEDIATO' && planned.approvalRequired === true && planned.scope === 'OPERACION';
-        if (!matches) errors.push('La resolución propuesta no exige jefe inmediato para ' + operationId + (label.sistema_id ? ' / ' + label.sistema_id : '') + '.');
+        if (!matches) {
+          const message = 'La resolución propuesta no exige jefe inmediato para ' + operationId + (label.sistema_id ? ' / ' + label.sistema_id : '') + '.';
+          errors.push(message);
+          applicationBlockers.push(message);
+        }
         proposedEffective.push(Object.assign({}, label, { rol_aprobador: planned.role, aprobacion_requerida: planned.approvalRequired, alcance: planned.scope, coincide: matches }));
-      } catch (error) { errors.push(operationId + (label.sistema_id ? ' / ' + label.sistema_id : '') + ': ' + String(error.message || error)); }
+      } catch (error) {
+        const message = operationId + (label.sistema_id ? ' / ' + label.sistema_id : '') + ': ' + String(error.message || error);
+        errors.push(message);
+        applicationBlockers.push(message);
+      }
     });
   });
 
@@ -104,10 +139,10 @@ function configFase2FPlanificar_(ctx) {
     try {
       const resolved = bajaProveedorV19ResolverConfiguracionDesdeReglas_(ctx, operation, providers);
       providerEffective.push({ operacion_id: id, configurada: true, aplicable: resolved.applies, sistemas: resolved.systems });
-      if (!resolved.applies || BAJA_PROVEEDOR_V19_SISTEMAS_.some(systemId => !resolved.systems.includes(systemId))) errors.push('La aplicabilidad del ticket conjunto está ausente o incompleta para ' + id + '.');
+      if (!resolved.applies || BAJA_PROVEEDOR_V19_SISTEMAS_.some(systemId => !resolved.systems.includes(systemId))) warnings.push('La aplicabilidad del ticket conjunto está ausente o incompleta para ' + id + '.');
     } catch (error) {
       providerEffective.push({ operacion_id: id, configurada: false, error: String(error.message || error) });
-      errors.push(id + ': aplicabilidad de proveedor no resuelta.');
+      warnings.push(id + ': aplicabilidad de proveedor no resuelta.');
     }
   });
 
@@ -147,6 +182,7 @@ function configFase2FPlanificar_(ctx) {
       }).map(accion => ({ operacion_id: operationId, accion })));
 
   const errorsUnique = [...new Set(errors)];
+  const blockersUnique = [...new Set(applicationBlockers)];
   let responsibilityCounts = { legacy: 0, explicitas: 0 };
   try { responsibilityCounts = procedimientosV19ValidarResponsabilidades_(responsibilities, operations, profiles); }
   catch (_) {}
@@ -179,8 +215,8 @@ function configFase2FPlanificar_(ctx) {
     movimientos_con_aprobador_nominativo_verificable: managerReady,
     movimientos_con_aprobador_pendiente: Math.max(0, targetOpenOffboardings.length - managerReady),
     registros_continuidad: continuity.length, tickets: tickets.length,
-    motor_activo: motorActivo, errores: errorsUnique, advertencias: [...new Set(warnings)],
-    aplicable_sin_conflictos: !errorsUnique.length && proposedEffective.length === CONFIG_FASE2F_OPERACIONES_.length * Math.max(systems.filter(row => row.activo === true).length, 1) && proposedEffective.every(row => row.coincide)
+    motor_activo: motorActivo, errores: errorsUnique, conflictos_bloqueantes_aplicacion: blockersUnique, advertencias: [...new Set(warnings)],
+    aplicable_sin_conflictos: !blockersUnique.length && proposedEffective.length === CONFIG_FASE2F_OPERACIONES_.length * Math.max(systems.filter(row => row.activo === true).length, 1) && proposedEffective.every(row => row.coincide)
   };
 }
 
@@ -191,6 +227,69 @@ function diagnosticarConfiguracionFase2FV19() {
   const result = Object.assign({ solo_lectura: true, configuracion_actual: true, configuracion_propuesta: true,
     mexico_provisional: true, alcance_aprobacion: 'SOLO_CONTINUIDAD_SOLICITADA',
     advertencia_aplicacion: 'No ejecutar la función de aplicación hasta revisar el resultado; esta configuración no activa el motor.' }, plan);
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+/** Resumen compacto de solo lectura para revisar en el registro de Apps Script. */
+function resumenConfiguracionFase2FV19() {
+  authExigirAdminGlobal_();
+  const ctx = ctxCrearV18_();
+  const plan = configFase2FPlanificar_(ctx);
+  const resoluciones = plan.autorizaciones_efectivas_propuestas || [];
+  const providerPending = (plan.configuracion_proveedor_efectiva || []).filter(row => !row.configurada || !row.aplicable ||
+    BAJA_PROVEEDOR_V19_SISTEMAS_.some(systemId => !(row.sistemas || []).includes(systemId)))
+    .map(row => ({ operacion_id: row.operacion_id, motivo: row.error || 'aplicabilidad ausente o sistemas requeridos incompletos' }));
+  const identityPending = (plan.movimientos_offboarding_objetivo_abiertos || 0) - (plan.movimientos_con_aprobador_nominativo_verificable || 0);
+  const unresolved = [];
+  if (providerPending.length) unresolved.push({ tipo: 'APLICABILIDAD_PROVEEDOR', cantidad: providerPending.length, detalle: providerPending });
+  if (identityPending > 0) unresolved.push({ tipo: 'IDENTIDAD_JEFE_INMEDIATO', cantidad: identityPending,
+    detalle: 'Movimientos abiertos sin aprobador nominativo verificable; requiere vinculación o revisión expresa.' });
+  if ((plan.responsabilidades_nuevas_sin_regla || []).length) {
+    const byAction = new Map();
+    plan.responsabilidades_nuevas_sin_regla.forEach(item => {
+      if (!byAction.has(item.accion)) byAction.set(item.accion, []);
+      byAction.get(item.accion).push(item.operacion_id);
+    });
+    unresolved.push({ tipo: 'RESPONSABILIDADES_SIN_REGLA', cantidad: plan.responsabilidades_nuevas_sin_regla.length,
+      detalle: [...byAction.entries()].map(([accion, operaciones]) => ({ accion, operaciones: [...new Set(operaciones)] })) });
+  }
+  if ((plan.condiciones_de_continuidad_pendientes || []).length) unresolved.push({ tipo: 'CONDICIONES_DE_CONTINUIDAD',
+    cantidad: plan.condiciones_de_continuidad_pendientes.length, detalle: plan.condiciones_de_continuidad_pendientes });
+  if ((plan.acciones_ticket_sin_correspondencia || []).length) unresolved.push({ tipo: 'ACCIONES_TICKET_SIN_RESPONSABLE_APROBADO',
+    cantidad: plan.acciones_ticket_sin_correspondencia.length, detalle: plan.acciones_ticket_sin_correspondencia });
+  if ((plan.responsabilidades_ticket || []).some(item => item.acciones.some(action => action.estado === 'BLOQUEADA_SELECCION_MANUAL_SIN_IDENTIDAD_SNAPSHOT'))) {
+    const manual = plan.responsabilidades_ticket.flatMap(item => item.acciones.filter(action => action.estado === 'BLOQUEADA_SELECCION_MANUAL_SIN_IDENTIDAD_SNAPSHOT')
+      .map(action => ({ operacion_id: item.operacion_id, accion: action.accion })));
+    unresolved.push({ tipo: 'SELECCION_MANUAL_TICKET', cantidad: manual.length, detalle: manual });
+  }
+  const proposals = (plan.reglas_hito_propuestas || []).map(row => ({ regla_hito_id: row.regla_hito_id,
+    alcance: row.alcance_tipo + ':' + row.alcance_id, condicion: row.condicion_codigo, aprobador: row.rol_aprobador }));
+  const configUnresolvedCount = providerPending.length + (plan.responsabilidades_nuevas_sin_regla || []).length +
+    (plan.condiciones_de_continuidad_pendientes || []).length;
+  const result = {
+    solo_lectura: true,
+    modelo_activo: !!plan.motor_activo,
+    operaciones: (plan.operaciones_activas || []).length,
+    operaciones_objetivo: (plan.operaciones_objetivo || []).length,
+    reglas_responsables: plan.reglas_responsables,
+    reglas_proveedor: plan.reglas_proveedor,
+    reglas_hito_actuales: plan.reglas_hito_actuales,
+    reglas_nuevas_propuestas: proposals.length,
+    reglas_propuestas: proposals,
+    aprobador: 'JEFE_INMEDIATO',
+    condicion: CONFIG_FASE2F_CONDICION_,
+    resoluciones_efectivas_simuladas: resoluciones.length,
+    configuraciones_no_resueltas: configUnresolvedCount,
+    movimientos_con_identidad_pendiente: Math.max(0, identityPending),
+    pendientes_operativos: unresolved,
+    conflictos: (plan.conflictos_bloqueantes_aplicacion || []).length,
+    errores_y_conflictos: [...new Set([...(plan.errores || []), ...(plan.conflictos_bloqueantes_aplicacion || [])])],
+    advertencias: plan.advertencias || [],
+    operaciones_activas_no_configuradas: (plan.operaciones_activas || []).filter(id => !(plan.operaciones_objetivo || []).includes(id)),
+    aplicacion_administrativa_segura: !!plan.aplicable_sin_conflictos,
+    configuraciones_pendientes_despues_de_aplicar: unresolved
+  };
   Logger.log(JSON.stringify(result));
   return result;
 }

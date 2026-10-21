@@ -19,7 +19,7 @@ function pruebaConfiguracionFase2FV19Pura() {
     return { operacion_id: operation.operacion_id, accion, rol_responsable: role, seleccion_manual: role === 'VARIABLE', activo: false, alcance_tipo: '', alcance_id: '' };
   }));
   const normalized = procedimientosV19PlanificarNormalizacionResponsables_({ operaciones: operations, perfiles: profiles, reglas_responsables: legacy }).filas_propuestas;
-  const state = { writes: 0, admin: true, locked: true, flag: false, allowPermission: true, partialRuleWrite: false, auditFail: false,
+  const state = { writes: 0, logs: [], admin: true, locked: true, flag: false, allowPermission: true, partialRuleWrite: false, auditFail: false,
     tables: { Operaciones: operations, PerfilesProceso: profiles, Sistemas: systems, ReglasHitos: [],
       ReglasResponsables: legacy.concat(normalized), ReglasProveedor: operations.map(operation => ({
         regla_proveedor_id: 'PROV-' + operation.operacion_id, alcance_tipo: 'OPERACION', alcance_id: operation.operacion_id,
@@ -53,7 +53,7 @@ function pruebaConfiguracionFase2FV19Pura() {
     authTienePermisoContextoV18_ = () => state.allowPermission;
     procedimientosV19FlagActivo_ = () => state.flag;
     LockService.getScriptLock = () => ({ tryLock: () => state.locked, releaseLock: () => {} });
-    Logger.log = () => {};
+    Logger.log = (...args) => state.logs.push(args.join(' '));
 
     const preview = diagnosticarConfiguracionFase2FV19();
     assert(preview.aplicable_sin_conflictos, 'fixture inicial debería ser aplicable: ' + JSON.stringify(preview.errores));
@@ -74,10 +74,55 @@ function pruebaConfiguracionFase2FV19Pura() {
       'solo se propone el hito de conservación y se identifican correspondencias seguras: ' + JSON.stringify({ conditions: preview.condiciones_de_continuidad_pendientes, tickets: preview.responsabilidades_ticket }));
     assert(state.writes === 0 && JSON.stringify(state.tables.ReglasResponsables) === beforeResponsibilities && state.tables.ReglasHitos.length === 0,
       'previsualización no escribe ni altera las 66 responsabilidades');
+    state.logs = [];
+    const compact = resumenConfiguracionFase2FV19();
+    assert(compact.solo_lectura && compact.modelo_activo === false && compact.operaciones === 7 && compact.operaciones_objetivo === 7 &&
+      compact.reglas_responsables === 66 && compact.reglas_proveedor === 7 && compact.reglas_hito_actuales === 0 &&
+      compact.reglas_nuevas_propuestas === 7 && compact.reglas_propuestas.length === 7 && compact.aprobador === 'JEFE_INMEDIATO' &&
+      compact.condicion === 'CONTINUIDAD_SOLICITADA' && compact.resoluciones_efectivas_simuladas === 35 &&
+      compact.aplicacion_administrativa_segura && compact.conflictos === 0,
+      'resumen compacto representa la simulación completa y concluye seguridad con base en 35 resoluciones efectivas');
+    assert(compact.configuraciones_no_resueltas > 0 && compact.pendientes_operativos.some(item => item.tipo === 'IDENTIDAD_JEFE_INMEDIATO') &&
+      compact.pendientes_operativos.some(item => item.tipo === 'ACCIONES_TICKET_SIN_RESPONSABLE_APROBADO'),
+      'identidades y decisiones operativas pendientes se distinguen de conflictos bloqueantes');
+    assert(state.logs.length === 1 && JSON.parse(state.logs[0]).reglas_nuevas_propuestas === 7 && state.writes === 0,
+      'el resumen imprime solo un JSON compacto y no escribe; el diagnóstico detallado no imprime otro objeto');
+    assert(state.logs[0].length < 8000, 'el JSON del resumen permanece compacto para el registro de Apps Script');
+    const savedOperations = state.tables.Operaciones.slice();
+    state.tables.Operaciones.push({ operacion_id: 'FUTURE', perfil_proceso_id: 'PP-MX', activa: true });
+    const extraOperationSummary = resumenConfiguracionFase2FV19();
+    assert(extraOperationSummary.operaciones === 8 && extraOperationSummary.operaciones_activas_no_configuradas.includes('FUTURE') &&
+      extraOperationSummary.aplicacion_administrativa_segura && extraOperationSummary.advertencias.some(item => item.includes('FUTURE')),
+      'una operación adicional queda explícitamente fuera de configuración sin heredar el proveedor ni bloquear las siete reglas');
+    state.tables.Operaciones = savedOperations;
+    state.tables.ReglasHitos.push(Object.assign({}, configFase2FReglaJefe_('SV-SS'), { regla_hito_id: 'DUPLICATE-SV-SS' }));
+    state.tables.ReglasHitos.push(Object.assign({}, configFase2FReglaJefe_('SV-SS'), { regla_hito_id: 'DUPLICATE-SV-SS-2' }));
+    const duplicateSummary = resumenConfiguracionFase2FV19();
+    assert(!duplicateSummary.aplicacion_administrativa_segura && duplicateSummary.conflictos > 0 &&
+      duplicateSummary.errores_y_conflictos.some(item => item.includes('duplicadas')),
+      'una regla duplicada aparece como conflicto concreto y bloquea la aplicación: ' + JSON.stringify(duplicateSummary));
+    state.tables.ReglasHitos = [];
+    const savedProfiles = state.tables.PerfilesProceso.slice();
+    state.tables.PerfilesProceso.push(Object.assign({}, state.tables.PerfilesProceso[0]));
+    const invalidConfigurationSummary = resumenConfiguracionFase2FV19();
+    assert(!invalidConfigurationSummary.aplicacion_administrativa_segura && invalidConfigurationSummary.conflictos > 0 &&
+      invalidConfigurationSummary.errores_y_conflictos.length > 0,
+      'un error de configuración estructural impide afirmar que la aplicación es segura');
+    state.tables.PerfilesProceso = savedProfiles;
+    state.flag = true;
+    const activeFlagSummary = resumenConfiguracionFase2FV19();
+    assert(activeFlagSummary.modelo_activo && !activeFlagSummary.aplicacion_administrativa_segura &&
+      activeFlagSummary.errores_y_conflictos.some(item => item.includes('está en SI')),
+      'un motor activo impide la aplicación y aparece como bloqueo explícito');
+    state.flag = false;
     state.tables.ReglasHitos.push(Object.assign({}, configFase2FReglaJefe_('SV-SS'), { regla_hito_id: 'SYSTEM-OVERRIDE', sistema_id: 'CORREO', rol_aprobador: 'GERENCIA', comentario: 'existing system rule' }));
     const systemConflict = diagnosticarConfiguracionFase2FV19();
     assert(!systemConflict.aplicable_sin_conflictos && systemConflict.errores.some(error => error.includes('no exige jefe inmediato')),
       'una regla por sistema que contradice al jefe bloquea la propuesta antes de aplicar');
+    const incompatibleSummary = resumenConfiguracionFase2FV19();
+    assert(!incompatibleSummary.aplicacion_administrativa_segura && incompatibleSummary.conflictos > 0 &&
+      incompatibleSummary.errores_y_conflictos.some(error => error.includes('no exige jefe inmediato')),
+      'la incompatibilidad detectada por la simulación queda listada y bloquea la aplicación');
     state.tables.ReglasHitos = [];
 
     const ctx = { fixture: true };
@@ -113,6 +158,10 @@ function pruebaConfiguracionFase2FV19Pura() {
     let futureHito = '';
     try { continuidadV19ResolverHito_(ctx, future, CONFIG_FASE2F_CONDICION_); } catch (error) { futureHito = error.message; }
     assert(futureHito.includes('Falta configurar'), 'operación futura no hereda la regla nominativa de las siete operaciones');
+    let futureProvider = '';
+    try { bajaProveedorV19ResolverConfiguracionDesdeReglas_(ctx, future, state.tables.ReglasProveedor); } catch (error) { futureProvider = error.message; }
+    assert(futureProvider.includes('Falta configurar expresamente') && state.writes === 0,
+      'operación futura no recibe el proveedor y no puede tramitar ticket con una configuración no autorizada');
     state.tables.Operaciones.pop();
 
     state.partialRuleWrite = true;
