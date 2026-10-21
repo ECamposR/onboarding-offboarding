@@ -4,6 +4,10 @@ const CONTINUIDAD_V19_ESTADOS_ORIGEN_ = Object.freeze([
   'REPORTADO', 'HABILITADO', 'BAJA_SOLICITADA', 'REVOCADO', 'POR_VERIFICAR'
 ]);
 const CONTINUIDAD_V19_MAX_LOTE_ = 100;
+const CONTINUIDAD_V19_ACCIONES_LEGACY_EQUIVALENTES_ = Object.freeze({
+  REGISTRAR_TICKET_BAJA_CONJUNTA: 'SOLICITAR_BAJA_EXTERNA',
+  CONFIRMAR_BAJA_CONJUNTA: 'CONFIRMAR_BAJA_EXTERNA'
+});
 
 // Read the shared catalog only when the operation runs. Apps Script does not
 // guarantee a useful initialization order for file-level const declarations.
@@ -32,10 +36,32 @@ function continuidadV19ExigirAcceso_(ctx, movement, profile) {
   if (!allowed) throw new Error('No tenés acceso a este movimiento.');
 }
 
-function continuidadV19ResolverResponsable_(ctx, movement, action, profile) {
-  const resolved = procedimientosV19ResolverResponsableContexto_(ctx, movement.operacion_id, action);
-  if (resolved.origen === 'LEGACY_OPERACION' || resolved.origen_rol === 'LEGACY_OPERACION' || resolved.origen_seleccion_manual === 'LEGACY_OPERACION') {
+function continuidadV19ReglaResponsable_(ctx, operationId, action) {
+  const mappedAction = continuidadV19AccionLegacyEquivalente_(action);
+  let legacyAction = '';
+  let resolved;
+  try {
+    resolved = procedimientosV19ResolverResponsableContexto_(ctx, operationId, action);
+  } catch (error) {
+    const message = String(error && error.message || error);
+    if (!mappedAction || !message.startsWith('No existe una resolución completa de responsable')) throw error;
+    legacyAction = mappedAction;
+    resolved = procedimientosV19ResolverResponsableContexto_(ctx, operationId, legacyAction);
+  }
+  if (!legacyAction && (resolved.origen === 'LEGACY_OPERACION' || resolved.origen_rol === 'LEGACY_OPERACION' || resolved.origen_seleccion_manual === 'LEGACY_OPERACION')) {
     throw new Error('La acción nueva ' + action + ' requiere una regla explícita por alcance; no se usa fallback legacy.');
+  }
+  return Object.assign({}, resolved, legacyAction ? { accion_legacy_equivalente: legacyAction } : {});
+}
+
+function continuidadV19ResolverResponsable_(ctx, movement, action, profile) {
+  const resolved = continuidadV19ReglaResponsable_(ctx, movement.operacion_id, action);
+  const legacyAction = resolved.accion_legacy_equivalente || '';
+  if (legacyAction && (resolved.rol === 'VARIABLE' || resolved.seleccion_manual === true)) {
+    throw new Error('La acción ' + action + ' depende de una selección manual de responsable que no está vinculada a una identidad estable en este movimiento; no se puede autorizar por rol únicamente.');
+  }
+  if (legacyAction && !['RRHH', 'IT', 'GERENCIA'].includes(resolved.rol)) {
+    throw new Error('La correspondencia de ' + action + ' no resolvió un responsable operativo válido.');
   }
   if (resolved.rol === 'VARIABLE') throw new Error('La acción ' + action + ' requiere una regla con responsable explícito; selección VARIABLE no es válida para esta operación.');
   if (!authTienePermisoContextoV18_(profile, resolved.rol, movement.operacion_id, ctx)) {
@@ -44,13 +70,18 @@ function continuidadV19ResolverResponsable_(ctx, movement, action, profile) {
   return resolved;
 }
 
-function continuidadV19ResolverHito_(ctx, movement, condition, systemId) {
+/** Correspondencias semánticas aprobadas; otras acciones nuevas no heredan reglas legacy. */
+function continuidadV19AccionLegacyEquivalente_(action) {
+  return CONTINUIDAD_V19_ACCIONES_LEGACY_EQUIVALENTES_[String(action || '').trim()] || '';
+}
+
+function continuidadV19ResolverHito_(ctx, movement, condition, systemId, rulesOverride) {
   const operation = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movement.operacion_id);
   if (!operation || operation.activa !== true) throw new Error('La operación del movimiento no está activa.');
   if (operation.perfil_proceso_id && !ctxLeerTablaV18_(ctx, 'PerfilesProceso').some(profile => profile.perfil_proceso_id === operation.perfil_proceso_id && profile.activo === true)) {
     throw new Error('El perfil de proceso de la operación no existe o está inactivo.');
   }
-  const rows = ctxLeerTablaV18_(ctx, 'ReglasHitos').filter(row =>
+  const rows = (rulesOverride || ctxLeerTablaV18_(ctx, 'ReglasHitos')).filter(row =>
     row.activo === true && String(row.tipo_movimiento || '').trim().toUpperCase() === 'OFFBOARDING' &&
     String(row.hito_codigo || '').trim() === 'CONTINUIDAD_CUENTA' && String(row.condicion_codigo || '').trim() === condition
   );

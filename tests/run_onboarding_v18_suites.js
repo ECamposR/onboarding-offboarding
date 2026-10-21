@@ -34,6 +34,8 @@ function verificarInicializacionGlobalAppsScript() {
       providerDiagnosticLoaded: typeof diagnosticarBajasProveedorV19 === 'function',
       phase2PreviewLoaded: typeof previsualizarConfiguracionFase2CV19 === 'function',
       phase2ApplyLoaded: typeof aplicarConfiguracionProveedorFase2CV19 === 'function',
+      phase2FAuthorizationPreviewLoaded: typeof previsualizarAutorizacionesFase2FV19 === 'function',
+      phase2FAuthorizationApplyLoaded: typeof aplicarAutorizacionJefeContinuidadFase2FV19 === 'function',
       jefaturaDiagnosticLoaded: typeof diagnosticarJefaturasV19 === 'function',
       jefaturaServiceLoaded: typeof jefaturaV19ConfirmarReasignacion_ === 'function',
       jefaturaAdminApiLoaded: typeof apiWebJefaturasAdministracionV19 === 'function',
@@ -42,7 +44,7 @@ function verificarInicializacionGlobalAppsScript() {
     })`, gas);
     if (JSON.stringify(contract.destinations) !== JSON.stringify(contract.continuityDestinations) ||
         contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded || !contract.providerServiceLoaded || !contract.providerDiagnosticLoaded ||
-        !contract.phase2PreviewLoaded || !contract.phase2ApplyLoaded || !contract.jefaturaDiagnosticLoaded ||
+        !contract.phase2PreviewLoaded || !contract.phase2ApplyLoaded || !contract.phase2FAuthorizationPreviewLoaded || !contract.phase2FAuthorizationApplyLoaded || !contract.jefaturaDiagnosticLoaded ||
         !contract.jefaturaServiceLoaded || !contract.jefaturaAdminApiLoaded || !contract.jefaturaLinkServiceLoaded || !contract.jefaturaIdentityCatalogLoaded) {
       throw new Error('Apps Script global initialization produced an incomplete continuity and manager identity contract.');
     }
@@ -117,7 +119,9 @@ const files = [
   'BajasProveedorV19.js',
   'PruebasBajasProveedorV19.js',
   'ConfiguracionFase2CV19.js',
-  'PruebasConfiguracionFase2CV19.js'
+  'PruebasConfiguracionFase2CV19.js',
+  'ConfiguracionFase2FV19.js',
+  'PruebasConfiguracionFase2FV19.js'
 ];
 
 for (const file of files) {
@@ -147,7 +151,8 @@ const suites = [
   'pruebaContinuidadAccesosV19Pura',
   'pruebaJefaturasV19Pura',
   'pruebaBajasProveedorV19Pura',
-  'pruebaConfiguracionFase2CV19Pura'
+  'pruebaConfiguracionFase2CV19Pura',
+  'pruebaConfiguracionFase2FV19Pura'
 ];
 const requestedSuite = process.env.ONB_SUITE || '';
 const suitesToRun = requestedSuite ? suites.filter(suite => suite === requestedSuite) : suites;
