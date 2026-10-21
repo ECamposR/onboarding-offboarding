@@ -15,14 +15,13 @@ function configFase2CPlanificarProveedor_(ctx) {
   const errors = [];
   const warnings = [
     'No se proponen reglas de aprobación de continuidad: el modelo actual no acredita la relación empleado/jefe inmediato.',
-    'No se proponen responsables para las acciones nuevas de continuidad o ticket; deben decidirse sin inventar defaults.',
-    'Una regla GENERAL también se heredará en futuras operaciones activas; documentar cualquier excepción operativa antes de incorporarla.'
+    'No se proponen responsables para las acciones nuevas de continuidad o ticket; deben decidirse sin inventar defaults.'
   ];
   const actualOperationIds = operations.filter(row => row.activa === true).map(row => String(row.operacion_id || '')).sort();
   const missingOperations = CONFIG_FASE2C_OPERACIONES_.filter(id => actualOperationIds.filter(actual => actual === id).length !== 1);
   const unexpectedOperations = actualOperationIds.filter(id => !CONFIG_FASE2C_OPERACIONES_.includes(id));
   if (missingOperations.length) errors.push('Operaciones aprobadas ausentes, inactivas o duplicadas: ' + missingOperations.join(', ') + '.');
-  if (unexpectedOperations.length) errors.push('La regla GENERAL también alcanzaría operaciones activas fuera de las siete aprobadas: ' + unexpectedOperations.join(', ') + '. Use excepciones revisadas o espere una decisión de alcance.');
+  if (unexpectedOperations.length) errors.push('Hay operaciones activas fuera del conjunto aprobado para esta aplicación inicial: ' + unexpectedOperations.join(', ') + '. Revise el alcance antes de aplicar.');
 
   const systemById = new Map(systems.map(row => [String(row.sistema_id || ''), row]));
   CONFIG_FASE2C_SISTEMAS_PROVEEDOR_.forEach(id => {
@@ -34,26 +33,50 @@ function configFase2CPlanificarProveedor_(ctx) {
   try { bajaProveedorV19ValidarReglas_(rules, operations, profiles, systems); }
   catch (error) { errors.push(String(error.message || error)); }
 
-  const generalRows = rules.filter(row => String(row.alcance_tipo || '').trim().toUpperCase() === 'GENERAL' &&
-    !String(row.alcance_id || '').trim() && String(row.proveedor_codigo || '').trim().toUpperCase() === 'ARGENTINA_FRANQUICIANTE');
-  let proposal = null;
-  if (generalRows.length > 1) errors.push('Existe más de una regla GENERAL para Argentina/franquiciante.');
-  else if (generalRows.length === 1) {
-    const current = generalRows[0];
-    let currentSystems = [];
-    try { currentSystems = bajaProveedorV19ParsearSistemas_(current.sistemas_ids_json, 'Regla general existente'); }
-    catch (error) { errors.push(String(error.message || error)); }
-    const equivalent = current.activo === true && current.aplicable === true &&
-      JSON.stringify(currentSystems.slice().sort()) === JSON.stringify(CONFIG_FASE2C_SISTEMAS_PROVEEDOR_.slice().sort());
-    if (!equivalent) errors.push('La regla GENERAL existente contradice o no equivale a la aplicabilidad aprobada; no se reemplazará.');
-  } else {
-    proposal = {
-      regla_proveedor_id: '(se genera al aplicar)', alcance_tipo: 'GENERAL', alcance_id: '',
+  const providerRows = rules.filter(row => String(row.proveedor_codigo || '').trim().toUpperCase() === 'ARGENTINA_FRANQUICIANTE');
+  if (providerRows.some(row => String(row.alcance_tipo || '').trim().toUpperCase() === 'GENERAL' && row.activo === true && row.aplicable === true)) {
+    errors.push('Existe una regla GENERAL activa que habilitaría el procedimiento para operaciones futuras; requiere revisión expresa y no se eliminará.');
+  }
+  if (providerRows.some(row => String(row.alcance_tipo || '').trim().toUpperCase() === 'PERFIL' && row.activo === true && row.aplicable === true)) {
+    errors.push('Existe una regla PERFIL activa que podría habilitar operaciones fuera del conjunto aprobado; requiere revisión expresa y no se eliminará.');
+  }
+
+  const proposals = [];
+  const existingByOperation = new Map();
+  providerRows.filter(row => String(row.alcance_tipo || '').trim().toUpperCase() === 'OPERACION')
+    .forEach(row => {
+      const id = String(row.alcance_id || '').trim();
+      if (!existingByOperation.has(id)) existingByOperation.set(id, []);
+      existingByOperation.get(id).push(row);
+    });
+  CONFIG_FASE2C_OPERACIONES_.forEach(operationId => {
+    const rows = existingByOperation.get(operationId) || [];
+    if (rows.length > 1) {
+      errors.push('Hay reglas OPERACION duplicadas para ' + operationId + '; no se modificará ninguna.');
+      return;
+    }
+    if (rows.length === 1) {
+      const current = rows[0];
+      let currentSystems = [];
+      try { currentSystems = bajaProveedorV19ParsearSistemas_(current.sistemas_ids_json, 'Regla existente ' + operationId); }
+      catch (error) { errors.push(String(error.message || error)); }
+      const equivalent = current.activo === true && current.aplicable === true &&
+        JSON.stringify(currentSystems.slice().sort()) === JSON.stringify(CONFIG_FASE2C_SISTEMAS_PROVEEDOR_.slice().sort());
+      if (!equivalent) errors.push('La regla OPERACION existente de ' + operationId + ' contradice la configuración aprobada; no se reemplazará.');
+      return;
+    }
+    proposals.push({
+      regla_proveedor_id: '(se genera al aplicar)', alcance_tipo: 'OPERACION', alcance_id: operationId,
       proveedor_codigo: 'ARGENTINA_FRANQUICIANTE', aplicable: true,
       sistemas_ids_json: JSON.stringify(CONFIG_FASE2C_SISTEMAS_PROVEEDOR_), activo: true,
-      comentario: 'Aplicabilidad aprobada para las siete operaciones vigentes; ticket indivisible. No define responsables ni aprobadores.'
-    };
-  }
+      comentario: 'Aplicabilidad aprobada para esta operación; ticket indivisible. No define responsables ni aprobadores.'
+    });
+  });
+
+  providerRows.filter(row => ['GENERAL', 'PERFIL'].includes(String(row.alcance_tipo || '').trim().toUpperCase()) && row.activo === true && row.aplicable === true)
+    .forEach(row => errors.push('Regla heredable activa detectada (' + String(row.alcance_tipo).toUpperCase() + ' ' + String(row.alcance_id || '') + '); debe revisarse antes de limitar el procedimiento a operaciones explícitas.'));
+  providerRows.filter(row => String(row.alcance_tipo || '').trim().toUpperCase() === 'OPERACION' && !CONFIG_FASE2C_OPERACIONES_.includes(String(row.alcance_id || '').trim()))
+    .forEach(row => errors.push('Existe regla OPERACION fuera del conjunto aprobado: ' + String(row.alcance_id || '(sin alcance)') + '.'));
 
   const currentEffective = [];
   const plannedEffective = [];
@@ -67,7 +90,7 @@ function configFase2CPlanificarProveedor_(ctx) {
       currentEffective.push({ operacion_id: operationId, configurada: false, aplicable: null, sistemas: [], error: String(error.message || error) });
     }
     try {
-      const plannedRules = proposal ? rules.concat([Object.assign({}, proposal, { regla_proveedor_id: 'PREVIEW-GENERAL' })]) : rules;
+      const plannedRules = rules.concat(proposals.map((proposal, index) => Object.assign({}, proposal, { regla_proveedor_id: 'PREVIEW-OP-' + index })));
       const config = bajaProveedorV19ResolverConfiguracionDesdeReglas_(ctx, matches[0], plannedRules);
       const correct = config.applies && JSON.stringify(config.systems.slice().sort()) === JSON.stringify(CONFIG_FASE2C_SISTEMAS_PROVEEDOR_.slice().sort());
       if (!correct) errors.push('La configuración efectiva para ' + operationId + ' no coincide con el grupo indivisible aprobado.');
@@ -90,10 +113,11 @@ function configFase2CPlanificarProveedor_(ctx) {
     operaciones_objetivo: CONFIG_FASE2C_OPERACIONES_.slice(),
     sistemas_obligatorios: CONFIG_FASE2C_SISTEMAS_PROVEEDOR_.map(id => ({ sistema_id: id, encontrado: systemById.has(id) })),
     reglas_proveedor_actuales: rules.length,
-    regla_propuesta: proposal,
+    reglas_propuestas: proposals,
+    reglas_actuales: providerRows.map(row => ({ regla_proveedor_id: row.regla_proveedor_id, alcance_tipo: row.alcance_tipo, alcance_id: row.alcance_id, proveedor_codigo: row.proveedor_codigo, aplicable: row.aplicable, activo: row.activo })),
     efectivas_actuales: currentEffective,
     efectivas_propuestas: plannedEffective,
-    cambios_proveedor: proposal ? 1 : 0,
+    cambios_proveedor: proposals.length,
     reglas_responsables_existentes: responsibilityRules.length,
     reglas_hito_existentes: milestoneRules.length,
     aprobaciones_continuidad_configuradas: approvalRules.length,
@@ -104,7 +128,7 @@ function configFase2CPlanificarProveedor_(ctx) {
     condiciones_continuidad_sin_regla: continuityConditions.filter(condition => !approvalRules.some(row => row.condicion_codigo === condition)),
     errores: [...new Set(errors)],
     advertencias: [...new Set(warnings)],
-    aplicable_sin_conflictos: errors.length === 0 && plannedEffective.length === CONFIG_FASE2C_OPERACIONES_.length
+    aplicable_sin_conflictos: errors.length === 0 && plannedEffective.length === CONFIG_FASE2C_OPERACIONES_.length && proposals.length + Array.from(existingByOperation.keys()).filter(id => CONFIG_FASE2C_OPERACIONES_.includes(id)).length === CONFIG_FASE2C_OPERACIONES_.length
   };
 }
 
@@ -140,53 +164,62 @@ function aplicarConfiguracionProveedorFase2CV19() {
     const plan = configFase2CPlanificarProveedor_(ctx);
     if (!plan.aplicable_sin_conflictos) throw new Error('No se aplicó la configuración: la previsualización encontró bloqueos. Revise el diagnóstico.');
     const existingRules = ctxLeerTablaV18_(ctx, 'ReglasProveedor');
-    const general = existingRules.find(row => String(row.alcance_tipo || '').trim().toUpperCase() === 'GENERAL' &&
-      !String(row.alcance_id || '').trim() && String(row.proveedor_codigo || '').trim().toUpperCase() === 'ARGENTINA_FRANQUICIANTE');
+    const marked = existingRules.filter(row => String(row.comentario || '').startsWith(CONFIG_FASE2C_MARCADOR_));
     if (!plan.cambios_proveedor) {
-      if (general && String(general.comentario || '').startsWith(CONFIG_FASE2C_MARCADOR_)) {
-        const auditId = 'CFG-' + general.regla_proveedor_id;
-        const audits = ctxLeerTablaV18_(ctx, 'Auditoria');
-        if (!audits.some(row => String(row.evento_id) === auditId)) {
-          const actor = authPerfilContextoV18_(ctx);
-          const recovery = { evento_id: auditId, fecha_hora: new Date(), usuario: actor.email, entidad: 'REGLA_PROVEEDOR', entidad_id: general.regla_proveedor_id,
-            accion: CONFIG_FASE2C_ACCION_AUDITORIA_, valor_anterior: '{}', valor_nuevo: JSON.stringify(general),
-            motivo: 'Recuperación idempotente de auditoría tras persistencia confirmada de la configuración.' };
-          ctxInsertarFilasV18_(ctx, 'Auditoria', [recovery]);
-          return { accion: 'AUDITORIA_RECUPERADA', filas_agregadas: 0, operaciones_verificadas: plan.efectivas_propuestas.length, auditoria: auditId };
+      const audits = ctxLeerTablaV18_(ctx, 'Auditoria');
+      const missingAudits = marked.filter(rule => !audits.some(row => String(row.evento_id) === 'CFG-' + rule.regla_proveedor_id));
+      if (missingAudits.length) {
+        const actor = authPerfilContextoV18_(ctx);
+        const recovery = missingAudits.map(rule => ({ evento_id: 'CFG-' + rule.regla_proveedor_id, fecha_hora: new Date(), usuario: actor.email, entidad: 'REGLA_PROVEEDOR', entidad_id: rule.regla_proveedor_id,
+          accion: CONFIG_FASE2C_ACCION_AUDITORIA_, valor_anterior: '{}', valor_nuevo: JSON.stringify(rule),
+          motivo: 'Recuperación idempotente de auditoría tras persistencia confirmada de la configuración por operación.' }));
+        ctxInsertarFilasV18_(ctx, 'Auditoria', recovery);
+        const verifyCtx = ctxCrearV18_();
+        const verifyRules = ctxLeerTablaV18_(verifyCtx, 'ReglasProveedor').filter(row => String(row.comentario || '').startsWith(CONFIG_FASE2C_MARCADOR_));
+        const verifyAudits = ctxLeerTablaV18_(verifyCtx, 'Auditoria');
+        const verifyPlan = configFase2CPlanificarProveedor_(verifyCtx);
+        if (verifyPlan.errores.length || verifyPlan.cambios_proveedor !== 0 || verifyRules.some(rule => !verifyAudits.some(row => String(row.evento_id) === 'CFG-' + rule.regla_proveedor_id))) {
+          throw new Error('La auditoría se intentó recuperar, pero la verificación posterior no confirmó todos los registros. Revise las hojas antes de reintentar.');
         }
+        return { accion: 'AUDITORIA_RECUPERADA', filas_agregadas: 0, operaciones_verificadas: verifyPlan.efectivas_propuestas.length, auditorias_recuperadas: recovery.length };
       }
       return { accion: 'SIN_CAMBIOS', filas_agregadas: 0, operaciones_verificadas: plan.efectivas_propuestas.length };
     }
-    if (general) throw new Error('La regla GENERAL cambió después de la previsualización; no se escribió nada.');
     const actor = authPerfilContextoV18_(ctx);
-    const rule = Object.assign({}, plan.regla_propuesta, { regla_proveedor_id: dbNuevoId_(), comentario: CONFIG_FASE2C_MARCADOR_ + ' | ' + plan.regla_propuesta.comentario });
-    const previous = {};
+    const rulesToInsert = plan.reglas_propuestas.map(proposal => Object.assign({}, proposal, { regla_proveedor_id: dbNuevoId_(), comentario: CONFIG_FASE2C_MARCADOR_ + ' | ' + proposal.comentario }));
     try {
-      ctxInsertarFilasV18_(ctx, 'ReglasProveedor', [rule]);
+      ctxInsertarFilasV18_(ctx, 'ReglasProveedor', rulesToInsert);
     } catch (error) {
-      throw new Error('No se pudo confirmar la escritura de la regla general. Verifique el estado antes de reintentar.');
+      throw new Error('No se pudo confirmar la escritura de las reglas por operación. Verifique el estado antes de reintentar.');
     }
-    const auditId = 'CFG-' + rule.regla_proveedor_id;
-    const audit = { evento_id: auditId, fecha_hora: new Date(), usuario: actor.email, entidad: 'REGLA_PROVEEDOR', entidad_id: rule.regla_proveedor_id,
-      accion: CONFIG_FASE2C_ACCION_AUDITORIA_, valor_anterior: JSON.stringify(previous), valor_nuevo: JSON.stringify(rule),
-      motivo: 'Aplicabilidad general del ticket conjunto para las siete operaciones vigentes; no configura responsables ni aprobadores.' };
+    const auditRows = rulesToInsert.map(rule => ({ evento_id: 'CFG-' + rule.regla_proveedor_id, fecha_hora: new Date(), usuario: actor.email, entidad: 'REGLA_PROVEEDOR', entidad_id: rule.regla_proveedor_id,
+      accion: CONFIG_FASE2C_ACCION_AUDITORIA_, valor_anterior: '{}', valor_nuevo: JSON.stringify(rule),
+      motivo: 'Aplicabilidad explícita del ticket conjunto para la operación ' + rule.alcance_id + '; no configura responsables ni aprobadores.' }));
     try {
       const audits = ctxLeerTablaV18_(ctx, 'Auditoria');
-      if (!audits.some(row => String(row.evento_id) === auditId)) ctxInsertarFilasV18_(ctx, 'Auditoria', [audit]);
+      const persistedProviderRules = ctxLeerTablaV18_(ctx, 'ReglasProveedor');
+      const allMarkedRules = persistedProviderRules.filter(row => String(row.comentario || '').startsWith(CONFIG_FASE2C_MARCADOR_));
+      const missingAudits = allMarkedRules.filter(rule => !audits.some(row => String(row.evento_id) === 'CFG-' + rule.regla_proveedor_id))
+        .map(rule => ({ evento_id: 'CFG-' + rule.regla_proveedor_id, fecha_hora: new Date(), usuario: actor.email, entidad: 'REGLA_PROVEEDOR', entidad_id: rule.regla_proveedor_id,
+          accion: CONFIG_FASE2C_ACCION_AUDITORIA_, valor_anterior: '{}', valor_nuevo: JSON.stringify(rule),
+          motivo: 'Recuperación o registro idempotente de la aplicabilidad explícita para la operación ' + rule.alcance_id + '.' }));
+      if (missingAudits.length) ctxInsertarFilasV18_(ctx, 'Auditoria', missingAudits);
     } catch (error) {
-      throw new Error('La regla GENERAL quedó persistida; la auditoría está pendiente. Reejecute la misma función para recuperación segura.');
+      throw new Error('Las reglas por operación quedaron persistidas; la auditoría está pendiente. Reejecute la misma función para recuperación segura.');
     }
 
     const verifyCtx = ctxCrearV18_();
     const persisted = ctxLeerTablaV18_(verifyCtx, 'ReglasProveedor');
-    const persistedRule = persisted.filter(row => row.regla_proveedor_id === rule.regla_proveedor_id && row.comentario.indexOf(CONFIG_FASE2C_MARCADOR_) === 0);
     const verifyPlan = configFase2CPlanificarProveedor_(verifyCtx);
-    if (persistedRule.length !== 1 || verifyPlan.errores.length || verifyPlan.efectivas_propuestas.length !== CONFIG_FASE2C_OPERACIONES_.length) {
-      throw new Error('La regla fue escrita, pero la verificación posterior no confirmó el resultado esperado; no reintente con otra configuración sin revisar las hojas.');
+    const verifyAudits = ctxLeerTablaV18_(verifyCtx, 'Auditoria');
+    const expectedMarked = persisted.filter(row => String(row.comentario || '').startsWith(CONFIG_FASE2C_MARCADOR_));
+    if (verifyPlan.cambios_proveedor !== 0 || verifyPlan.errores.length || verifyPlan.efectivas_propuestas.length !== CONFIG_FASE2C_OPERACIONES_.length ||
+      expectedMarked.some(rule => !verifyAudits.some(row => String(row.evento_id) === 'CFG-' + rule.regla_proveedor_id))) {
+      throw new Error('Las reglas fueron escritas, pero la verificación posterior no confirmó el resultado esperado; no reintente con otra configuración sin revisar las hojas.');
     }
-    return { accion: 'CONFIGURACION_APLICADA', filas_agregadas: 1, regla_proveedor_id: rule.regla_proveedor_id,
-      operaciones_verificadas: verifyPlan.efectivas_propuestas.length, sistemas: CONFIG_FASE2C_SISTEMAS_PROVEEDOR_.slice(),
-      auditoria: auditId, motor_activo: procedimientosV19FlagActivo_(verifyCtx) };
+    return { accion: 'CONFIGURACION_APLICADA', filas_agregadas: rulesToInsert.length, reglas_proveedor_ids: rulesToInsert.map(rule => rule.regla_proveedor_id),
+      reglas_verificadas: CONFIG_FASE2C_OPERACIONES_.length, operaciones_verificadas: verifyPlan.efectivas_propuestas.length, sistemas: CONFIG_FASE2C_SISTEMAS_PROVEEDOR_.slice(),
+      auditorias: auditRows.map(row => row.evento_id), motor_activo: procedimientosV19FlagActivo_(verifyCtx) };
   } finally {
     lock.releaseLock();
   }
