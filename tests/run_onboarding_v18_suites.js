@@ -598,7 +598,8 @@ async function testJefaturasAdminFrontendV19() {
   const toasts = [];
   const ui = { modal: '', STATE: {
     managerAdminBusyV19: false, managerAdminPreviewV19: null, managerAdminSelectionsV19: Object.create(null),
-    managerAdminReasonsV19: Object.create(null), managerAdminModeV19: 'PERSONAS', managerAdminDataV19: null
+    managerAdminReasonsV19: Object.create(null), managerAdminModeV19: 'PERSONAS', managerAdminDataV19: null,
+    managerAdminExpandedPersonV19: '', managerAdminExpandedMovementV19: ''
   } };
   const data = {
     solo_lectura: true, motor_activo: false,
@@ -606,13 +607,19 @@ async function testJefaturasAdminFrontendV19() {
     personas: [{ persona_id: 'P-1', nombre: 'Persona prueba', operacion_id: 'SV-SS', jefe_actual: null, estado: 'SIN_JEFATURA', historial: [] }],
     movimientos: [{ movimiento_id: 'M-OLD', codigo: 'ONB-2024-0001', persona_id: 'P-1', persona: 'Persona prueba', operacion_id: 'SV-SS', estado: 'ACTIVO', terminal: false,
       estado_jefatura: 'PENDIENTE_VINCULACION', jefatura_historica_email_informativo: 'legacy@example.test', vinculacion_inicial_disponible: true,
+      reasignacion_disponible: false, autorizaciones_pendientes: 0, historial: [] },
+    { movimiento_id: 'M-OPEN2', codigo: 'OFF-2024-0002', persona_id: 'P-1', persona: 'Persona prueba', operacion_id: 'SV-SS', estado: 'EN_BAJA', terminal: false,
+      estado_jefatura: 'PENDIENTE_VINCULACION', jefatura_historica_email_informativo: '', vinculacion_inicial_disponible: true,
+      reasignacion_disponible: false, autorizaciones_pendientes: 0, historial: [] },
+    { movimiento_id: 'M-CLOSED', codigo: 'ONB-2023-0001', persona_id: 'P-1', persona: 'Persona prueba', operacion_id: 'SV-SS', estado: 'COMPLETADO', terminal: true,
+      estado_jefatura: 'PENDIENTE_VINCULACION', jefatura_historica_email_informativo: 'closed@example.test', vinculacion_inicial_disponible: false,
       reasignacion_disponible: false, autorizaciones_pendientes: 0, historial: [] }],
     usuarios_elegibles_por_operacion: { 'SV-SS': [{ usuario_id: 'U-M1', nombre: 'Jefe elegible', email: 'manager@example.test' }] }
   };
   const context = vm.createContext({
     STATE: ui.STATE,
     esc: value => String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
-    showModal: htmlText => { ui.modal = htmlText; },
+    showModal: (htmlText, medium, extraClass) => { ui.modal = htmlText; ui.modalClass = extraClass || ''; },
     closeModal: async () => {},
     toast: message => toasts.push(String(message)),
     server: async (name, args) => {
@@ -628,16 +635,35 @@ async function testJefaturasAdminFrontendV19() {
     vm.runInContext(extractInlineFunction(name), context);
   }
   await context.openJefaturasAdminV19_();
-  if (!ui.modal.includes('Administración de jefaturas') || !ui.modal.includes('manager@example.test') || !ui.modal.includes('SIN_JEFATURA') || calls.length !== 1) {
-    throw new Error('Actual UI jefatura admin route must render currently scoped employees and eligible identity choices');
+  if (!ui.modal.includes('Administración de jefaturas') || !ui.modal.includes('Persona prueba') || !ui.modal.includes('SIN_JEFATURA') ||
+      ui.modal.includes('data-manager-person-select') || ui.modal.includes('manager@example.test') || ui.modalClass !== 'manager-admin-modal' || calls.length !== 1) {
+    throw new Error('Actual UI jefatura admin route must render a compact collapsed employee list without per-person forms');
   }
+  const personToggle = { dataset: { togglePersonManager: 'P-1' }, matches: selector => selector === '[data-toggle-person-manager]' };
+  await context.jefaturaAdminClickV19_(personToggle);
+  if (!ui.modal.includes('data-manager-person-select="P-1"') || !ui.modal.includes('manager@example.test')) throw new Error('Selecting Gestionar must expand just the selected employee form');
+  const eligibleUsers = data.usuarios_elegibles_por_operacion;
+  data.usuarios_elegibles_por_operacion = { 'SV-SS': [] };
+  context.renderJefaturasAdminV19_();
+  if (!ui.modal.includes('No hay usuarios activos con identidad y permisos') || ui.modal.includes('<select data-manager-person-select=')) throw new Error('No eligible managers must be communicated without inventing a selection');
+  data.usuarios_elegibles_por_operacion = eligibleUsers;
+  context.renderJefaturasAdminV19_();
   const movementModeButton = { dataset: { jefaturaAdminMode: 'MOVIMIENTOS' }, matches: selector => selector === '[data-jefatura-admin-mode]' };
   await context.jefaturaAdminClickV19_(movementModeButton);
-  if (!ui.modal.includes('PENDIENTE_VINCULACION') || !ui.modal.includes('legacy@example.test') || !ui.modal.includes('no verificada') || ui.modal.includes('Confirmar baja')) {
-    throw new Error('Historical movement view must show legacy email only as unverified information and expose no continuity actions');
+  if (!ui.modal.includes('Movimientos por revisar (2)') || !ui.modal.includes('Revisar vínculo') || ui.modal.includes('data-manager-movement-select="M-OLD"') ||
+      !ui.modal.includes('Mostrar movimientos históricos (1)') || !ui.modal.includes('closed@example.test') ||
+      ui.modal.includes('data-preview-link-manager="M-CLOSED"') || ui.modal.includes('data-confirm-link-manager="M-CLOSED"')) {
+    throw new Error('Open movements must be compact and historical movements must be collapsed consultation only');
   }
+  const movementToggle = { dataset: { toggleMovementManager: 'M-OLD' }, matches: selector => selector === '[data-toggle-movement-manager]' };
+  await context.jefaturaAdminClickV19_(movementToggle);
+  if (!ui.modal.includes('data-manager-movement-select="M-OLD"') || ui.modal.includes('data-manager-movement-select="M-CLOSED"')) throw new Error('Revisar vínculo must expand one open movement and never an historical one');
+  const secondMovementToggle = { dataset: { toggleMovementManager: 'M-OPEN2' }, matches: selector => selector === '[data-toggle-movement-manager]' };
+  await context.jefaturaAdminClickV19_(secondMovementToggle);
+  if (ui.modal.includes('data-manager-movement-select="M-OLD"') || !ui.modal.includes('data-manager-movement-select="M-OPEN2"')) throw new Error('Expanding another movement must collapse the prior editor');
   const personModeButton = { dataset: { jefaturaAdminMode: 'PERSONAS' }, matches: selector => selector === '[data-jefatura-admin-mode]' };
   await context.jefaturaAdminClickV19_(personModeButton);
+  await context.jefaturaAdminClickV19_(personToggle);
   const card = { querySelector: selector => selector === '[data-manager-person-select]' ? { value: 'U-M1' } : selector === '[data-manager-person-reason]' ? { value: 'revisión documental' } : null };
   const previewButton = { dataset: { previewPersonManager: 'P-1' }, closest: () => card, matches: selector => selector === '[data-preview-person-manager]' };
   await context.jefaturaAdminClickV19_(previewButton);
@@ -649,6 +675,9 @@ async function testJefaturasAdminFrontendV19() {
   if (calls.map(call => call.name).join('|') !== 'apiWebJefaturasAdministracionV19|apiWebPrevisualizarAsignacionJefaturaV19|apiWebAsignarJefaturaV19|apiWebJefaturasAdministracionV19' ||
       !toasts.some(message => message.includes('Jefatura actualizada')) || ui.STATE.managerAdminBusyV19) {
     throw new Error('Actual jefatura UI must make one explicit mutation after preview and refresh the scoped panel');
+  }
+  if (!html.includes('.manager-admin-modal-backdrop') || !html.includes('@media (max-width: 700px)') || !html.includes('overscroll-behavior: contain')) {
+    throw new Error('Jefatura modal must keep internal scrolling and responsive mobile layout');
   }
   console.log('PASS actual jefatura admin modal loads scoped identities, previews changes, confirms once, and refreshes without continuity/ticket actions');
 }

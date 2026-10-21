@@ -152,7 +152,8 @@ function pruebaJefaturasV19Pura() {
     state.actor = 'rrhh@demo.invalid';
     const adminData = jefaturaV19DatosAdministracion_();
     assert(adminData.solo_lectura && adminData.motor_activo === false && adminData.movimientos.some(row => row.movimiento_id === 'OLD-1' && row.vinculacion_inicial_disponible && row.jefatura_historica_email_informativo === 'jefe-antiguo@demo.invalid'), 'panel administrativo expone movimiento pendiente en alcance y deja el email legacy como pista no verificada');
-    assert(adminData.movimientos.some(row => row.movimiento_id === 'OLD-CLOSED' && row.terminal && row.vinculacion_inicial_disponible), 'movimiento terminal sin snapshot se informa para vínculo histórico explícito, no reasignación');
+    const closedAdminRow = adminData.movimientos.find(row => row.movimiento_id === 'OLD-CLOSED');
+    assert(closedAdminRow && closedAdminRow.terminal && !closedAdminRow.vinculacion_inicial_disponible && !closedAdminRow.reasignacion_disponible, 'movimiento terminal se informa únicamente para consulta');
     assert(adminData.usuarios_elegibles_por_operacion['SV-SS'].some(row => row.usuario_id === 'U-M1') && JSON.stringify(state.tables) === beforeAdminRead, 'catálogo de identidades elegibles es verificado y la consulta no escribe');
     const linkPreview = jefaturaV19PrevisualizarVinculacionInicial_('OLD-1', 'U-M2');
     assert(linkPreview.solo_lectura && linkPreview.jefatura_historica_email_informativo === 'jefe-antiguo@demo.invalid' && linkPreview.jefe_seleccionado.usuario_id === 'U-M2' && JSON.stringify(state.tables) === beforeAdminRead,
@@ -163,6 +164,9 @@ function pruebaJefaturasV19Pura() {
     rejected = false;
     try { jefaturaV19PrevisualizarVinculacionInicial_('OLD-VERIFY', 'U-M2'); } catch (_) { rejected = true; }
     assert(rejected, 'verificación pendiente no permite sustituir el ID snapshot con otra identidad');
+    rejected = false;
+    try { jefaturaV19PrevisualizarVinculacionInicial_('OLD-CLOSED', 'U-M1'); } catch (error) { rejected = /terminales son de solo consulta/.test(error.message); }
+    assert(rejected, 'previsualización de mutación terminal se rechaza en backend');
     const verifyPreview = jefaturaV19PrevisualizarVinculacionInicial_('OLD-VERIFY', 'U-M1');
     assert(verifyPreview.accion === 'VERIFICAR_IDENTIDAD_EXISTENTE' && verifyPreview.jefe_seleccionado.usuario_id === 'U-M1', 'snapshot nominativo existente se verifica únicamente contra la identidad exacta');
     const verifyResult = jefaturaV19ConfirmarVinculacionInicial_('OLD-VERIFY', 'U-M1', 'identidad comprobada');
@@ -184,8 +188,10 @@ function pruebaJefaturasV19Pura() {
       'reintento recupera auditoría e idempotencia sin reescribir el movimiento');
     assert(state.tables.Personas.find(row => row.persona_id === 'P-OLD').jefe_inmediato_usuario_id === '' && linkedMovement.estado === 'ACTIVO',
       'vinculación histórica no cambia la jefatura vigente de Persona ni el estado del movimiento');
-    const terminalLink = jefaturaV19ConfirmarVinculacionInicial_('OLD-CLOSED', 'U-M1', 'vínculo histórico verificado');
-    assert(terminalLink.terminal && state.tables.Movimientos.find(row => row.movimiento_id === 'OLD-CLOSED').estado === 'COMPLETADO', 'vinculación inicial terminal explícita preserva el estado cerrado y no es una reasignación');
+    const beforeTerminalLink = JSON.stringify(state.tables);
+    rejected = false;
+    try { jefaturaV19ConfirmarVinculacionInicial_('OLD-CLOSED', 'U-M1', 'vínculo histórico verificado'); } catch (error) { rejected = /terminales son de solo consulta/.test(error.message); }
+    assert(rejected && JSON.stringify(state.tables) === beforeTerminalLink, 'endpoint rechaza modificación terminal y preserva íntegramente el snapshot histórico');
 
     const previewBefore = JSON.stringify(state.tables);
     const preview = jefaturaV19PrevisualizarReasignacion_('OFF-1');

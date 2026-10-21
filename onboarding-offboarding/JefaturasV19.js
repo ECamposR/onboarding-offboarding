@@ -124,7 +124,7 @@ function jefaturaV19DatosAdministracion_() {
       persona: String(person && person.nombre_completo || ''), operacion_id: movementOperation(movement), estado: String(movement.estado || ''), terminal: discrepancy.terminal,
       estado_jefatura: verificationStatus, jefatura_estado_inconsistente: inconsistentSnapshot, jefatura_historica_email_informativo: String(movement.jefatura_email || ''),
       snapshot_jefe: displayUser(movement.jefe_inmediato_usuario_id_snapshot), jefe_actual: displayUser(discrepancy.personaJefeUsuarioId),
-      discrepancia: discrepancy.discrepancia, vinculacion_inicial_disponible: missingSnapshot || verificationPending, verificacion_pendiente: verificationPending,
+      discrepancia: discrepancy.discrepancia, vinculacion_inicial_disponible: !discrepancy.terminal && (missingSnapshot || verificationPending), verificacion_pendiente: verificationPending,
       reasignacion_disponible: !discrepancy.terminal && discrepancy.discrepancia && !!discrepancy.personaJefeUsuarioId,
       autorizaciones_pendientes: pending.length, historial: audits.filter(row => row.entidad === 'MOVIMIENTO' && String(row.entidad_id) === String(movement.movimiento_id) && /JEFATURA/.test(String(row.accion || '')))
         .map(row => ({ fecha: row.fecha_hora instanceof Date ? row.fecha_hora.toISOString() : String(row.fecha_hora || ''), accion: String(row.accion || ''), usuario: String(row.usuario || ''), motivo: String(row.motivo || '') })) };
@@ -139,6 +139,7 @@ function jefaturaV19PrevisualizarVinculacionInicial_(movementId, managerUserId) 
   if (matches.length !== 1) throw new Error(matches.length ? 'El movimiento está duplicado.' : 'El movimiento no existe.');
   const movement = matches[0].data;
   jefaturaV19ExigirGestion_(profile, ctx, movement.operacion_id);
+  if (movEstadoTerminalV18_(movement.estado)) throw new Error('Los movimientos terminales son de solo consulta; no se vincula ni verifica su jefatura por este flujo.');
   const snapshotId = String(movement.jefe_inmediato_usuario_id_snapshot || '');
   const verificationPending = String(movement.jefatura_verificacion_estado || '') === 'PENDIENTE_VERIFICACION';
   const initialPending = !snapshotId && String(movement.jefatura_verificacion_estado || 'PENDIENTE_VINCULACION') === 'PENDIENTE_VINCULACION';
@@ -185,6 +186,7 @@ function jefaturaV19ConfirmarVinculacionInicial_(movementId, managerUserId, just
     if (matches.length !== 1) throw new Error(matches.length ? 'El movimiento está duplicado.' : 'El movimiento no existe.');
     const record = matches[0], movement = record.data;
     jefaturaV19ExigirGestion_(profile, ctx, movement.operacion_id);
+    if (movEstadoTerminalV18_(movement.estado)) throw new Error('Los movimientos terminales son de solo consulta; no se modifica su jefatura por este flujo.');
     const selectedId = String(managerUserId || '').trim();
     if (String(movement.jefe_inmediato_usuario_id_snapshot || '')) {
       try { jefaturaV19RecuperarAuditoriaVinculacion_(ctx, movement); } catch (_) { throw new Error('La vinculación quedó registrada, pero falta completar su auditoría; reintente la misma operación.'); }
