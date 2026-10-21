@@ -33,12 +33,16 @@ function verificarInicializacionGlobalAppsScript() {
       providerServiceLoaded: typeof bajaProveedorV19CrearBorrador_ === 'function',
       providerDiagnosticLoaded: typeof diagnosticarBajasProveedorV19 === 'function',
       phase2PreviewLoaded: typeof previsualizarConfiguracionFase2CV19 === 'function',
-      phase2ApplyLoaded: typeof aplicarConfiguracionProveedorFase2CV19 === 'function'
+      phase2ApplyLoaded: typeof aplicarConfiguracionProveedorFase2CV19 === 'function',
+      jefaturaDiagnosticLoaded: typeof diagnosticarJefaturasV19 === 'function',
+      jefaturaServiceLoaded: typeof jefaturaV19ConfirmarReasignacion_ === 'function',
+      jefaturaIdentityCatalogLoaded: typeof JEFATURAS_V19_ESTADOS_ !== 'undefined'
     })`, gas);
     if (JSON.stringify(contract.destinations) !== JSON.stringify(contract.continuityDestinations) ||
         contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded || !contract.providerServiceLoaded || !contract.providerDiagnosticLoaded ||
-        !contract.phase2PreviewLoaded || !contract.phase2ApplyLoaded) {
-      throw new Error('Apps Script global initialization produced an incomplete continuity contract.');
+        !contract.phase2PreviewLoaded || !contract.phase2ApplyLoaded || !contract.jefaturaDiagnosticLoaded ||
+        !contract.jefaturaServiceLoaded || !contract.jefaturaIdentityCatalogLoaded) {
+      throw new Error('Apps Script global initialization produced an incomplete continuity and manager identity contract.');
     }
   };
   load(loadOrder);
@@ -71,6 +75,7 @@ const files = [
   'Instalador.js',
   'ProcedimientosV19.js',
   'ContinuidadAccesosV19.js',
+  'JefaturasV19.js',
   'BackendDB.js',
   'BackendDBV18.js',
   'BackendAuth.js',
@@ -106,6 +111,7 @@ const files = [
   'PruebasCancelacionV19.js',
   'PruebasProcedimientosV19.js',
   'PruebasContinuidadAccesosV19.js',
+  'PruebasJefaturasV19.js',
   'BajasProveedorV19.js',
   'PruebasBajasProveedorV19.js',
   'ConfiguracionFase2CV19.js',
@@ -137,6 +143,7 @@ const suites = [
   'pruebaDetalleTerminalHistorialV19Pura',
   'pruebaProcedimientosV19Pura',
   'pruebaContinuidadAccesosV19Pura',
+  'pruebaJefaturasV19Pura',
   'pruebaBajasProveedorV19Pura',
   'pruebaConfiguracionFase2CV19Pura'
 ];

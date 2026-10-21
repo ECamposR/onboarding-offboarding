@@ -1311,6 +1311,19 @@ function apiCrearOnboarding(
 
     };
 
+    const jefaturaCtx = ctxCrearV18_();
+    const personaParaSnapshot = personaNueva
+      ? registroPersona
+      : ctxPorIndiceV18_(jefaturaCtx, 'Personas', 'persona_id', personaId);
+    if (!personaParaSnapshot) throw new Error('La persona indicada no existe.');
+    const jefaturaSnapshot = jefaturaV19CapturarSnapshotMovimiento_(jefaturaCtx, personaParaSnapshot, datos.operacion_id,
+      datos.jefatura_email, ahora, datos.creado_por, personaNueva);
+    if (personaNueva) {
+      registroPersona.jefe_inmediato_usuario_id = personaParaSnapshot.jefe_inmediato_usuario_id || '';
+      registroPersona.jefatura_actualizado_por = personaParaSnapshot.jefatura_actualizado_por || '';
+      registroPersona.jefatura_actualizada_at = personaParaSnapshot.jefatura_actualizada_at || '';
+    }
+
     /**
      * Registro del movimiento.
      */
@@ -1374,7 +1387,9 @@ function apiCrearOnboarding(
         tareas.perfil_proceso_id || '',
 
       procedimiento_snapshot_json:
-        tareas.procedimiento_snapshot_json || ''
+        tareas.procedimiento_snapshot_json || '',
+
+      ...jefaturaSnapshot
 
     };
 
@@ -1489,6 +1504,12 @@ function apiCrearOnboarding(
           fecha_ingreso:
             datos.fecha_ingreso_iso,
 
+          jefe_inmediato_usuario_id_snapshot:
+            jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot,
+
+          jefatura_verificacion_estado:
+            jefaturaSnapshot.jefatura_verificacion_estado,
+
           tareas_generadas:
             registrosTareas.length
 
@@ -1498,6 +1519,17 @@ function apiCrearOnboarding(
         'Registro inicial de onboarding'
 
     };
+
+    const auditorias = [auditoria];
+    if (personaNueva && jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot) {
+      const assignmentAuditId = dbNuevoId_();
+      registroPersona.jefatura_ultima_auditoria_id = assignmentAuditId;
+      registroPersona.jefatura_ultima_anterior_id = '';
+      registroPersona.jefatura_ultima_motivo = 'Asignación inicial de jefatura verificada por RR. HH. al registrar el onboarding.';
+      auditorias.push({ evento_id: assignmentAuditId, fecha_hora: ahora, usuario: datos.creado_por, entidad: 'JEFATURA_PERSONA', entidad_id: personaId,
+        accion: 'ASIGNAR_JEFE_INMEDIATO', valor_anterior: JSON.stringify({ usuario_id: '' }),
+        valor_nuevo: JSON.stringify({ usuario_id: jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot }), motivo: registroPersona.jefatura_ultima_motivo });
+    }
 
     /**
      * Validar estructuras antes de escribir.
@@ -1526,10 +1558,7 @@ function apiCrearOnboarding(
         )
     );
 
-    dbObjetoFila_(
-      'Auditoria',
-      auditoria
-    );
+    auditorias.forEach(row => dbObjetoFila_('Auditoria', row));
 
     /**
      * Escrituras.
@@ -1559,12 +1588,7 @@ function apiCrearOnboarding(
       registrosTareas
     );
 
-    movInsertarFilas_(
-      'Auditoria',
-      [
-        auditoria
-      ]
-    );
+    movInsertarFilas_('Auditoria', auditorias);
 
     SpreadsheetApp.flush();
 
@@ -1640,6 +1664,7 @@ function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
     if (!persona) {
       throw new Error('La persona indicada no existe.');
     }
+    const jefaturaSnapshot = jefaturaV19CapturarSnapshotMovimiento_(ctx, persona, datos.operacion_id, datos.jefatura_email, ahora, datos.creado_por, personaNueva);
 
     const movimientoId = dbNuevoId_();
     const codigo = movSiguienteCodigo_('ONBOARDING', ahora, ctx);
@@ -1664,6 +1689,7 @@ function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
       observaciones: datos.observaciones,
       perfil_proceso_id: tareasBase.perfil_proceso_id || '',
       procedimiento_snapshot_json: tareasBase.procedimiento_snapshot_json || '',
+      ...jefaturaSnapshot,
       estado_incorporacion: 'PENDIENTE',
       fecha_incorporacion_real: '',
       incorporacion_confirmada_por: '',
@@ -1708,13 +1734,25 @@ function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
         persona_id: personaId,
         operacion_id: datos.operacion_id,
         fecha_ingreso: datos.fecha_ingreso_iso,
-        tareas_generadas: tareas.length
+        tareas_generadas: tareas.length,
+        jefe_inmediato_usuario_id_snapshot: jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot,
+        jefatura_verificacion_estado: jefaturaSnapshot.jefatura_verificacion_estado
       }),
       motivo: 'Registro inicial de onboarding'
     };
 
     // Validar todas las filas completas, encabezados y límites antes del primer dato.
-    const filas = { Personas: personaNueva ? [persona] : [], Movimientos: [movimiento], Tareas: tareas, Auditoria: [auditoria] };
+    const auditorias = [auditoria];
+    if (personaNueva && jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot) {
+      const assignmentAuditId = dbNuevoId_();
+      person.jefatura_ultima_auditoria_id = assignmentAuditId;
+      person.jefatura_ultima_anterior_id = '';
+      person.jefatura_ultima_motivo = 'Asignación inicial de jefatura verificada por RR. HH. al registrar el onboarding.';
+      auditorias.push({ evento_id: assignmentAuditId, fecha_hora: ahora, usuario: datos.creado_por, entidad: 'JEFATURA_PERSONA', entidad_id: personaId,
+        accion: 'ASIGNAR_JEFE_INMEDIATO', valor_anterior: JSON.stringify({ usuario_id: '' }), valor_nuevo: JSON.stringify({ usuario_id: jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot }),
+        motivo: person.jefatura_ultima_motivo });
+    }
+    const filas = { Personas: personaNueva ? [persona] : [], Movimientos: [movimiento], Tareas: tareas, Auditoria: auditorias };
     const limites = {};
     ['Personas', 'Movimientos', 'Tareas'].forEach(tabla => {
       if (filas[tabla].length) {
@@ -1724,10 +1762,10 @@ function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
       }
     });
     ctxCabecerasV18_(ctx, 'Auditoria');
-    dbObjetoFila_('Auditoria', auditoria);
+    auditorias.forEach(dbObjetoFila_.bind(null, 'Auditoria'));
     const hojaAuditoria = ctxHojaV18_(ctx, 'Auditoria');
     const inicioAuditoria = Math.max(2, hojaAuditoria.getLastRow() + 1);
-    const auditoriaFila = dbObjetoFila_('Auditoria', auditoria);
+    const auditoriaFilas = auditorias.map(item => dbObjetoFila_('Auditoria', item));
     const operacion = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', datos.operacion_id);
     if (!operacion) throw new Error('Operación inexistente o inactiva.');
 
@@ -1739,7 +1777,7 @@ function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
     if (filas.Personas.length) ctxAsegurarFilasV18_(ctx, 'Personas', limites.Personas.firstAvailableRow);
     ctxAsegurarFilasV18_(ctx, 'Movimientos', limites.Movimientos.firstAvailableRow);
     ctxAsegurarFilasV18_(ctx, 'Tareas', limites.Tareas.firstAvailableRow + tareas.length - 1);
-    ctxAsegurarFilasV18_(ctx, 'Auditoria', inicioAuditoria);
+    ctxAsegurarFilasV18_(ctx, 'Auditoria', inicioAuditoria + auditorias.length - 1);
 
     perfV18Fase_('escritura', () => {
       const medicion = PERF_DIAGNOSTICO_V18_ACTUAL_;
@@ -1751,8 +1789,8 @@ function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
       if (medicion) medicion.movimientosInsertados = 1;
       ctxEscribirRangoV18_(ctx, 'Tareas', limites.Tareas.firstAvailableRow, 1, tareas.map(t => dbObjetoFila_('Tareas', t)));
       if (medicion) medicion.tareasInsertadas = tareas.length;
-      ctxEscribirRangoV18_(ctx, 'Auditoria', inicioAuditoria, 1, [auditoriaFila]);
-      if (medicion) medicion.auditoriasInsertadas = 1;
+      ctxEscribirRangoV18_(ctx, 'Auditoria', inicioAuditoria, 1, auditoriaFilas);
+      if (medicion) medicion.auditoriasInsertadas = auditorias.length;
     }, 'writesMs');
 
     const creado = {

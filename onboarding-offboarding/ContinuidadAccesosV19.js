@@ -69,16 +69,55 @@ function continuidadV19ResolverHito_(ctx, movement, condition, systemId) {
     if (matching.length > 1) throw new Error('Configuración ambigua de autorización para ' + condition + ' en alcance ' + scope.tipo + (systemId ? ' y sistema ' + systemId : '') + '.');
     if (!matching.length) continue;
     const rule = matching[0];
-    if (typeof rule.aprobacion_requerida !== 'boolean' || !AUTH_ROLES.includes(rule.rol_aprobador)) throw new Error('La regla de autorización de ' + condition + ' está incompleta.');
+    if (typeof rule.aprobacion_requerida !== 'boolean' || !(AUTH_ROLES.includes(rule.rol_aprobador) || rule.rol_aprobador === 'JEFE_INMEDIATO')) throw new Error('La regla de autorización de ' + condition + ' está incompleta.');
     return { approvalRequired: rule.aprobacion_requerida, role: rule.rol_aprobador, ruleId: rule.regla_hito_id, scope: scope.tipo, scopeId: scope.id, systemId: String(rule.sistema_id || '') };
   }
   throw new Error('Falta configurar el hito CONTINUIDAD_CUENTA / ' + condition + ' para ' + movement.operacion_id + '.');
 }
 
-function continuidadV19ExigirAutorizador_(ctx, profile, movement, role) {
+function continuidadV19ExigirAutorizador_(ctx, profile, movement, record) {
+  const role = String(record.rol_aprobador || '');
+  if (role === 'JEFE_INMEDIATO') {
+    const expectedId = String(record.aprobador_esperado_usuario_id || '');
+    if (!expectedId || !profile.usuario_id || profile.usuario_id !== expectedId) {
+      throw new Error('La decisión corresponde únicamente al jefe inmediato verificado para este movimiento.');
+    }
+    const assignedId = String(movement.jefatura_autorizador_actual_usuario_id || movement.jefe_inmediato_usuario_id_snapshot || '');
+    if (!assignedId || expectedId !== assignedId || !['VERIFICADA', 'REASIGNADA'].includes(String(movement.jefatura_verificacion_estado || ''))) {
+      throw new Error('La identidad esperada de la aprobación no coincide con la autoridad registrada en el movimiento. RR. HH. debe revisar la asignación.');
+    }
+    if (jefaturaV19DiscrepanciaMovimiento_(ctx, movement).discrepancia) {
+      throw new Error('La jefatura actual difiere de la autoridad asignada a este movimiento. RR. HH. debe revisar y confirmar la reasignación antes de aprobar.');
+    }
+    const expected = jefaturaV19UsuarioPorId_(ctx, expectedId);
+    if (!expected || expected.activo !== true) {
+      throw new Error('La identidad esperada del jefe inmediato ya no está habilitada.');
+    }
+    if (!profile.permisos.some(permission => permission.operacion_id === '*' || permission.operacion_id === movement.operacion_id)) {
+      throw new Error('El jefe inmediato ya no tiene permisos con alcance en la operación de este movimiento.');
+    }
+    return;
+  }
   if (!AUTH_ROLES.includes(role) || !authTienePermisoContextoV18_(profile, role, movement.operacion_id, ctx)) {
     throw new Error('No tenés autorización para resolver esta solicitud de continuidad.');
   }
+}
+
+function continuidadV19AprobadorEsperado_(ctx, movement, rule) {
+  if (!rule.approvalRequired || rule.role !== 'JEFE_INMEDIATO') return { usuarioId: '', email: '' };
+  const assignedId = String(movement.jefatura_autorizador_actual_usuario_id || movement.jefe_inmediato_usuario_id_snapshot || '');
+  if (!assignedId || !['VERIFICADA', 'REASIGNADA'].includes(String(movement.jefatura_verificacion_estado || ''))) {
+    throw new Error('La aprobación por jefe inmediato está bloqueada: el movimiento no tiene una jefatura nominativa verificada.');
+  }
+  const discrepancy = jefaturaV19DiscrepanciaMovimiento_(ctx, movement);
+  if (discrepancy.discrepancia) throw new Error('La jefatura cambió; RR. HH. debe previsualizar y confirmar la reasignación antes de crear una aprobación pendiente.');
+  const user = jefaturaV19UsuarioPorId_(ctx, assignedId);
+  if (!user || user.activo !== true) throw new Error('El jefe inmediato asignado no es una cuenta activa de la aplicación.');
+  const managerProfile = authConstruirPerfilContextoV18_(ctx, user.email);
+  if (!managerProfile.usuario_id || managerProfile.usuario_id !== assignedId || !managerProfile.permisos.some(permission => permission.operacion_id === '*' || permission.operacion_id === movement.operacion_id)) {
+    throw new Error('El jefe inmediato no tiene una identidad habilitada con alcance suficiente en la operación.');
+  }
+  return { usuarioId: assignedId, email: authNormalizarEmail_(user.email) };
 }
 
 function continuidadV19EjecutarMutacion_(movementId, action, callback) {
@@ -132,7 +171,8 @@ function continuidadV19Base_(movement, source, profile, now) {
     movimiento_alta_origen_id: source.access.movimiento_alta_id || '',
     estado_aseguramiento: 'PENDIENTE', actuacion_seguridad: '', asegurado_por: '', asegurado_at: '',
     estado_continuidad: 'NO_SOLICITADA', autorizacion_requerida: '', rol_aprobador: '', regla_hito_id: '', alcance_regla_tipo: '', alcance_regla_id: '',
-    estado_autorizacion: '', solicitud_tipo: '', custodio_email: '', custodio_propuesto_email: '',
+    estado_autorizacion: '', aprobador_esperado_usuario_id: '', aprobador_esperado_email: '',
+    solicitud_tipo: '', custodio_email: '', custodio_propuesto_email: '',
     justificacion: '', proxima_revision: '', proxima_revision_propuesta: '', solicitada_por: '',
     solicitada_at: '', decidida_por: '', decidida_at: '', motivo_decision: '', liberada_por: '',
     liberada_at: '', destino_final: '', destino_final_propuesto: '', destino_final_estado: '',
@@ -313,6 +353,8 @@ function continuidadV19Snapshot_(row) {
     alcance_regla_tipo: row.alcance_regla_tipo,
     alcance_regla_id: row.alcance_regla_id,
     estado_autorizacion: row.estado_autorizacion,
+    aprobador_esperado_usuario_id: row.aprobador_esperado_usuario_id || '',
+    aprobador_esperado_email: row.aprobador_esperado_email || '',
     solicitud_tipo: row.solicitud_tipo,
     custodio_email: row.custodio_email,
     custodio_propuesto_email: row.custodio_propuesto_email,
@@ -451,10 +493,12 @@ function continuidadV19SolicitarLote_(movementId, requests) {
         return { record: item.record, base: item.base, next: item.base, action: 'SOLICITAR_CONTINUIDAD_ACCESO' };
       }
       const rule = continuidadV19ResolverHito_(ctx, movement, 'CONTINUIDAD_SOLICITADA', item.source.access.sistema_id);
+      const expectedApprover = continuidadV19AprobadorEsperado_(ctx, movement, rule);
       const next = Object.assign({}, item.base, {
         estado_continuidad: 'SOLICITADA', autorizacion_requerida: rule.approvalRequired, rol_aprobador: rule.role,
         regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
-        estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA', solicitud_tipo: 'CONSERVACION',
+        estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA',
+        aprobador_esperado_usuario_id: expectedApprover.usuarioId, aprobador_esperado_email: expectedApprover.email, solicitud_tipo: 'CONSERVACION',
         custodio_email: email, custodio_propuesto_email: '', justificacion: justification,
         proxima_revision: review.stored, proxima_revision_propuesta: '', solicitada_por: profile.email,
         solicitada_at: now, decidida_por: '', decidida_at: '', motivo_decision: '', destino_final: '', destino_final_propuesto: '', destino_final_estado: ''
@@ -482,11 +526,11 @@ function continuidadV19AutorizarLote_(movementId, decisions) {
       if (decision === 'RECHAZAR' && (!reason || reason.length > 1000)) throw new Error('El rechazo requiere un motivo breve.');
       const already = current.estado_autorizacion === (decision === 'AUTORIZAR' ? 'AUTORIZADA' : 'RECHAZADA');
       if (already && current.solicitud_tipo) {
-        continuidadV19ExigirAutorizador_(ctx, profile, movement, current.rol_aprobador);
+        continuidadV19ExigirAutorizador_(ctx, profile, movement, current);
         return { record, base: current, next: current, action: decision === 'AUTORIZAR' ? 'AUTORIZAR_CONTINUIDAD_ACCESO' : 'RECHAZAR_CONTINUIDAD_ACCESO' };
       }
       if (current.estado_autorizacion !== 'PENDIENTE' || !current.autorizacion_requerida || !current.solicitud_tipo) throw new Error('Una de las cuentas no tiene autorización pendiente.');
-      continuidadV19ExigirAutorizador_(ctx, profile, movement, current.rol_aprobador);
+      continuidadV19ExigirAutorizador_(ctx, profile, movement, current);
       const next = Object.assign({}, current, { estado_autorizacion: decision === 'AUTORIZAR' ? 'AUTORIZADA' : 'RECHAZADA', decidida_por: profile.email, decidida_at: now, motivo_decision: reason });
       if (decision === 'RECHAZAR') {
         if (current.solicitud_tipo === 'CONSERVACION') next.estado_continuidad = 'RECHAZADA';
@@ -527,8 +571,10 @@ function continuidadV19Revisar_(movementId, accessId, decision) {
     const nextDate = continuidadV19Fecha_(decision && decision.proxima_revision, ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movement.operacion_id));
     if (nextDate.key < calendarioV19HoyOperacion_(ctx, movement.operacion_id, now)) throw new Error('La próxima revisión no puede estar en el pasado.');
     const rule = continuidadV19ResolverHito_(ctx, movement, 'CONTINUIDAD_SOLICITADA', record.data.sistema_id);
+    const expectedApprover = continuidadV19AprobadorEsperado_(ctx, movement, rule);
     const current = record.data;
     const next = Object.assign({}, current, { solicitud_tipo: 'RENOVACION', proxima_revision_propuesta: nextDate.stored, autorizacion_requerida: rule.approvalRequired, rol_aprobador: rule.role,
+      aprobador_esperado_usuario_id: expectedApprover.usuarioId, aprobador_esperado_email: expectedApprover.email,
       regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
       estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA', decidida_por: '', decidida_at: '', motivo_decision: '' });
     if (!rule.approvalRequired) { next.proxima_revision = nextDate.stored; next.proxima_revision_propuesta = ''; }
@@ -549,7 +595,9 @@ function continuidadV19CambiarCustodio_(movementId, accessId, newCustodianEmail,
     const reason = String(justification || '').trim();
     if (!reason || reason.length > 1000) throw new Error('El cambio de custodio requiere una justificación.');
     const rule = continuidadV19ResolverHito_(ctx, movement, 'CAMBIO_CUSTODIO_SOLICITADO', record.data.sistema_id);
+    const expectedApprover = continuidadV19AprobadorEsperado_(ctx, movement, rule);
     const next = Object.assign({}, record.data, { solicitud_tipo: 'CAMBIO_CUSTODIO', custodio_propuesto_email: email, autorizacion_requerida: rule.approvalRequired,
+      aprobador_esperado_usuario_id: expectedApprover.usuarioId, aprobador_esperado_email: expectedApprover.email,
       regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
       rol_aprobador: rule.role, estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA', decidida_por: '', decidida_at: '', motivo_decision: '' });
     if (!rule.approvalRequired) { next.custodio_email = email; next.custodio_propuesto_email = ''; }
@@ -568,7 +616,9 @@ function continuidadV19Liberar_(movementId, accessId, destination, justification
     const reason = String(justification || '').trim();
     if (!reason || reason.length > 1000) throw new Error('Liberar la continuidad requiere una justificación.');
     const rule = continuidadV19ResolverHito_(ctx, movement, 'LIBERACION_CONTINUIDAD_SOLICITADA', record.data.sistema_id);
+    const expectedApprover = continuidadV19AprobadorEsperado_(ctx, movement, rule);
     const next = Object.assign({}, record.data, { solicitud_tipo: 'LIBERACION', destino_final_propuesto: dest, autorizacion_requerida: rule.approvalRequired,
+      aprobador_esperado_usuario_id: expectedApprover.usuarioId, aprobador_esperado_email: expectedApprover.email,
       regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
       rol_aprobador: rule.role, estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA', decidida_por: '', decidida_at: '', motivo_decision: '' });
     if (!rule.approvalRequired) {

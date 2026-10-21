@@ -123,7 +123,7 @@ function pruebaContinuidadAccesosV19Pura() {
     assert(Array.isArray(noSheetsPlan) && noSheetsPlan.length === 0, 'la prevalidación reconoce ContinuidadAccesos ausente como hoja aditiva y no escribe');
 
     const headersConfig = ['clave', 'valor', 'descripcion'];
-    const configRows = [headersConfig, ['VERSION_DB', '1.2.0', 'schema'], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag']];
+    const configRows = [headersConfig, ['VERSION_DB', '1.4.0', 'schema'], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag']];
     const configSheet = {
       getLastRow: () => configRows.length,
       getMaxColumns: () => headersConfig.length,
@@ -135,7 +135,7 @@ function pruebaContinuidadAccesosV19Pura() {
       })
     };
     instaladorActualizarVersionDB_({ getSheetByName: () => configSheet });
-    assert(configRows[1][1] === '1.4.0' && configRows[2][1] === 'NO' && configRows[2][0] === 'PROCEDIMIENTOS_V19_ACTIVO', 'migración de versión cambia únicamente VERSION_DB y conserva flag apagado');
+    assert(configRows[1][1] === '1.5.0' && configRows[2][1] === 'NO' && configRows[2][0] === 'PROCEDIMIENTOS_V19_ACTIVO', 'migración de versión cambia únicamente VERSION_DB y conserva flag apagado');
     const configWithoutVersion = [headersConfig, ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag']];
     const configMissingVersionSheet = Object.assign({}, configSheet, {
       getLastRow: () => configWithoutVersion.length,
@@ -147,7 +147,7 @@ function pruebaContinuidadAccesosV19Pura() {
       })
     });
     instaladorActualizarVersionDB_({ getSheetByName: () => configMissingVersionSheet });
-    assert(configWithoutVersion[1][0] === 'PROCEDIMIENTOS_V19_ACTIVO' && configWithoutVersion[1][1] === 'NO' && configWithoutVersion[2][0] === 'VERSION_DB' && configWithoutVersion[2][1] === '1.4.0',
+    assert(configWithoutVersion[1][0] === 'PROCEDIMIENTOS_V19_ACTIVO' && configWithoutVersion[1][1] === 'NO' && configWithoutVersion[2][0] === 'VERSION_DB' && configWithoutVersion[2][1] === '1.5.0',
       'si VERSION_DB falta, la migración la agrega sin modificar flags ni otras claves');
 
     const savedMilestones = state.tables.ReglasHitos.slice();

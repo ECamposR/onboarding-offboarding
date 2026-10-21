@@ -3,7 +3,7 @@
  * ============================================================
  * ONBOARDING / OFFBOARDING
  * INSTALADOR DE BASE DE DATOS
- * Versión: 1.1.0
+ * Versión: 1.5.0
  * ============================================================
  *
  * Ejecutar desde Apps Script vinculado a un Spreadsheet vacío.
@@ -22,7 +22,7 @@
  * - No crea movimientos ni empleados ficticios.
  */
 
-const DB_VERSION = '1.4.0';
+const DB_VERSION = '1.5.0';
 
 const DB = {
 
@@ -38,7 +38,8 @@ const DB = {
   Usuarios: [
     'email',
     'nombre',
-    'activo'
+    'activo',
+    'usuario_id'
   ],
 
   Permisos: [
@@ -59,7 +60,13 @@ const DB = {
     'persona_id',
     'nombre_completo',
     'correo_corporativo',
-    'estado_laboral'
+    'estado_laboral',
+    'jefe_inmediato_usuario_id',
+    'jefatura_actualizado_por',
+    'jefatura_actualizada_at',
+    'jefatura_ultima_auditoria_id',
+    'jefatura_ultima_anterior_id',
+    'jefatura_ultima_motivo'
   ],
 
   Movimientos: [
@@ -90,7 +97,17 @@ const DB = {
     'cancelacion_solicitada_por',
     'cancelacion_solicitada_at',
     'perfil_proceso_id',
-    'procedimiento_snapshot_json'
+    'procedimiento_snapshot_json',
+    'jefe_inmediato_usuario_id_snapshot',
+    'jefe_inmediato_email_snapshot',
+    'jefatura_verificacion_estado',
+    'jefatura_autorizador_actual_usuario_id',
+    'jefatura_reasignada_por',
+    'jefatura_reasignada_at',
+    'jefatura_reasignacion_motivo',
+    'jefatura_ultima_auditoria_id',
+    'jefatura_ultima_auditoria_anterior_json',
+    'jefatura_ultima_auditoria_nuevo_json'
   ],
 
   Tareas: [
@@ -274,7 +291,9 @@ const DB = {
     'ultima_auditoria_accion',
     'ultima_auditoria_anterior_json',
     'ultima_auditoria_nuevo_json',
-    'ultima_auditoria_motivo'
+    'ultima_auditoria_motivo',
+    'aprobador_esperado_usuario_id',
+    'aprobador_esperado_email'
   ],
 
   Activos: [
@@ -372,6 +391,7 @@ function instalarBaseDatos() {
 
     // La validación estricta final confirma el esquema actual antes de preparar.
     verificarDestinoEstrictamente_(ss);
+    instaladorVerificarIdentidadesJefaturaV19_(ss);
 
     // Crear estructura.
     Object.entries(DB).forEach(([nombre, columnas]) => {
@@ -482,7 +502,7 @@ function verificarDestino_(ss) {
 
     if (!sh || sh.getLastRow() === 0) return;
 
-    if (sh.getMaxColumns() < columnas.length && !['Notificaciones', 'EventosNotificacion', 'Movimientos', 'Accesos', 'Activos', 'Operaciones'].includes(nombre)) {
+    if (sh.getMaxColumns() < columnas.length && !['Notificaciones', 'EventosNotificacion', 'Movimientos', 'Accesos', 'Activos', 'Operaciones', 'Usuarios', 'Personas', 'ContinuidadAccesos'].includes(nombre)) {
       throw new Error(
         'La hoja "' + nombre +
         '" tiene menos columnas de las esperadas.'
@@ -490,7 +510,19 @@ function verificarDestino_(ss) {
     }
 
     const actuales = instaladorLeerEncabezados_(sh);
-    if (JSON.stringify(actuales) === JSON.stringify(columnas)) return;
+    if (JSON.stringify(actuales) === JSON.stringify(columnas)) {
+      if (nombre === 'Usuarios' && instaladorUsuariosJefaturasRequiereBackfillV19_(sh, columnas)) {
+        migraciones.push(() => instaladorMigrarJefaturasV19_(sh, nombre, columnas));
+      }
+      return;
+    }
+
+    if (['Usuarios', 'Personas', 'Movimientos', 'ContinuidadAccesos'].includes(nombre) &&
+        instaladorJefaturasSchemaReconocidoV19_(nombre, actuales, columnas)) {
+      instaladorValidarRangoColumnasJefaturasV19_(sh, actuales.length, columnas.length);
+      migraciones.push(() => instaladorMigrarJefaturasV19_(sh, nombre, columnas));
+      return;
+    }
 
     if (nombre === 'Operaciones' && JSON.stringify(actuales) === JSON.stringify(INSTALADOR_OPERACIONES_V19_D_)) {
       migraciones.push(() => instaladorAnexarColumnasV19_(sh, nombre, INSTALADOR_OPERACIONES_V19_D_, columnas));
@@ -558,9 +590,108 @@ function verificarDestino_(ss) {
   if (typeof procedimientosV19ValidarInstaladorPreflight_ === 'function') {
     procedimientosV19ValidarInstaladorPreflight_(ss);
   }
+  instaladorValidarUsuariosJefaturasPreflightV19_(ss);
 
   return migraciones;
 
+}
+
+function instaladorUsuariosJefaturasRequiereBackfillV19_(sheet, columnas) {
+  const idIndex = columnas.indexOf('usuario_id');
+  if (idIndex < 0 || sheet.getLastRow() < 2) return false;
+  return sheet.getRange(2, idIndex + 1, sheet.getLastRow() - 1, 1).getValues()
+    .some(row => !String(row[0] || '').trim());
+}
+
+function instaladorJefaturasSchemaReconocidoV19_(nombre, actuales, columnas) {
+  const anteriores = {
+    Usuarios: ['email', 'nombre', 'activo'],
+    Personas: ['persona_id', 'nombre_completo', 'correo_corporativo', 'estado_laboral'],
+    Movimientos: columnas.slice(0, columnas.indexOf('jefe_inmediato_usuario_id_snapshot')),
+    ContinuidadAccesos: columnas.slice(0, columnas.indexOf('aprobador_esperado_usuario_id'))
+  }[nombre];
+  if (!anteriores || actuales.length < anteriores.length || actuales.length > columnas.length) return false;
+  return JSON.stringify(actuales) === JSON.stringify(columnas.slice(0, actuales.length)) &&
+    JSON.stringify(columnas.slice(0, anteriores.length)) === JSON.stringify(anteriores);
+}
+
+function instaladorValidarRangoColumnasJefaturasV19_(sheet, currentWidth, targetWidth) {
+  const lastRow = Math.max(1, sheet.getLastRow());
+  const existingTargetWidth = Math.min(targetWidth, sheet.getMaxColumns());
+  if (existingTargetWidth > currentWidth) {
+    const values = sheet.getRange(1, currentWidth + 1, lastRow, existingTargetWidth - currentWidth).getValues();
+    if (values.some(row => row.some(value => value !== '' && value != null))) {
+      throw new Error('Las columnas que se agregarían para jefaturas contienen datos fuera del esquema reconocido; no se migrará.');
+    }
+  }
+}
+
+function instaladorValidarUsuariosJefaturasPreflightV19_(ss) {
+  const sheet = ss.getSheetByName('Usuarios');
+  if (!sheet || sheet.getLastRow() < 2) return;
+  const headers = instaladorLeerEncabezados_(sheet);
+  const emailCol = headers.indexOf('email');
+  const idCol = headers.indexOf('usuario_id');
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).getValues();
+  const emails = new Set();
+  const ids = new Set();
+  rows.forEach((row, index) => {
+    const email = authNormalizarEmail_(String(row[emailCol] || ''));
+    const name = String(row[headers.indexOf('nombre')] || '').trim();
+    const id = idCol >= 0 ? String(row[idCol] || '').trim() : '';
+    // `activo` may contain FALSE in a validated checkbox row without a user.
+    if (!email && !name && !id) return;
+    if (!email) throw new Error('Usuarios tiene una fila lógica sin email en la fila ' + (index + 2) + '; no se asignarán identidades.');
+    if (emails.has(email)) throw new Error('Usuarios contiene emails duplicados; no se asignarán identidades nominativas.');
+    emails.add(email);
+    if (id && ids.has(id)) throw new Error('Usuarios contiene usuario_id duplicados; no se migrará.');
+    if (id) ids.add(id);
+  });
+}
+
+function instaladorMigrarJefaturasV19_(sheet, nombre, columnas) {
+  const headers = instaladorLeerEncabezados_(sheet);
+  if (JSON.stringify(headers) !== JSON.stringify(columnas)) {
+    if (!instaladorJefaturasSchemaReconocidoV19_(nombre, headers, columnas)) throw new Error('El schema de ' + nombre + ' cambió después del preflight; no se migrará.');
+    instaladorValidarRangoColumnasJefaturasV19_(sheet, headers.length, columnas.length);
+    const missing = columnas.slice(headers.length);
+    if (sheet.getMaxColumns() < columnas.length) sheet.insertColumnsAfter(sheet.getMaxColumns(), columnas.length - sheet.getMaxColumns());
+    sheet.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]);
+  }
+  if (nombre === 'Usuarios' && sheet.getLastRow() > 1) {
+    const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, columnas.length).getValues();
+    const idIndex = columnas.indexOf('usuario_id');
+    const emailIndex = columnas.indexOf('email');
+    const nameIndex = columnas.indexOf('nombre');
+    values.forEach((row, index) => {
+      const email = authNormalizarEmail_(String(row[emailIndex] || ''));
+      const name = String(row[nameIndex] || '').trim();
+      const id = String(row[idIndex] || '').trim();
+      if (!email && !name && !id) return;
+      if (!email) throw new Error('Usuarios tiene una fila lógica sin email en la fila ' + (index + 2) + '; no se asignará usuario_id.');
+      if (!id) sheet.getRange(index + 2, idIndex + 1).setValue(Utilities.getUuid());
+    });
+  }
+}
+
+function instaladorVerificarIdentidadesJefaturaV19_(ss) {
+  const sheet = ss.getSheetByName('Usuarios');
+  if (!sheet || sheet.getLastRow() < 2) return;
+  const headers = instaladorLeerEncabezados_(sheet);
+  const emailIndex = headers.indexOf('email');
+  const idIndex = headers.indexOf('usuario_id');
+  if (emailIndex < 0 || idIndex < 0) throw new Error('Usuarios carece de las columnas de identidad requeridas.');
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).getValues();
+  const ids = new Set();
+  rows.forEach(row => {
+    const email = authNormalizarEmail_(String(row[emailIndex] || ''));
+    const nameIndex = headers.indexOf('nombre');
+    const name = nameIndex >= 0 ? String(row[nameIndex] || '').trim() : '';
+    const id = String(row[idIndex] || '').trim();
+    if (!email && !name && !id) return;
+    if (!email || !id || ids.has(id)) throw new Error('Usuarios contiene una identidad vacía o duplicada; verifique la migración antes de continuar.');
+    ids.add(id);
+  });
 }
 
 const INSTALADOR_NOTIFICACIONES_V19_A_ = [
@@ -2095,7 +2226,7 @@ function aplicarValidaciones_(ss) {
   lista('ReglasHitos', 'tipo_movimiento', ['ONBOARDING', 'OFFBOARDING']);
   lista('ReglasHitos', 'hito_codigo', PROCEDIMIENTOS_V19_HITOS_);
   lista('ReglasHitos', 'condicion_codigo', PROCEDIMIENTOS_V19_CONDICIONES_HITO_);
-  lista('ReglasHitos', 'rol_aprobador', ['RRHH', 'IT', 'GERENCIA', 'ADMIN']);
+  lista('ReglasHitos', 'rol_aprobador', ['RRHH', 'IT', 'GERENCIA', 'ADMIN', 'JEFE_INMEDIATO']);
   booleano('ReglasHitos', 'aprobacion_requerida');
   booleano('ReglasHitos', 'activo');
   const systemSheet = ss.getSheetByName('Sistemas');
@@ -2120,7 +2251,7 @@ function aplicarValidaciones_(ss) {
   lista('ContinuidadAccesos', 'estado_aseguramiento', ['PENDIENTE', 'ASEGURADO']);
   lista('ContinuidadAccesos', 'actuacion_seguridad', PROCEDIMIENTOS_V19_ACTUACIONES_SEGURIDAD_);
   lista('ContinuidadAccesos', 'estado_continuidad', ['NO_SOLICITADA', 'SOLICITADA', 'EN_CONTINUIDAD', 'RECHAZADA', 'LIBERADA']);
-  lista('ContinuidadAccesos', 'rol_aprobador', ['RRHH', 'IT', 'GERENCIA', 'ADMIN']);
+  lista('ContinuidadAccesos', 'rol_aprobador', ['RRHH', 'IT', 'GERENCIA', 'ADMIN', 'JEFE_INMEDIATO']);
   lista('ContinuidadAccesos', 'estado_autorizacion', ['NO_REQUERIDA', 'PENDIENTE', 'AUTORIZADA', 'RECHAZADA']);
   lista('ContinuidadAccesos', 'solicitud_tipo', ['CONSERVACION', 'RENOVACION', 'CAMBIO_CUSTODIO', 'LIBERACION']);
   lista('ContinuidadAccesos', 'destino_final', PROCEDIMIENTOS_V19_DESTINOS_FINALES_);

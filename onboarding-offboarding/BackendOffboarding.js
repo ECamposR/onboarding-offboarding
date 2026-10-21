@@ -1778,6 +1778,19 @@ function apiCrearOffboarding(
       hoy >=
       datos.fecha_salida_iso;
 
+    const jefaturaCtx = ctxCrearV18_();
+    const personaSnapshot = datos.persona_id
+      ? ctxPorIndiceV18_(jefaturaCtx, 'Personas', 'persona_id', personaId)
+      : { persona_id: personaId, nombre_completo: datos.nombre_completo, correo_corporativo: datos.correo_corporativo, estado_laboral: salidaYaEfectiva ? 'INACTIVO' : 'ACTIVO' };
+    const jefaturaSnapshot = jefaturaV19CapturarSnapshotMovimiento_(jefaturaCtx, personaSnapshot, datos.operacion_id,
+      datos.jefatura_email, ahora, datos.creado_por, !datos.persona_id);
+    const jefaturaPersonaAuditId = !datos.persona_id && jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot ? dbNuevoId_() : '';
+    if (jefaturaPersonaAuditId) {
+      personaSnapshot.jefatura_ultima_auditoria_id = jefaturaPersonaAuditId;
+      personaSnapshot.jefatura_ultima_anterior_id = '';
+      personaSnapshot.jefatura_ultima_motivo = 'Asignación inicial de jefatura verificada por RR. HH. al registrar el offboarding.';
+    }
+
     /**
      * --------------------------------------------------------
      * PERSONA LEGACY
@@ -1804,7 +1817,13 @@ function apiCrearOffboarding(
           estado_laboral:
             salidaYaEfectiva
               ? 'INACTIVO'
-              : 'ACTIVO'
+              : 'ACTIVO',
+          jefe_inmediato_usuario_id: personaSnapshot.jefe_inmediato_usuario_id || '',
+          jefatura_actualizado_por: personaSnapshot.jefatura_actualizado_por || '',
+          jefatura_actualizada_at: personaSnapshot.jefatura_actualizada_at || '',
+          jefatura_ultima_auditoria_id: personaSnapshot.jefatura_ultima_auditoria_id || '',
+          jefatura_ultima_anterior_id: personaSnapshot.jefatura_ultima_anterior_id || '',
+          jefatura_ultima_motivo: personaSnapshot.jefatura_ultima_motivo || ''
 
         }]
       );
@@ -1894,7 +1913,9 @@ function apiCrearOffboarding(
         tareas.perfil_proceso_id || '',
 
       procedimiento_snapshot_json:
-        tareas.procedimiento_snapshot_json || ''
+        tareas.procedimiento_snapshot_json || '',
+
+      ...jefaturaSnapshot
 
     };
 
@@ -2264,6 +2285,12 @@ function apiCrearOffboarding(
         tareas_generadas:
           registrosTareas.length,
 
+        jefe_inmediato_usuario_id_snapshot:
+          jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot,
+
+        jefatura_verificacion_estado:
+          jefaturaSnapshot.jefatura_verificacion_estado,
+
         persona_legacy:
           !datos.persona_id
       },
@@ -2271,6 +2298,10 @@ function apiCrearOffboarding(
       'Registro inicial de offboarding'
 
     );
+
+    if (!datos.persona_id && jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot) {
+      perfV18Fase_('offboarding.auditoria', () => jefaturaV19RecuperarAuditoriaPersona_(jefaturaCtx, personaSnapshot), 'auditMs');
+    }
 
     /**
      * Aviso tardío.

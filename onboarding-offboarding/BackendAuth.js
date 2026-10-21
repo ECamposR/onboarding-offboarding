@@ -167,6 +167,8 @@ function authPerfilInternoV18_() {
 
     email: email,
 
+    usuario_id: String(usuario.usuario_id || ''),
+
     nombre: String(usuario.nombre || ''),
 
     roles: [
@@ -271,6 +273,8 @@ function authConstruirPerfilContextoV18_(ctx, email) {
   return {
 
     email: email,
+
+    usuario_id: String(usuario.usuario_id || ''),
 
     nombre: String(usuario.nombre || ''),
 

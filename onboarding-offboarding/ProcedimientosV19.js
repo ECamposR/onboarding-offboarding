@@ -242,7 +242,7 @@ function procedimientosV19ValidarReglas_(input) {
     milestoneIds.add(String(row.regla_hito_id));
     if ((scope === 'GENERAL' && scopeId) || (scope === 'PERFIL' && !profileIds.has(scopeId)) || (scope === 'OPERACION' && !operationIds.has(scopeId))) throw new Error(label + ': referencia de alcance inválida.');
     if (systemId && !systemIds.has(systemId)) throw new Error(label + ': sistema_id no referencia un sistema activo.');
-    if (!PROCEDIMIENTOS_V19_HITOS_.includes(row.hito_codigo) || !PROCEDIMIENTOS_V19_CONDICIONES_HITO_.includes(row.condicion_codigo) || !['RRHH', 'IT', 'GERENCIA', 'ADMIN'].includes(row.rol_aprobador)) throw new Error(label + ': hito, condición o rol no admitido.');
+    if (!PROCEDIMIENTOS_V19_HITOS_.includes(row.hito_codigo) || !PROCEDIMIENTOS_V19_CONDICIONES_HITO_.includes(row.condicion_codigo) || !['RRHH', 'IT', 'GERENCIA', 'ADMIN', 'JEFE_INMEDIATO'].includes(row.rol_aprobador)) throw new Error(label + ': hito, condición o rol no admitido.');
     if (typeof row.aprobacion_requerida !== 'boolean' || !Number.isInteger(Number(row.orden)) || Number(row.orden) < 1) throw new Error(label + ': aprobación requerida y orden deben ser válidos.');
     const logicalKey = [scope, scopeId, String(row.tipo_movimiento).toUpperCase(), row.hito_codigo, row.condicion_codigo, systemId].join('|');
     if (milestoneKeys.has(logicalKey)) throw new Error(label + ': hay reglas duplicadas para el mismo hito, condición, sistema y alcance.');
