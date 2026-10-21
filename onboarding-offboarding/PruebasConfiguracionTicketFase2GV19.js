@@ -23,26 +23,40 @@ function pruebaConfiguracionTicketFase2GV19Pura() {
   })));
   const normalized = procedimientosV19PlanificarNormalizacionResponsables_({ operaciones: operations, perfiles: profiles, reglas_responsables: legacy }).filas_propuestas;
   const config = [{ clave: 'VERSION_DB', valor: '1.5.0' }, { clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'NO' }];
-  const state = { rules: legacy.concat(normalized), writes: 0, logs: [], admin: true, flag: false, partial: false, allow: true, audits: [] };
+  const state = { rules: legacy.concat(normalized), writes: 0, reads: 0, logs: [], admin: true, flag: false, partial: false, allow: true, audits: [],
+    physicalHeaders: INSTALADOR_REGLAS_RESPONSABLES_V19_5_.slice(), providerRules: Array.from({ length: 7 }, (_, i) => ({ proveedor_codigo: 'P' + i })),
+    milestoneRules: Array.from({ length: 7 }, (_, i) => ({ regla_hito_id: 'H' + i })) };
   const beforeRules = JSON.stringify(state.rules);
   const beforeLegacy = JSON.stringify(state.rules.filter(procedimientosV19EsLegacyResponsabilidad_));
+  const beforeProvider = JSON.stringify(state.providerRules), beforeMilestones = JSON.stringify(state.milestoneRules);
 
   try {
     ctxCrearV18_ = () => {
-      const ctx = { _rows: { ReglasResponsables: state.rules.map((data, index) => ({ rowNumber: index + 2, data })) } };
+      const ctx = { tables: Object.create(null), _rows: { ReglasResponsables: state.rules.map((data, index) => ({ rowNumber: index + 2, data })) } };
       return ctx;
     };
     ctxLeerTablaV18_ = (_ctx, table) => {
+      state.reads++;
+      if (_ctx.tables && Object.prototype.hasOwnProperty.call(_ctx.tables, table)) return _ctx.tables[table];
       if (table === 'Operaciones') return operations;
       if (table === 'PerfilesProceso') return profiles;
       if (table === 'ReglasResponsables') return state.rules;
+      if (table === 'ReglasProveedor') return state.providerRules;
+      if (table === 'ReglasHitos') return state.milestoneRules;
       if (table === 'Configuracion') return config;
       if (table === 'Auditoria') return state.audits;
       return [];
     };
     ctxCabecerasV18_ = (_ctx, table) => DB[table];
-    ctxHojaV18_ = () => ({ getMaxColumns: () => DB.ReglasResponsables.length,
-      getRange: () => ({ getValues: () => [DB.ReglasResponsables.slice()] }) });
+    ctxHojaV18_ = () => ({ getMaxColumns: () => state.physicalHeaders.length,
+      getLastRow: () => state.rules.length + 1,
+      getRange: (row, column, height, width) => ({ getValues: () => {
+        if (row === 1) return [state.physicalHeaders.slice(0, width)];
+        return Array.from({ length: height }, (_, r) => {
+          const record = state.rules[row - 2 + r] || {};
+          return state.physicalHeaders.slice(column - 1, column - 1 + width).map(header => record[header] == null ? '' : record[header]);
+        });
+      } }) });
     ctxEscribirRangoV18_ = (_ctx, table, rowNumber, _column, rows) => {
       state.writes++;
       if (table !== 'ReglasResponsables') throw new Error('unexpected write');
@@ -64,6 +78,17 @@ function pruebaConfiguracionTicketFase2GV19Pura() {
 
     const preview = resumenResponsabilidadesTicketFase2GV19();
     assert(preview.solo_lectura && preview.esquema_actual === '1.5.0' && preview.esquema_objetivo === '1.6.0', 'diagnóstico separa esquema real del objetivo 1.6.0');
+    assert(preview.esquema_instalado === '1.5.0' && preview.migracion_pendiente && preview.configuracion_propuesta_valida &&
+      !preview.esquema_listo_para_aplicar && !preview.aplicacion_administrativa_segura,
+      'indica explícitamente propuesta válida con migración pendiente y aplicación bloqueada (' + JSON.stringify({ installed: preview.esquema_instalado,
+        pending: preview.migracion_pendiente, proposed: preview.configuracion_propuesta_valida, ready: preview.esquema_listo_para_aplicar,
+        safe: preview.aplicacion_administrativa_segura, errors: preview.errores, conflicts: preview.conflictos }) + ')');
+    const projectedContext = ctxCrearV18_();
+    const projectedSchema = configTicketF2GPrepararLecturaDiagnostica_(projectedContext);
+    assert(projectedSchema.esquema_fisico === '1.5.0' && projectedContext.tables.ReglasResponsables.length === 66 &&
+      projectedContext.tables.ReglasResponsables.every(row => row.hereda_de_accion === '') &&
+      state.physicalHeaders.length === 7 && state.writes === 0,
+      'la columna 1.6.0 se proyecta vacía únicamente en memoria al leer 1.5.0');
     assert(preview.reglas_responsables === 66 && preview.reglas_legacy_conservadas === 42 && preview.cambios_rol_propuestos.length === 8 &&
       preview.reglas_nuevas_propuestas.length === 6 && preview.relaciones_propuestas.length === 6,
       'la propuesta actualiza por separado solicitud y confirmación en las cuatro operaciones mexicanas y agrega seis relaciones: ' + JSON.stringify({
@@ -78,6 +103,15 @@ function pruebaConfiguracionTicketFase2GV19Pura() {
       'matriz simulada coincide exactamente con la distribución aprobada');
     assert(JSON.stringify(state.rules) === beforeRules && state.writes === 0 && state.logs.length === 1 && state.logs[0].length < 12000,
       'el diagnóstico registra un único resumen compacto y no escribe reglas ni auditoría (writes=' + state.writes + ', logs=' + state.logs.length + ', chars=' + (state.logs[0] || '').length + ', same=' + (JSON.stringify(state.rules) === beforeRules) + ')');
+    assert(JSON.stringify(state.providerRules) === beforeProvider && JSON.stringify(state.milestoneRules) === beforeMilestones && state.audits.length === 0,
+      'la lectura compatible no altera las siete reglas de proveedor, siete reglas de hito ni auditoría');
+
+    let badLegacyHeader = '';
+    state.physicalHeaders = INSTALADOR_REGLAS_RESPONSABLES_V19_5_.filter(header => header !== 'activo');
+    try { resumenResponsabilidadesTicketFase2GV19(); } catch (error) { badLegacyHeader = error.message; }
+    assert(badLegacyHeader.includes('Esquema incompatible') && state.writes === 0,
+      'esquema 1.5.0 con cualquier encabezado obligatorio adicional ausente se rechaza');
+    state.physicalHeaders = INSTALADOR_REGLAS_RESPONSABLES_V19_5_.slice();
 
     let schemaError = '';
     const writesBeforeSchemaCheck = state.writes;
@@ -85,9 +119,36 @@ function pruebaConfiguracionTicketFase2GV19Pura() {
     assert(schemaError.includes('requiere el esquema 1.6.0') && state.writes === writesBeforeSchemaCheck,
       'la aplicación rechaza sin escribir si Sheets aún no migró a 1.6.0');
     config[0].valor = DB_VERSION;
+    state.physicalHeaders = DB.ReglasResponsables.slice();
     const migratedPreview = resumenResponsabilidadesTicketFase2GV19();
     assert(migratedPreview.esquema_listo_para_aplicar && migratedPreview.aplicacion_administrativa_segura,
       'la aplicación administrativa solo figura habilitada tras versionar y verificar los encabezados 1.6.0');
+
+    const currentReads = state.reads;
+    let badCurrentHeader = '';
+    state.physicalHeaders = DB.ReglasResponsables.map((header, index) => index === 7 ? 'columna_incorrecta' : header);
+    try { resumenResponsabilidadesTicketFase2GV19(); } catch (error) { badCurrentHeader = error.message; }
+    assert(badCurrentHeader.includes('Esquema incompatible') && state.reads > currentReads,
+      'un encabezado 1.6.0 incorrecto se informa de forma explícita');
+    state.physicalHeaders = DB.ReglasResponsables.slice();
+    const beforeInconsistentApplyWrites = state.writes;
+    state.physicalHeaders = INSTALADOR_REGLAS_RESPONSABLES_V19_5_.slice();
+    let inconsistentApply = '';
+    try { aplicarResponsabilidadesTicketFase2GV19(); } catch (error) { inconsistentApply = error.message; }
+    assert(inconsistentApply.includes('encabezados físicos') && state.writes === beforeInconsistentApplyWrites,
+      'la aplicación bloquea versión 1.6.0 cuando los encabezados siguen en 1.5.0 y no escribe');
+    state.physicalHeaders = DB.ReglasResponsables.slice();
+
+    config[0].valor = '1.5.0';
+    let otherMissingHeader = '';
+    state.physicalHeaders = ['operacion_id','accion','rol_responsable','seleccion_manual','alcance_tipo','alcance_id','hereda_de_accion'];
+    try { resumenResponsabilidadesTicketFase2GV19(); } catch (error) { otherMissingHeader = error.message; }
+    assert(otherMissingHeader.includes('Esquema incompatible'), 'versión 1.5.0 no tolera que falte una columna antigua y haya otra en su lugar');
+    let applyLegacyError = '';
+    try { aplicarResponsabilidadesTicketFase2GV19(); } catch (error) { applyLegacyError = error.message; }
+    assert(applyLegacyError.includes('requiere el esquema 1.6.0'), 'la aplicación sigue rechazando estrictamente 1.5.0');
+    config[0].valor = DB_VERSION;
+    state.physicalHeaders = DB.ReglasResponsables.slice();
 
     const plan = configTicketF2GPlanificar_(ctxCrearV18_());
     let afterProposal = state.rules.map(row => Object.assign({}, row));
@@ -186,7 +247,7 @@ function pruebaConfiguracionTicketFase2GV19Pura() {
     const activeFlag = configTicketF2GPlanificar_(ctxCrearV18_());
     assert(!activeFlag.aplicacion_segura && activeFlag.errores.some(item => item.includes('ACTIVO=SI')), 'el feature flag activo bloquea aplicación');
     return { ok: true, current_rules: 66, proposed_additions: 6, proposed_updates: 8, inherited_actions: 42,
-      final_rules: state.rules.length, audit_rows: state.audits.length, writes: state.writes };
+      final_rules: state.rules.length, audit_rows: state.audits.length, writes: state.writes, reads: state.reads };
   } finally {
     globals.forEach(key => { globalThis[key] = saved[key]; });
     LockService.getScriptLock = oldLock;

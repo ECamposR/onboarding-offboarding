@@ -188,9 +188,10 @@ function configTicketF2GPlanificar_(ctx) {
 function resumenResponsabilidadesTicketFase2GV19() {
   authExigirAdminGlobal_();
   const ctx = ctxCrearV18_();
+  const esquema = configTicketF2GPrepararLecturaDiagnostica_(ctx);
   const plan = configTicketF2GPlanificar_(ctx);
   const version = ctxLeerTablaV18_(ctx, 'Configuracion').find(row => row.clave === 'VERSION_DB');
-  const schemaReady = configTicketF2GEsquemaListo_(ctx);
+  const schemaReady = esquema.esquema_fisico === DB_VERSION;
   const matrix = CONFIG_TICKET_F2G_OPERACIONES_.map(operationId => {
     const sourceRows = plan.matriz_actual.filter(row => row.operacion_id === operationId);
     const targetRows = plan.matriz_propuesta.filter(row => row.operacion_id === operationId);
@@ -204,7 +205,11 @@ function resumenResponsabilidadesTicketFase2GV19() {
     accion: action,
     operaciones_bloqueadas: plan.simulacion_actual_bloqueadas.filter(item => item.accion === action).length
   })).filter(item => item.operaciones_bloqueadas);
-  const result = { solo_lectura: true, esquema_actual: version ? String(version.valor || '') : 'NO_DISPONIBLE', esquema_objetivo: DB_VERSION,
+  const versionInstalada = version ? String(version.valor || '') : 'NO_DISPONIBLE';
+  const propuestaValida = plan.aplicacion_segura;
+  const result = { solo_lectura: true, esquema_instalado: versionInstalada, esquema_objetivo: DB_VERSION,
+    esquema_actual: versionInstalada, migracion_pendiente: versionInstalada !== DB_VERSION,
+    configuracion_propuesta_valida: propuestaValida, esquema_listo_para_aplicar: schemaReady,
     operaciones: plan.operaciones, operaciones_objetivo: plan.operaciones_objetivo, operaciones_adicionales: plan.operaciones_adicionales,
     motor_activo: plan.motor_activo, reglas_responsables: plan.reglas_responsables_actuales,
     reglas_legacy_conservadas: plan.reglas_responsables_legacy_conservadas, relaciones_existentes: plan.reglas_relacion_existentes,
@@ -216,15 +221,60 @@ function resumenResponsabilidadesTicketFase2GV19() {
     cantidad_acciones_simuladas: plan.resoluciones_simuladas.length, acciones_resueltas: plan.acciones_resueltas,
     acciones_bloqueadas: plan.acciones_bloqueadas, bloqueos_actuales_por_accion: currentBlockedByAction,
     errores: plan.errores, conflictos: plan.conflictos, advertencias: plan.advertencias,
-    esquema_listo_para_aplicar: schemaReady,
     aplicacion_segura_por_configuracion: plan.aplicacion_segura,
     impacto_tareas_legacy: 'Los cambios de SOLICITAR_BAJA_EXTERNA y CONFIRMAR_BAJA_EXTERNA rigen decisiones y tareas nuevas; las tareas ya materializadas no se reescriben.',
     cambio_mx_ags_a_gerencia_propaga_a: ['PREPARAR_BAJA_CONJUNTA', 'REGISTRAR_TICKET_BAJA_CONJUNTA', 'SEGUIR_TICKET_BAJA_CONJUNTA'],
-    aplicacion_administrativa_segura: plan.aplicacion_segura && schemaReady,
+    aplicacion_administrativa_segura: propuestaValida && schemaReady,
+    esquema_reglas_responsables_leido: esquema.esquema_fisico,
     bloqueo_de_esquema: schemaReady ? '' : 'Instale y verifique primero el esquema 1.6.0; la aplicación no escribirá con el esquema actual.',
     nota: 'La relación solo asigna responsable de registrar una actuación; no ejecuta el ticket ni confirma la baja técnica.' };
   Logger.log(JSON.stringify(result));
   return result;
+}
+
+/**
+ * Prepara la lectura usada exclusivamente por el resumen de diagnóstico.
+ * La versión 1.5.0 se proyecta en memoria al modelo lógico 1.6.0; el
+ * esquema físico y los lectores globales permanecen estrictos.
+ */
+function configTicketF2GPrepararLecturaDiagnostica_(ctx) {
+  const configRows = ctxLeerTablaV18_(ctx, 'Configuracion');
+  const versionRows = configRows.filter(row => String(row.clave || '') === 'VERSION_DB');
+  if (versionRows.length !== 1) {
+    throw new Error('No se puede diagnosticar responsabilidades: VERSION_DB falta o está duplicada.');
+  }
+  const version = String(versionRows[0].valor || '').trim();
+  const sheet = ctxHojaV18_(ctx, 'ReglasResponsables');
+  const physicalHeaders = instaladorLeerEncabezados_(sheet);
+  const legacyHeaders = INSTALADOR_REGLAS_RESPONSABLES_V19_5_;
+  const isLegacy = version === '1.5.0' && JSON.stringify(physicalHeaders) === JSON.stringify(legacyHeaders);
+  const isCurrent = version === DB_VERSION && JSON.stringify(physicalHeaders) === JSON.stringify(DB.ReglasResponsables);
+  if (!isLegacy && !isCurrent) {
+    throw new Error('Esquema incompatible para el diagnóstico: VERSION_DB=' + version + '; encabezados físicos de ReglasResponsables=' + physicalHeaders.join(',') + '. Se admite únicamente 1.5.0 válido o ' + DB_VERSION + ' válido.');
+  }
+
+  if (isLegacy) {
+    const lastRow = sheet.getLastRow();
+    const rows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, legacyHeaders.length).getValues() : [];
+    const records = [];
+    rows.forEach((values, index) => {
+      const data = {};
+      legacyHeaders.forEach((header, column) => { data[header] = values[column]; });
+      // Campo introducido en 1.6.0: solo una proyección de lectura en memoria.
+      data.hereda_de_accion = '';
+      const scoped = String(data.alcance_tipo || '').trim() !== '' && String(data.accion || '').trim() !== '';
+      if ((data.operacion_id === '' || data.operacion_id == null) && !scoped) return;
+      const frozen = Object.freeze(data);
+      records.push(Object.freeze({ rowNumber: index + 2, data: frozen }));
+    });
+    ctx.tables.ReglasResponsables = Object.freeze(records.map(record => record.data));
+    ctx._rows.ReglasResponsables = records;
+  } else {
+    // La versión y los encabezados ya se validaron; la lectura usa además el
+    // contrato global estricto de 1.6.0, incluyendo la validación de filas.
+    ctxLeerTablaV18_(ctx, 'ReglasResponsables');
+  }
+  return { esquema_fisico: version };
 }
 
 function configTicketF2GEsquemaListo_(ctx) {
