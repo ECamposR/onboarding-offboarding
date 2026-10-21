@@ -31,10 +31,13 @@ function verificarInicializacionGlobalAppsScript() {
       serviceLoaded: typeof continuidadV19Liberar_ === 'function',
       diagnosticLoaded: typeof diagnosticarContinuidadAccesosV19 === 'function',
       providerServiceLoaded: typeof bajaProveedorV19CrearBorrador_ === 'function',
-      providerDiagnosticLoaded: typeof diagnosticarBajasProveedorV19 === 'function'
+      providerDiagnosticLoaded: typeof diagnosticarBajasProveedorV19 === 'function',
+      phase2PreviewLoaded: typeof previsualizarConfiguracionFase2CV19 === 'function',
+      phase2ApplyLoaded: typeof aplicarConfiguracionProveedorFase2CV19 === 'function'
     })`, gas);
     if (JSON.stringify(contract.destinations) !== JSON.stringify(contract.continuityDestinations) ||
-        contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded || !contract.providerServiceLoaded || !contract.providerDiagnosticLoaded) {
+        contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded || !contract.providerServiceLoaded || !contract.providerDiagnosticLoaded ||
+        !contract.phase2PreviewLoaded || !contract.phase2ApplyLoaded) {
       throw new Error('Apps Script global initialization produced an incomplete continuity contract.');
     }
   };
@@ -104,7 +107,9 @@ const files = [
   'PruebasProcedimientosV19.js',
   'PruebasContinuidadAccesosV19.js',
   'BajasProveedorV19.js',
-  'PruebasBajasProveedorV19.js'
+  'PruebasBajasProveedorV19.js',
+  'ConfiguracionFase2CV19.js',
+  'PruebasConfiguracionFase2CV19.js'
 ];
 
 for (const file of files) {
@@ -132,7 +137,8 @@ const suites = [
   'pruebaDetalleTerminalHistorialV19Pura',
   'pruebaProcedimientosV19Pura',
   'pruebaContinuidadAccesosV19Pura',
-  'pruebaBajasProveedorV19Pura'
+  'pruebaBajasProveedorV19Pura',
+  'pruebaConfiguracionFase2CV19Pura'
 ];
 const requestedSuite = process.env.ONB_SUITE || '';
 const suitesToRun = requestedSuite ? suites.filter(suite => suite === requestedSuite) : suites;

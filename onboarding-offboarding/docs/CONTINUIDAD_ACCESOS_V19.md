@@ -12,7 +12,7 @@ La hoja aditiva `ContinuidadAccesos` contiene, en orden:
 
 `continuidad_id`, `movimiento_baja_id`, `acceso_id`, `persona_id`, `operacion_id`, `sistema_id`, `estado_acceso_origen`, `movimiento_alta_origen_id`, `estado_aseguramiento`, `actuacion_seguridad`, `asegurado_por`, `asegurado_at`, `estado_continuidad`, `autorizacion_requerida`, `rol_aprobador`, `regla_hito_id`, `alcance_regla_tipo`, `alcance_regla_id`, `estado_autorizacion`, `solicitud_tipo`, `custodio_email`, `custodio_propuesto_email`, `justificacion`, `proxima_revision`, `proxima_revision_propuesta`, `solicitada_por`, `solicitada_at`, `decidida_por`, `decidida_at`, `motivo_decision`, `liberada_por`, `liberada_at`, `destino_final`, `destino_final_propuesto`, `destino_final_estado`, `creado_por`, `creado_at`, `actualizado_por`, `actualizado_at`, `ultima_accion`, `ultimo_estado_anterior`, `ultima_auditoria_id`, `ultima_auditoria_accion`, `ultima_auditoria_anterior_json`, `ultima_auditoria_nuevo_json`, `ultima_auditoria_motivo`.
 
-El Spreadsheet de desarrollo tiene esquema 1.3.0 y 25 hojas. Esta fase define la migración aditiva 1.4.0 a 27 hojas: anexa `ReglasHitos.sistema_id` y crea `ReglasProveedor` y `SolicitudesBajaExterna`. El cambio aún no se aplicó; no se generan filas históricas ni configuraciones semilla.
+El Spreadsheet de desarrollo fue confirmado por el usuario en esquema 1.4.0 y 27 hojas. La fase actual no requiere una nueva migración y no escribe configuraciones reales.
 
 ## Estados y reglas
 
@@ -68,4 +68,6 @@ Antes de habilitar el servicio debe añadirse una interfaz/permisos específicos
 
 ## Verificación manual futura
 
-Después de una autorización separada para migrar, ejecutar `instalarBaseDatos()` y `verificarInstalacion()` en `Instalador.js`; confirmar 27 hojas, `ReglasHitos.sistema_id`, `ReglasProveedor`, `SolicitudesBajaExterna` y cero errores. Luego ejecutar `diagnosticarContinuidadAccesosV19()` y `diagnosticarBajasProveedorV19()` como ADMIN global. Son solo lectura; el primero debe mostrar el flag apagado y el ticket debe tener cero filas. No ejecutar mutaciones ni activar flags durante esa validación.
+El usuario confirmó 27 hojas, esquema 1.4.0, cero reglas en `ReglasHitos` y `ReglasProveedor`, y cero tickets/ledger. `previsualizarConfiguracionFase2CV19()` (ADMIN global) propone una regla GENERAL de aplicabilidad de proveedor sin escribir. `aplicarConfiguracionProveedorFase2CV19()` puede añadir únicamente esa regla, pero queda pendiente de revisión y autorización expresa; no ejecutarla todavía. No configura aprobaciones de jefe inmediato.
+
+La jefatura está bloqueada como autoridad porque `Personas` no almacena esa relación. `Movimientos.jefatura_email` es una selección de entrada validada como usuario `GERENCIA`, no una prueba de que esa persona sea el jefe inmediato. `ReglasHitos` solo guarda `rol_aprobador`, y el ledger guarda quién decidió pero no quién era el aprobador nominativo esperado. Se requiere una fuente autoritativa de jefatura y un snapshot vinculado al movimiento/cuenta antes de habilitar esa aprobación.

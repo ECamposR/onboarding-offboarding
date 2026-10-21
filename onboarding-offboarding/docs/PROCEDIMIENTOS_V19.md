@@ -8,7 +8,7 @@ El nuevo modelo permanece apagado con `Configuracion.PROCEDIMIENTOS_V19_ACTIVO=N
 
 ## Esquema
 
-El Spreadsheet real de desarrollo fue migrado previamente a 1.3.0 y contiene 25 hojas. Esta fase prepara una migración aditiva a `1.4.0` y 27 hojas: añade `sistema_id` a `ReglasHitos` y las dos hojas descritas abajo. Esta nueva migración no se ha ejecutado contra Sheets.
+El usuario confirmó que el Spreadsheet de desarrollo ya tiene esquema `1.4.0`, 27 hojas y cero errores estructurales. Esta fase no agrega esquema ni modifica datos reales.
 
 | Hoja | Columnas | Uso |
 | --- | --- | --- |
@@ -83,8 +83,12 @@ Cada transición efectiva escribe auditoría en `Auditoria`. Si el ledger se esc
 
 Siguen fuera de alcance la interfaz, integración con creación del offboarding, confirmación de acciones externas, cierre operativo/definitivo, excepciones, alertas/notificaciones y resolución posterior de los destinos.
 
-## Migración 1.4.0 pendiente
+## Configuración de fase 2C
 
-La migración reconocida desde 1.3.0 anexa `sistema_id` al final de `ReglasHitos`, conserva las filas actuales, crea `ReglasProveedor` y `SolicitudesBajaExterna` sin sembrar reglas ni tickets y actualiza `VERSION_DB` solo al final del instalador. No toca los 66 responsables, movimientos, tareas, accesos, activos, auditoría ni `OFF-2026-0001`. Las validaciones son aditivas. La instalación debe validar primero toda la estructura y configuración, y es idempotente; Sheets no proporciona una transacción multihoja.
+El diagnóstico local propone una sola regla `GENERAL` en `ReglasProveedor`, aplicable y activa, con `sistemas_ids_json=["CORREO","PROKEY","PROCLOUD","ACADEMIA","SALESFORCE"]`. Heredaría a las siete operaciones confirmadas y permite futuras excepciones `PERFIL`/`OPERACION`. Una regla GENERAL también se heredará a operaciones activas que se agreguen en el futuro; el diagnóstico lo advierte. No se proponen reglas en `ReglasHitos` ni responsables de continuidad.
 
-Esta migración no se aplicó. `PROCEDIMIENTOS_V19_ACTIVO` permanece en `NO`. Tras una autorización independiente, el orden futuro sería respaldo, `instalarBaseDatos()` y `verificarInstalacion()` (27 hojas, `ReglasHitos.sistema_id`, dos hojas nuevas y cero errores), seguido por `diagnosticarContinuidadAccesosV19()` y `diagnosticarBajasProveedorV19()` como ADMIN global. No normalizar reglas ni crear registros operativos durante esa instalación.
+`Personas` no tiene un atributo de jefe inmediato. `Movimientos.jefatura_email` es un valor ingresado al crear el movimiento y validado como usuario activo con rol `GERENCIA` en la operación; no demuestra una relación laboral de jefatura. `ReglasHitos.rol_aprobador` admite roles, no una identidad nominativa. La autoridad del jefe inmediato queda bloqueada para configuración hasta disponer de una fuente autorizada y un snapshot verificable. No convertir GERENCIA en sustituto del jefe.
+
+Los servicios de ticket usan seis acciones nuevas (`PREPARAR_BAJA_CONJUNTA`, `REGISTRAR_TICKET_BAJA_CONJUNTA`, `SEGUIR_TICKET_BAJA_CONJUNTA`, `CONFIRMAR_BAJA_CONJUNTA`, `CONFIRMAR_REDIRECCION_CORREO`, `REGISTRAR_INCIDENCIA_TICKET_BAJA`) y las requieren explícitas; no consumen actualmente la matriz legacy `SOLICITAR_BAJA_EXTERNA` / `CONFIRMAR_BAJA_EXTERNA`. La selección manual `VARIABLE` no está persistida como campo de movimiento. Esta compatibilidad requiere una decisión/implementación posterior, no se crean roles de forma automática.
+
+`previsualizarConfiguracionFase2CV19()` es solo lectura y ADMIN global. `aplicarConfiguracionProveedorFase2CV19()` está preparada únicamente para insertar la regla general de aplicabilidad del proveedor, con lock, comprobación de flag apagado, auditoría y reintento idempotente. No configura aprobaciones ni responsabilidades. **No ejecutar la función de aplicación hasta revisar y autorizar el plan.** La base ya está en 1.4.0; no ejecutar `instalarBaseDatos()` por esta fase.

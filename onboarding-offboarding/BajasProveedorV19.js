@@ -51,26 +51,31 @@ function bajaProveedorV19ValidarReglas_(rows, operations, profiles, systems) {
   return { reglas: (rows || []).length, errores: [] };
 }
 
-function bajaProveedorV19ResolverConfiguracion_(ctx, movement) {
-  const operation = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movement.operacion_id);
-  if (!operation || operation.activa !== true) throw new Error('La operación del movimiento no está activa.');
+function bajaProveedorV19ResolverConfiguracionDesdeReglas_(ctx, operation, rules) {
   const profiles = ctxLeerTablaV18_(ctx, 'PerfilesProceso');
-  if (operation.perfil_proceso_id && !profiles.some(profile => profile.perfil_proceso_id === operation.perfil_proceso_id && profile.activo === true)) throw new Error('El perfil de proceso de la operación no existe o está inactivo.');
-  const rules = ctxLeerTablaV18_(ctx, 'ReglasProveedor');
+  const profileId = String(operation.perfil_proceso_id || '');
+  if (profileId && !profiles.some(profile => profile.perfil_proceso_id === profileId && profile.activo === true)) throw new Error('El perfil de proceso de la operación no existe o está inactivo.');
   bajaProveedorV19ValidarReglas_(rules, ctxLeerTablaV18_(ctx, 'Operaciones'), profiles, ctxLeerTablaV18_(ctx, 'Sistemas'));
   const scopes = [
-    { tipo: 'OPERACION', id: String(movement.operacion_id) },
-    { tipo: 'PERFIL', id: String(operation.perfil_proceso_id || '') },
+    { tipo: 'OPERACION', id: String(operation.operacion_id) },
+    { tipo: 'PERFIL', id: profileId },
     { tipo: 'GENERAL', id: '' }
   ].filter(scope => scope.tipo !== 'PERFIL' || scope.id);
   for (const scope of scopes) {
     const match = rules.filter(rule => rule.activo === true && String(rule.alcance_tipo).trim().toUpperCase() === scope.tipo && String(rule.alcance_id || '').trim() === scope.id && String(rule.proveedor_codigo || '').trim().toUpperCase() === BAJA_PROVEEDOR_V19_CODIGO_);
-    if (match.length > 1) throw new Error('Configuración ambigua del procedimiento de baja externa para ' + movement.operacion_id + '.');
+    if (match.length > 1) throw new Error('Configuración ambigua del procedimiento de baja externa para ' + operation.operacion_id + '.');
     if (!match.length) continue;
     return { rule: match[0], scope: scope.tipo, scopeId: scope.id, applies: match[0].aplicable === true,
       systems: match[0].aplicable === true ? bajaProveedorV19ParsearSistemas_(match[0].sistemas_ids_json, 'Regla ' + match[0].regla_proveedor_id) : [] };
   }
-  throw new Error('Falta configurar expresamente la aplicabilidad del procedimiento Argentina/franquiciante para ' + movement.operacion_id + '.');
+  throw new Error('Falta configurar expresamente la aplicabilidad del procedimiento Argentina/franquiciante para ' + operation.operacion_id + '.');
+}
+
+function bajaProveedorV19ResolverConfiguracion_(ctx, movement, rulesOverride) {
+  const operation = ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movement.operacion_id);
+  if (!operation || operation.activa !== true) throw new Error('La operación del movimiento no está activa.');
+  const rules = rulesOverride || ctxLeerTablaV18_(ctx, 'ReglasProveedor');
+  return bajaProveedorV19ResolverConfiguracionDesdeReglas_(ctx, operation, rules);
 }
 
 function bajaProveedorV19Recurso_(ctx, movement, systemIds) {
