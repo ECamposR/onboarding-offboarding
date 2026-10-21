@@ -680,25 +680,78 @@ function pruebaFilasLogicasNotificacionesV19_(afirmar) {
 
 function pruebaVerificacionInstalacionV19_(afirmar) {
   const sheets = {};
+  const serviceCounts = { getSheets: 0, getSheetByName: 0, getLastRow: 0, getRange: 0, writes: 0 };
+  let stableUserRow = null;
   Object.keys(DB).forEach(nombre => {
     const headers = DB[nombre];
     const values = [headers.slice()];
-    if (nombre === 'Audiencias') values.push(['A1', 'IT'], ['A2', 'ADMINISTRACION']);
-    for (let i = values.length; i < 1000; i++) values.push(Array(headers.length).fill(''));
-    if (headers.includes('activo')) values[500][headers.indexOf('activo')] = false;
+    let lastRow = 1;
+    if (nombre === 'Audiencias') { values.push(['A1', 'IT'], ['A2', 'ADMINISTRACION']); lastRow = 3; }
+    if (nombre === 'ReglasResponsables') {
+      const actionCol = headers.indexOf('accion');
+      values.push(Array(headers.length).fill(''), Array(headers.length).fill(''), Array(headers.length).fill(''));
+      values[1][actionCol] = 'ACCION_PERFIL';
+      values[2][actionCol] = 'ACCION_GENERAL';
+      lastRow = 4;
+    }
+    if (nombre === 'Notificaciones') lastRow = 1000;
+    if (nombre === 'Tareas') lastRow = 37;
+    if (nombre === 'Configuracion') { values.push(['VERSION_DB', DB_VERSION, '']); lastRow = 2; }
+    if (nombre === 'Usuarios') { stableUserRow = ['qa@example.test', 'QA', true, 'USER-STABLE-1']; values.push(stableUserRow); lastRow = 2; }
+    while (values.length < lastRow) values.push(Array(headers.length).fill(''));
+    if (headers.includes('activo') && values.length > 500) values[500][headers.indexOf('activo')] = false;
     sheets[nombre] = {
-      getLastRow: () => 1000,
-      getRange: (r, c, h, w) => ({ getValues: () => Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => { const v = (values[r - 1 + y] || [])[c - 1 + x]; return v == null ? '' : v; })) })
+      getName: () => nombre,
+      getLastRow: () => { serviceCounts.getLastRow++; return lastRow; },
+      getRange: (r, c, h, w) => {
+        serviceCounts.getRange++;
+        return {
+          getValues: () => Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => { const v = (values[r - 1 + y] || [])[c - 1 + x]; return v == null ? '' : v; })),
+          setValues: () => { serviceCounts.writes++; }, setValue: () => { serviceCounts.writes++; }
+        };
+      }
     };
   });
   let toast = '';
-  SpreadsheetApp.activeSpreadsheet = { getSheetByName: n => sheets[n], toast: message => { toast = message; } };
-  const linesBefore = Logger.log;
-  Logger.log = () => {};
-  const result = verificarInstalacion();
-  Logger.log = linesBefore;
-  SpreadsheetApp.activeSpreadsheet = null;
-  afirmar(result.some(x => x.startsWith('Audiencias: OK (2 registros)')), 'verificarInstalacion cuenta registros lógicos');
-  afirmar(result.some(x => x.startsWith('Notificaciones: OK (0 registros)')), 'verificarInstalacion ignora filas físicas');
-  afirmar(toast === 'Verificación correcta: ' + Object.keys(DB).length + ' hojas.', 'toast usa cantidad dinámica');
+  const oldSpreadsheet = SpreadsheetApp.activeSpreadsheet;
+  SpreadsheetApp.activeSpreadsheet = {
+    getSheets: () => { serviceCounts.getSheets++; return Object.values(sheets); },
+    getSheetByName: name => { serviceCounts.getSheetByName++; return sheets[name]; },
+    toast: message => { toast = message; }
+  };
+  const oldLogger = Logger.log;
+  const logs = [];
+  Logger.log = line => logs.push(String(line));
+  try {
+    const result = verificarInstalacion();
+    afirmar(result.some(x => x.startsWith('Audiencias: OK (2 registros)')), 'verificarInstalacion cuenta registros lógicos');
+    afirmar(result.some(x => x.startsWith('ReglasResponsables: OK (2 registros)')), 'cuenta responsabilidades por acción aunque operacion_id esté vacía');
+    afirmar(result.some(x => x.startsWith('Notificaciones: OK (0 registros)')), 'verificarInstalacion ignora filas físicas');
+    afirmar(serviceCounts.getLastRow === Object.keys(DB).length, 'reutiliza una lectura getLastRow por hoja');
+    afirmar(serviceCounts.getSheetByName === Object.keys(DB).length && serviceCounts.getRange === Object.keys(DB).length + 6, 'hace una búsqueda de hoja por pestaña y solo lee encabezados y las seis columnas clave no vacías del fixture');
+    afirmar(serviceCounts.writes === 0, 'verificarInstalacion no escribe datos');
+    afirmar(stableUserRow[3] === 'USER-STABLE-1', 'la verificación conserva los identificadores estables existentes');
+    afirmar(logs.some(line => line.includes('HOJA_INICIO hoja=Usuarios')) && logs.some(line => line.includes('ETAPA_FIN hoja=Usuarios etapa=contar_registros_logicos')) && logs.some(line => line.includes('[DB_VERIFY] FIN duracion_total_ms=')), 'registra avances y duración total');
+    afirmar(toast === 'Verificación correcta: ' + Object.keys(DB).length + ' hojas.', 'toast usa cantidad dinámica');
+
+    serviceCounts.getRange = 0;
+    serviceCounts.getLastRow = 0;
+    serviceCounts.getSheetByName = 0;
+    const quick = verificarEstructuraInstalacionV19();
+    afirmar(quick.solo_lectura && quick.version_esperada === DB_VERSION && quick.version_registrada === DB_VERSION && quick.hojas_esperadas === 27 && quick.hojas_encontradas === 27 && quick.errores.length === 0, 'verificador rápido valida esquema 1.5.0 y 27 hojas');
+    afirmar(serviceCounts.getSheets === 1 && serviceCounts.getSheetByName === 0 && serviceCounts.getLastRow === 1 && serviceCounts.getRange === Object.keys(DB).length + 1, 'verificador rápido lee encabezados y versión sin recorrer filas operativas');
+    afirmar(serviceCounts.writes === 0, 'verificador rápido no escribe');
+
+    let wrongHeader = DB.Personas.slice();
+    wrongHeader[0] = 'encabezado_incorrecto';
+    const originalGetRange = sheets.Personas.getRange;
+    sheets.Personas.getRange = (r, c, h, w) => r === 1 && c === 1
+      ? { getValues: () => [wrongHeader] }
+      : originalGetRange(r, c, h, w);
+    const wrong = verificarEstructuraInstalacionV19();
+    afirmar(wrong.errores.includes('encabezados:Personas'), 'encabezado incorrecto se informa explícitamente');
+  } finally {
+    Logger.log = oldLogger;
+    SpreadsheetApp.activeSpreadsheet = oldSpreadsheet;
+  }
 }

@@ -2421,6 +2421,8 @@ function aplicarValidaciones_(ss) {
 
 function verificarInstalacion() {
 
+  const inicio = Date.now();
+  Logger.log('[DB_VERIFY] INICIO version=' + DB_VERSION + ' hojas=' + Object.keys(DB).length);
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
   if (!ss) {
@@ -2430,41 +2432,52 @@ function verificarInstalacion() {
   }
 
   let errores = 0;
+  const resultado = [];
 
-  const resultado = Object.entries(DB).map(
-    ([nombre, columnas]) => {
-
+  Object.entries(DB).forEach(([nombre, columnas]) => {
+    const inicioHoja = Date.now();
+    let etapa = 'getSheetByName';
+    Logger.log('[DB_VERIFY] HOJA_INICIO hoja=' + nombre + ' elapsed_ms=' + (Date.now() - inicio));
+    try {
       const sh = ss.getSheetByName(nombre);
-
       if (!sh) {
         errores++;
-        return nombre + ': NO EXISTE';
+        resultado.push(nombre + ': NO EXISTE');
+        Logger.log('[DB_VERIFY] HOJA_RESULTADO hoja=' + nombre + ' estado=NO_EXISTE duracion_ms=' + (Date.now() - inicioHoja));
+        return;
       }
 
-      const encabezados = sh.getRange(
-        1,
-        1,
-        1,
-        columnas.length
-      ).getValues()[0];
+      etapa = 'leer_encabezados';
+      Logger.log('[DB_VERIFY] ETAPA_INICIO hoja=' + nombre + ' etapa=' + etapa);
+      const tHeaders = Date.now();
+      const encabezados = sh.getRange(1, 1, 1, columnas.length).getValues()[0];
+      const encabezadosMs = Date.now() - tHeaders;
+      const correcta = JSON.stringify(encabezados) === JSON.stringify(columnas);
+      Logger.log('[DB_VERIFY] ETAPA_FIN hoja=' + nombre + ' etapa=' + etapa + ' duracion_ms=' + encabezadosMs + ' correcto=' + correcta);
 
-      const correcta =
-        JSON.stringify(encabezados) ===
-        JSON.stringify(columnas);
+      etapa = 'getLastRow';
+      Logger.log('[DB_VERIFY] ETAPA_INICIO hoja=' + nombre + ' etapa=' + etapa);
+      const tLastRow = Date.now();
+      const ultimaFila = sh.getLastRow();
+      Logger.log('[DB_VERIFY] ETAPA_FIN hoja=' + nombre + ' etapa=' + etapa + ' duracion_ms=' + (Date.now() - tLastRow) + ' ultima_fila=' + ultimaFila);
+
+      etapa = 'contar_registros_logicos';
+      Logger.log('[DB_VERIFY] ETAPA_INICIO hoja=' + nombre + ' etapa=' + etapa);
+      const tCount = Date.now();
+      const registros = dbV19ContarFilasLogicasHoja_(nombre, sh, columnas, ultimaFila);
+      const conteoMs = Date.now() - tCount;
+      Logger.log('[DB_VERIFY] ETAPA_FIN hoja=' + nombre + ' etapa=' + etapa + ' duracion_ms=' + conteoMs + ' registros=' + registros);
 
       if (!correcta) errores++;
-
-      const registros = dbV19ContarFilasLogicasHoja_(nombre, sh, columnas);
-
-      return (
-        nombre +
-        ': ' +
-        (correcta ? 'OK' : 'ERROR') +
-        ' (' + registros + ' registros)'
-      );
-
+      resultado.push(nombre + ': ' + (correcta ? 'OK' : 'ERROR') + ' (' + registros + ' registros)');
+      Logger.log('[DB_VERIFY] HOJA_RESULTADO hoja=' + nombre + ' estado=' + (correcta ? 'OK' : 'ERROR') + ' registros=' + registros + ' duracion_ms=' + (Date.now() - inicioHoja));
+    } catch (error) {
+      errores++;
+      const message = String(error && error.message || error || 'error desconocido').replace(/[\r\n]+/g, ' ').slice(0, 240);
+      resultado.push(nombre + ': ERROR DE LECTURA (' + etapa + ')');
+      Logger.log('[DB_VERIFY] HOJA_ERROR hoja=' + nombre + ' etapa=' + etapa + ' tipo=' + String(error && error.name || 'Error') + ' mensaje=' + message + ' duracion_ms=' + (Date.now() - inicioHoja));
     }
-  );
+  });
 
   Logger.log(
     '===================================='
@@ -2491,6 +2504,7 @@ function verificarInstalacion() {
   Logger.log(
     'Errores encontrados: ' + errores
   );
+  Logger.log('[DB_VERIFY] FIN duracion_total_ms=' + (Date.now() - inicio) + ' errores=' + errores);
 
   if (errores === 0) {
 
@@ -2516,6 +2530,72 @@ function verificarInstalacion() {
 
 }
 
+/**
+ * Comprobación rápida, exclusivamente de lectura: valida nombres y
+ * encabezados de todas las hojas y la versión registrada, sin recorrer filas
+ * de negocio para calcular conteos. Útil como primer diagnóstico de esquema.
+ */
+function verificarEstructuraInstalacionV19() {
+  const inicio = Date.now();
+  Logger.log('[DB_SCHEMA] INICIO version_esperada=' + DB_VERSION);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('No existe un Spreadsheet vinculado.');
+
+  const hojas = ss.getSheets();
+  const porNombre = new Map(hojas.map(sheet => [sheet.getName(), sheet]));
+  const esperadas = Object.keys(DB);
+  const faltantes = esperadas.filter(nombre => !porNombre.has(nombre));
+  const inesperadas = hojas.map(sheet => sheet.getName()).filter(nombre => !Object.prototype.hasOwnProperty.call(DB, nombre));
+  const errores = [];
+  if (hojas.length !== esperadas.length) errores.push('cantidad_hojas');
+  if (faltantes.length) errores.push('hojas_faltantes');
+  if (inesperadas.length) errores.push('hojas_inesperadas');
+
+  esperadas.forEach(nombre => {
+    const sheet = porNombre.get(nombre);
+    if (!sheet) return;
+    const t0 = Date.now();
+    Logger.log('[DB_SCHEMA] HOJA_INICIO hoja=' + nombre);
+    try {
+      const expected = DB[nombre];
+      const actual = sheet.getRange(1, 1, 1, expected.length).getValues()[0];
+      const correct = JSON.stringify(actual) === JSON.stringify(expected);
+      if (!correct) errores.push('encabezados:' + nombre);
+      Logger.log('[DB_SCHEMA] HOJA_RESULTADO hoja=' + nombre + ' encabezados=' + (correct ? 'OK' : 'ERROR') + ' duracion_ms=' + (Date.now() - t0));
+    } catch (error) {
+      errores.push('lectura:' + nombre);
+      const message = String(error && error.message || error || 'error desconocido').replace(/[\r\n]+/g, ' ').slice(0, 240);
+      Logger.log('[DB_SCHEMA] HOJA_ERROR hoja=' + nombre + ' tipo=' + String(error && error.name || 'Error') + ' mensaje=' + message + ' duracion_ms=' + (Date.now() - t0));
+    }
+  });
+
+  let versionRegistrada = '';
+  const config = porNombre.get('Configuracion');
+  if (config) {
+    try {
+      const lastRow = config.getLastRow();
+      if (lastRow >= 2) {
+        const pairs = config.getRange(2, 1, lastRow - 1, 2).getValues();
+        const matches = pairs.filter(row => row[0] === 'VERSION_DB');
+        if (matches.length === 1) versionRegistrada = String(matches[0][1] || '');
+        else errores.push(matches.length ? 'VERSION_DB_duplicada' : 'VERSION_DB_ausente');
+      } else {
+        errores.push('VERSION_DB_ausente');
+      }
+    } catch (error) {
+      errores.push('lectura:Configuracion.VERSION_DB');
+      Logger.log('[DB_SCHEMA] VERSION_ERROR tipo=' + String(error && error.name || 'Error') + ' mensaje=' + String(error && error.message || error || '').replace(/[\r\n]+/g, ' ').slice(0, 240));
+    }
+  }
+  if (versionRegistrada && versionRegistrada !== DB_VERSION) errores.push('version_registrada_distinta');
+
+  const result = { solo_lectura: true, version_esperada: DB_VERSION, version_registrada: versionRegistrada,
+    hojas_esperadas: esperadas.length, hojas_encontradas: hojas.length, faltantes, inesperadas, errores,
+    duracion_total_ms: Date.now() - inicio };
+  Logger.log('[DB_SCHEMA] FIN ' + JSON.stringify(result));
+  return result;
+}
+
 function dbV19ColumnasClaveTabla_(nombre) {
   if (nombre === 'Catalogos') return ['tipo', 'codigo'];
   // Explicit profile/general rules intentionally leave operation_id empty.
@@ -2523,10 +2603,10 @@ function dbV19ColumnasClaveTabla_(nombre) {
   return [DB[nombre][0]];
 }
 
-function dbV19ContarFilasLogicasHoja_(nombre, sh, columnas) {
+function dbV19ContarFilasLogicasHoja_(nombre, sh, columnas, ultimaFilaConocida) {
   if (!columnas || !columnas.length) return 0;
   const claves = dbV19ColumnasClaveTabla_(nombre).map(c => columnas.indexOf(c) + 1).filter(c => c > 0);
-  const ultima = sh.getLastRow();
+  const ultima = Number.isInteger(ultimaFilaConocida) ? ultimaFilaConocida : sh.getLastRow();
   if (ultima <= 1 || !claves.length) return 0;
   const valores = claves.map(col => sh.getRange(2, col, ultima - 1, 1).getValues());
   let total = 0;
