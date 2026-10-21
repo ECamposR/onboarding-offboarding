@@ -761,12 +761,206 @@ function instaladorMigrarHerenciaResponsablesV19_(sheet, columnas) {
   }
   const nextColumn = headers.length + 1;
   if (sheet.getMaxColumns() >= nextColumn && sheet.getLastRow() > 0) {
-    const existing = sheet.getRange(1, nextColumn, sheet.getLastRow(), 1).getValues();
+    const target = sheet.getRange(1, nextColumn, sheet.getLastRow(), 1);
+    const existing = target.getValues();
+    const formulas = target.getFormulas();
     if (existing.some(row => row[0] !== '' && row[0] != null)) {
       throw new Error('La columna destinada a hereda_de_accion contiene datos; no se migrará.');
     }
+    if (formulas.some(row => String(row[0] || '') !== '')) {
+      throw new Error('La columna destinada a hereda_de_accion contiene fórmulas; no se migrará.');
+    }
   }
   instaladorAnexarColumnasV19_(sheet, 'ReglasResponsables', INSTALADOR_REGLAS_RESPONSABLES_V19_5_, columnas);
+}
+
+/** Preflight read-only for the isolated 1.5.0 -> 1.6.0 migration. */
+function previsualizarMigracionHerenciaResponsablesV19() {
+  authExigirAdminGlobal_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const result = instaladorEvaluarMigracionHerenciaResponsablesV19_(ss);
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+/** Applies only the ReglasResponsables inheritance-column migration. */
+function migrarHerenciaResponsablesV19() {
+  authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('Ya existe otra operación administrativa en ejecución.');
+  try {
+    authExigirAdminGlobal_();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const plan = instaladorEvaluarMigracionHerenciaResponsablesV19_(ss);
+    if (!plan.apta_para_migrar) {
+      throw new Error('Migración rechazada: ' + plan.errores.join(' '));
+    }
+    if (plan.ya_migrada) {
+      const repeated = { ok: true, ya_migrada: true, cambios_realizados: false,
+        version: DB_VERSION, reglas_preservadas: plan.registros_existentes };
+      Logger.log(JSON.stringify(repeated));
+      return repeated;
+    }
+
+    const sheet = ss.getSheetByName('ReglasResponsables');
+    const before = instaladorSnapshotReglasResponsablesV19_(sheet);
+    instaladorMigrarHerenciaResponsablesV19_(sheet, DB.ReglasResponsables);
+    SpreadsheetApp.flush();
+
+    if (JSON.stringify(instaladorLeerEncabezados_(sheet)) !== JSON.stringify(DB.ReglasResponsables)) {
+      throw new Error('La columna se escribió, pero la verificación de encabezados falló. VERSION_DB no se actualizó; ejecute la previsualización antes de reintentar.');
+    }
+    instaladorValidarColumnaHerenciaVaciaV19_(sheet, true);
+    const afterColumn = instaladorSnapshotReglasResponsablesV19_(sheet);
+    if (JSON.stringify(before) !== JSON.stringify(afterColumn)) {
+      throw new Error('La nueva columna se agregó, pero cambió el contenido previo de ReglasResponsables. VERSION_DB no se actualizó; detener y revisar.');
+    }
+
+    const config = instaladorLeerConfiguracionMigracionV19_(ss);
+    const versionRow = config.version_row;
+    instaladorEscribirVersionComoTexto_(config.sheet.getRange(versionRow, config.value_column, 1, 1));
+    SpreadsheetApp.flush();
+
+    const finalConfig = instaladorLeerConfiguracionMigracionV19_(ss);
+    const finalHeaders = instaladorLeerEncabezados_(sheet);
+    const finalRows = instaladorSnapshotReglasResponsablesV19_(sheet);
+    if (finalConfig.version !== DB_VERSION || finalConfig.version_is_text !== true || finalConfig.version_format !== '@' ||
+        JSON.stringify(finalHeaders) !== JSON.stringify(DB.ReglasResponsables) ||
+        JSON.stringify(before) !== JSON.stringify(finalRows)) {
+      throw new Error('La migración pudo persistirse parcialmente; no se revirtió. Ejecute la previsualización y repita solo si marca una recuperación segura.');
+    }
+
+    const result = { ok: true, migrado: true, ya_migrada: false, cambios_realizados: true,
+      version: finalConfig.version, encabezados: finalHeaders, reglas_preservadas: plan.registros_existentes,
+      alcance: 'ReglasResponsables.hereda_de_accion y Configuracion.VERSION_DB' };
+    Logger.log(JSON.stringify(result));
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function instaladorEvaluarMigracionHerenciaResponsablesV19_(ss) {
+  const errors = [], warnings = [];
+  if (!ss) return { solo_lectura: true, apta_para_migrar: false, errores: ['No existe un Spreadsheet vinculado.'], advertencias: [] };
+  let config, sheet, headers = [], lastRow = 1, recordCount = 0, maxColumns = 0;
+  let version = '', flag = '', state = 'INVALIDO', alreadyMigrated = false;
+  try {
+    config = instaladorLeerConfiguracionMigracionV19_(ss);
+    version = config.version;
+    flag = config.procedimientos_flag;
+    if (flag !== 'NO') errors.push('PROCEDIMIENTOS_V19_ACTIVO debe existir exactamente una vez y tener valor NO.');
+    if (!['1.5.0', DB_VERSION].includes(version)) errors.push('VERSION_DB debe ser 1.5.0 o ' + DB_VERSION + ' como texto literal.');
+    if (!config.version_is_literal) errors.push('VERSION_DB no es una cadena literal sin espacios externos.');
+    if (config.version_has_formula) errors.push('VERSION_DB contiene una fórmula; no se sobrescribirá.');
+    if (version === DB_VERSION && config.version_format !== '@') errors.push('VERSION_DB 1.6.0 no tiene formato de texto literal @.');
+  } catch (error) { errors.push(String(error && error.message || error)); }
+
+  try {
+    sheet = ss.getSheetByName('ReglasResponsables');
+    if (!sheet) throw new Error('No existe la hoja ReglasResponsables.');
+    headers = instaladorLeerEncabezados_(sheet);
+    lastRow = Math.max(1, sheet.getLastRow());
+    maxColumns = sheet.getMaxColumns();
+    const isV15 = JSON.stringify(headers) === JSON.stringify(INSTALADOR_REGLAS_RESPONSABLES_V19_5_);
+    const isV16 = JSON.stringify(headers) === JSON.stringify(DB.ReglasResponsables);
+    if (version === '1.5.0' && isV15) state = 'LISTA';
+    else if (version === '1.5.0' && isV16) state = 'RECUPERABLE_TRAS_ENCABEZADO';
+    else if (version === DB_VERSION && isV16) { state = 'YA_MIGRADA'; alreadyMigrated = true; }
+    else if (version === DB_VERSION && isV15) errors.push('VERSION_DB es 1.6.0 pero ReglasResponsables conserva siete encabezados.');
+    else errors.push('Versión y encabezados de ReglasResponsables no forman un estado migrable reconocido.');
+
+    if (headers.length && (isV15 || isV16)) {
+      const data = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, INSTALADOR_REGLAS_RESPONSABLES_V19_5_.length).getValues() : [];
+      recordCount = data.filter(row => String(row[0] || '').trim() !== '' || String(row[1] || '').trim() !== '').length;
+    }
+
+    if (!alreadyMigrated && state !== 'INVALIDO') {
+      if (maxColumns >= 8) {
+        const hValues = sheet.getRange(1, 8, lastRow, 1).getValues();
+        const hFormulas = sheet.getRange(1, 8, lastRow, 1).getFormulas();
+        const start = state === 'RECUPERABLE_TRAS_ENCABEZADO' ? 1 : 0;
+        if (state === 'LISTA' && hValues[0] && hValues[0][0] !== '' && hValues[0][0] != null) {
+          errors.push('H1 contiene un valor contradictorio; no se sobrescribirá.');
+        }
+        const valuesInTarget = hValues.slice(start).filter(row => row[0] !== '' && row[0] != null).length;
+        const formulasInTarget = hFormulas.slice(start).filter(row => String(row[0] || '') !== '').length;
+        if (valuesInTarget) errors.push('La columna H contiene ' + valuesInTarget + ' valores; no se sobrescribirá.');
+        if (formulasInTarget) errors.push('La columna H contiene ' + formulasInTarget + ' fórmulas (incluidas fórmulas con resultado vacío); no se sobrescribirá.');
+        if (state === 'LISTA' && hFormulas[0] && String(hFormulas[0][0] || '') !== '') {
+          errors.push('H1 contiene una fórmula; no se sobrescribirá.');
+        }
+        if (state === 'RECUPERABLE_TRAS_ENCABEZADO' && hFormulas[0] && String(hFormulas[0][0] || '') !== '') {
+          errors.push('H1 contiene una fórmula en el encabezado recuperable; no se actualizará VERSION_DB.');
+        }
+      } else if (state === 'RECUPERABLE_TRAS_ENCABEZADO' || alreadyMigrated) {
+        errors.push('Falta la columna H requerida por los encabezados existentes.');
+      } else {
+        warnings.push('La hoja no tiene columna H; se insertará al final antes de escribir el encabezado.');
+      }
+    }
+  } catch (error) { errors.push(String(error && error.message || error)); }
+
+  if (state === 'RECUPERABLE_TRAS_ENCABEZADO') warnings.push('Se detectó encabezado 1.6.0 con VERSION_DB 1.5.0; puede completarse actualizando VERSION_DB tras validar que H2:H no tiene valores ni fórmulas.');
+  if (alreadyMigrated) warnings.push('El esquema ya está migrado; la repetición será de solo lectura y no modificará celdas.');
+  const canApply = errors.length === 0;
+  return { solo_lectura: true, version_instalada: version || 'NO_DISPONIBLE', version_objetivo: DB_VERSION,
+    estado: state, ya_migrada: alreadyMigrated, migracion_parcial_recuperable: state === 'RECUPERABLE_TRAS_ENCABEZADO' && canApply,
+    registros_existentes: recordCount, encabezados_actuales: headers, encabezados_objetivo: DB.ReglasResponsables,
+    columna_h_disponible: maxColumns >= 8, requiere_insertar_columna: maxColumns < 8 && state === 'LISTA',
+    motor_v19_desactivado: flag === 'NO', apta_para_migrar: canApply, errores: errors, advertencias: warnings };
+}
+
+function instaladorLeerConfiguracionMigracionV19_(ss) {
+  const sheet = ss.getSheetByName('Configuracion');
+  if (!sheet) throw new Error('No existe la hoja Configuracion.');
+  const headers = instaladorLeerEncabezados_(sheet);
+  if (JSON.stringify(headers) !== JSON.stringify(DB.Configuracion)) throw new Error('Los encabezados de Configuracion no coinciden con el esquema esperado.');
+  const keyColumn = headers.indexOf('clave') + 1, valueColumn = headers.indexOf('valor') + 1;
+  const lastRow = sheet.getLastRow();
+  const values = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, headers.length).getValues() : [];
+  const versionRows = values.map((row, index) => ({ row, rowNumber: index + 2 })).filter(item => item.row[keyColumn - 1] === 'VERSION_DB');
+  const flagRows = values.filter(row => row[keyColumn - 1] === 'PROCEDIMIENTOS_V19_ACTIVO');
+  if (versionRows.length !== 1) throw new Error('Configuracion debe contener exactamente una fila VERSION_DB.');
+  if (flagRows.length !== 1) throw new Error('Configuracion debe contener exactamente una fila PROCEDIMIENTOS_V19_ACTIVO.');
+  const versionValue = versionRows[0].row[valueColumn - 1];
+  const version = typeof versionValue === 'string' ? versionValue.trim() : '';
+  const versionCell = sheet.getRange(versionRows[0].rowNumber, valueColumn, 1, 1);
+  const versionFormat = versionCell.getNumberFormat();
+  const versionFormula = versionCell.getFormulas()[0][0];
+  return { sheet, version_row: versionRows[0].rowNumber, value_column: valueColumn,
+    version, version_is_text: typeof versionValue === 'string' && versionValue === DB_VERSION,
+    version_is_literal: typeof versionValue === 'string' && versionValue === version,
+    version_has_formula: String(versionFormula || '') !== '',
+    version_format: versionFormat,
+    procedimientos_flag: String(flagRows[0][valueColumn - 1] || '').trim().toUpperCase() };
+}
+
+function instaladorValidarColumnaHerenciaVaciaV19_(sheet, includeHeader) {
+  const lastRow = Math.max(1, sheet.getLastRow());
+  const firstRow = includeHeader ? 1 : 2;
+  const count = Math.max(0, lastRow - firstRow + 1);
+  if (!count) return;
+  const range = sheet.getRange(firstRow, 8, count, 1);
+  const values = range.getValues(), formulas = range.getFormulas();
+  for (let i = 0; i < count; i++) {
+    if (includeHeader && i === 0) {
+      if (values[i][0] !== 'hereda_de_accion' || String(formulas[i][0] || '') !== '') {
+        throw new Error('El encabezado hereda_de_accion no es un valor literal verificable.');
+      }
+      continue;
+    }
+    if (values[i][0] !== '' && values[i][0] != null) throw new Error('La columna H contiene datos en la fila ' + (firstRow + i) + '.');
+    if (String(formulas[i][0] || '') !== '') throw new Error('La columna H contiene una fórmula en la fila ' + (firstRow + i) + '.');
+  }
+}
+
+function instaladorSnapshotReglasResponsablesV19_(sheet) {
+  const lastRow = Math.max(1, sheet.getLastRow());
+  const count = Math.max(0, lastRow - 1);
+  if (!count) return { valores: [], formulas: [] };
+  const range = sheet.getRange(2, 1, count, INSTALADOR_REGLAS_RESPONSABLES_V19_5_.length);
+  return { valores: range.getValues(), formulas: range.getFormulas() };
 }
 
 function instaladorPerfilInicialPorOperacionV19_() {

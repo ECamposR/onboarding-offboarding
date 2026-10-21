@@ -127,7 +127,8 @@ const files = [
   'ConfiguracionFase2FV19.js',
   'PruebasConfiguracionFase2FV19.js',
   'ConfiguracionTicketFase2GV19.js',
-  'PruebasConfiguracionTicketFase2GV19.js'
+  'PruebasConfiguracionTicketFase2GV19.js',
+  'PruebasMigracionEsquemaV19.js'
 ];
 
 for (const file of files) {
@@ -160,6 +161,7 @@ const suites = [
   'pruebaConfiguracionFase2CV19Pura',
   'pruebaConfiguracionFase2FV19Pura',
   'pruebaConfiguracionTicketFase2GV19Pura',
+  'pruebaMigracionEsquemaResponsablesV19Pura',
   'pruebaMigracionHerenciaResponsablesV19Pura'
 ];
 const requestedSuite = process.env.ONB_SUITE || '';

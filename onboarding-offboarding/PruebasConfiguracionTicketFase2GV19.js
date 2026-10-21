@@ -266,6 +266,7 @@ function pruebaMigracionHerenciaResponsablesV19Pura() {
     getLastRow: () => cells.length,
     getRange: (row, column, height, width) => ({
       getValues: () => Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => cells[row - 1 + r] && cells[row - 1 + r][column - 1 + c] !== undefined ? cells[row - 1 + r][column - 1 + c] : '')),
+      getFormulas: () => Array.from({ length: height }, () => Array(width).fill('')),
       setValues: matrix => { writes++; matrix.forEach((values, r) => { cells[row - 1 + r] = cells[row - 1 + r] || Array(8).fill(''); values.forEach((value, c) => { cells[row - 1 + r][column - 1 + c] = value; }); }); }
     })
   };
@@ -282,12 +283,13 @@ function pruebaMigracionHerenciaResponsablesV19Pura() {
   occupied[1][7] = 'unexpected';
   const badSheet = Object.assign({}, sheet, { getRange: (row, column, height, width) => {
     const range = sheet.getRange(row, column, height, width);
-    return { getValues: range.getValues, setValues: range.setValues };
+    return { getValues: range.getValues, getFormulas: range.getFormulas, setValues: range.setValues };
   } });
   // A separate sheet mock verifies that a populated would-be column is rejected before header mutation.
   const unsafeCells = occupied;
   badSheet.getRange = (row, column, height, width) => ({
     getValues: () => Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => unsafeCells[row - 1 + r] && unsafeCells[row - 1 + r][column - 1 + c] !== undefined ? unsafeCells[row - 1 + r][column - 1 + c] : '')),
+    getFormulas: () => Array.from({ length: height }, () => Array(width).fill('')),
     setValues: matrix => { matrix.forEach((values, r) => values.forEach((value, c) => { unsafeCells[row - 1 + r][column - 1 + c] = value; })); }
   });
   let error = '';
