@@ -123,32 +123,60 @@ function pruebaContinuidadAccesosV19Pura() {
     assert(Array.isArray(noSheetsPlan) && noSheetsPlan.length === 0, 'la prevalidación reconoce ContinuidadAccesos ausente como hoja aditiva y no escribe');
 
     const headersConfig = ['clave', 'valor', 'descripcion'];
-    const configRows = [headersConfig, ['VERSION_DB', '1.4.0', 'schema'], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag']];
+    const configRows = [headersConfig, ['VERSION_DB', new Date('2000-05-01T00:00:00.000Z'), 'schema'], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag']];
+    const configFormats = {};
     const configSheet = {
       getLastRow: () => configRows.length,
       getMaxColumns: () => headersConfig.length,
       getRange: (row, column, count, width) => ({
         getValues: () => configRows.slice(row - 1, row - 1 + (count || 1)).map(values => values.slice(column - 1, column - 1 + (width || 1))),
         getValue: () => configRows[row - 1][column - 1],
+        setNumberFormat: value => { configFormats[row + ':' + column] = value; },
         setValue: value => { configRows[row - 1][column - 1] = value; },
         setValues: values => values.forEach((line, offset) => { configRows[row - 1 + offset] = line.slice(); })
       })
     };
     instaladorActualizarVersionDB_({ getSheetByName: () => configSheet });
-    assert(configRows[1][1] === '1.5.0' && configRows[2][1] === 'NO' && configRows[2][0] === 'PROCEDIMIENTOS_V19_ACTIVO', 'migración de versión cambia únicamente VERSION_DB y conserva flag apagado');
+    assert(configRows[1][1] === '1.5.0' && configFormats['2:2'] === '@' && configRows[2][1] === 'NO' && configRows[2][0] === 'PROCEDIMIENTOS_V19_ACTIVO', 'corrige VERSION_DB previamente interpretada como fecha, fuerza texto y conserva el resto');
+    const versionRowCount = configRows.filter(row => row[0] === 'VERSION_DB').length;
+    instaladorActualizarVersionDB_({ getSheetByName: () => configSheet });
+    assert(configRows.filter(row => row[0] === 'VERSION_DB').length === versionRowCount, 'reejecución mantiene VERSION_DB idempotente');
     const configWithoutVersion = [headersConfig, ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', 'flag']];
+    const configWithoutVersionFormats = {};
     const configMissingVersionSheet = Object.assign({}, configSheet, {
       getLastRow: () => configWithoutVersion.length,
       getRange: (row, column, count, width) => ({
         getValues: () => configWithoutVersion.slice(row - 1, row - 1 + (count || 1)).map(values => values.slice(column - 1, column - 1 + (width || 1))),
         getValue: () => configWithoutVersion[row - 1][column - 1],
+        setNumberFormat: value => { configWithoutVersionFormats[row + ':' + column] = value; },
         setValue: value => { configWithoutVersion[row - 1][column - 1] = value; },
         setValues: values => values.forEach((line, offset) => { configWithoutVersion[row - 1 + offset] = line.slice(); })
       })
     });
     instaladorActualizarVersionDB_({ getSheetByName: () => configMissingVersionSheet });
-    assert(configWithoutVersion[1][0] === 'PROCEDIMIENTOS_V19_ACTIVO' && configWithoutVersion[1][1] === 'NO' && configWithoutVersion[2][0] === 'VERSION_DB' && configWithoutVersion[2][1] === '1.5.0',
+    assert(configWithoutVersion[1][0] === 'PROCEDIMIENTOS_V19_ACTIVO' && configWithoutVersion[1][1] === 'NO' && configWithoutVersion[2][0] === 'VERSION_DB' && configWithoutVersion[2][1] === '1.5.0' && configWithoutVersionFormats['3:2'] === '@',
       'si VERSION_DB falta, la migración la agrega sin modificar flags ni otras claves');
+    const emptyConfigRows = [headersConfig.slice()];
+    const emptyConfigFormats = {};
+    const emptyConfigSheet = { getLastRow: () => emptyConfigRows.length, getMaxColumns: () => headersConfig.length, getRange: (row, column, count, width) => ({
+      getValues: () => emptyConfigRows.slice(row - 1, row - 1 + (count || 1)).map(values => values.slice(column - 1, column - 1 + (width || 1))),
+      setNumberFormat: value => { emptyConfigFormats[row + ':' + column] = value; },
+      setValue: value => { emptyConfigRows[row - 1][column - 1] = value; },
+      setValues: values => values.forEach((line, offset) => { emptyConfigRows[row - 1 + offset] = line.slice(); })
+    }) };
+    instaladorActualizarVersionDB_({ getSheetByName: () => emptyConfigSheet });
+    assert(emptyConfigRows.length === 2 && emptyConfigRows[1][0] === 'VERSION_DB' && emptyConfigRows[1][1] === '1.5.0' && emptyConfigFormats['2:2'] === '@',
+      'hoja Configuracion solo con encabezados agrega VERSION_DB como texto sin crear una lectura de cero filas');
+    const existingTextRows = [headersConfig.slice(), ['VERSION_DB', '1.4.0', 'schema'], ['ANTICIPACION_ONBOARDING', 5, 'config']];
+    const existingTextFormats = {};
+    const existingTextSheet = { getLastRow: () => existingTextRows.length, getMaxColumns: () => headersConfig.length, getRange: (row, column, count, width) => ({
+      getValues: () => existingTextRows.slice(row - 1, row - 1 + (count || 1)).map(values => values.slice(column - 1, column - 1 + (width || 1))),
+      setNumberFormat: value => { existingTextFormats[row + ':' + column] = value; },
+      setValue: value => { existingTextRows[row - 1][column - 1] = value; }
+    }) };
+    instaladorActualizarVersionDB_({ getSheetByName: () => existingTextSheet });
+    assert(existingTextRows[1][1] === '1.5.0' && existingTextFormats['2:2'] === '@' && existingTextRows[2][1] === 5,
+      'actualización desde versión textual conserva el resto de valores de configuración');
 
     const savedMilestones = state.tables.ReglasHitos.slice();
     state.tables.ReglasHitos.push(

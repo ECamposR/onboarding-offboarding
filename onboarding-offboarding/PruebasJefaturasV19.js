@@ -4,7 +4,8 @@ function pruebaJefaturasV19Pura() {
     'authPerfilContextoV18_', 'authTienePermisoContextoV18_', 'authConstruirPerfilContextoV18_', 'authExigirAdminGlobal_', 'movEstadoTerminalV18_', 'continuidadV19Guardar_',
     'continuidadV19RecuperarAuditoriasPendientes_', 'dbNuevoId_', 'jefaturaV19AsignarActual_', 'jefaturaV19ConfirmarReasignacion_', 'jefaturaV19PrevisualizarReasignacion_',
     'jefaturaV19CapturarSnapshotMovimiento_', 'jefaturaV19DiscrepanciaMovimiento_', 'jefaturaV19ExigirAutorizador_', 'jefaturaV19RecuperarAuditoriaMovimiento_', 'diagnosticarJefaturasV19',
-    'procedimientosV19FlagActivo_', 'procedimientosV19ValidarInstaladorPreflight_'];
+    'procedimientosV19FlagActivo_', 'procedimientosV19ValidarInstaladorPreflight_', 'jefaturaV19DatosAdministracion_', 'jefaturaV19PrevisualizarAsignacionActual_',
+    'jefaturaV19PrevisualizarVinculacionInicial_', 'jefaturaV19ConfirmarVinculacionInicial_', 'jefaturaV19RecuperarAuditoriaVinculacion_'];
   const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
   const oldLock = LockService.getScriptLock;
   const oldLog = Logger.log;
@@ -29,10 +30,14 @@ function pruebaJefaturasV19Pura() {
         { email: 'inactivo@demo.invalid', rol: 'GERENCIA', operacion_id: 'SV-SS' }
       ],
       Operaciones: [{ operacion_id: 'SV-SS', activa: true }, { operacion_id: 'SV-SA', activa: true }],
-      Personas: [{ persona_id: 'P-1', nombre_completo: 'Persona prueba', jefe_inmediato_usuario_id: 'U-M1' }],
+      Personas: [{ persona_id: 'P-1', nombre_completo: 'Persona prueba', jefe_inmediato_usuario_id: 'U-M1' },
+        { persona_id: 'P-OLD', nombre_completo: 'Histórica', jefe_inmediato_usuario_id: '' }],
       Movimientos: [{ movimiento_id: 'OFF-1', codigo: 'OFF-2026-0001', persona_id: 'P-1', operacion_id: 'SV-SS', tipo: 'OFFBOARDING', estado: 'EN_BAJA', registrado_at: new Date('2026-10-01T10:00:00Z'),
         jefe_inmediato_usuario_id_snapshot: 'U-M1', jefe_inmediato_email_snapshot: 'jefe1@demo.invalid', jefatura_verificacion_estado: 'VERIFICADA',
-        jefatura_autorizador_actual_usuario_id: 'U-M1', jefatura_ultima_auditoria_id: '', jefatura_ultima_auditoria_anterior_json: '', jefatura_ultima_auditoria_nuevo_json: '' }],
+        jefatura_autorizador_actual_usuario_id: 'U-M1', jefatura_ultima_auditoria_id: '', jefatura_ultima_auditoria_anterior_json: '', jefatura_ultima_auditoria_nuevo_json: '' },
+        { movimiento_id: 'OLD-1', codigo: 'ONB-2024-0001', persona_id: 'P-OLD', operacion_id: 'SV-SS', tipo: 'ONBOARDING', estado: 'ACTIVO', registrado_at: new Date('2024-01-01T10:00:00Z'), jefatura_email: 'jefe-antiguo@demo.invalid', jefatura_verificacion_estado: 'PENDIENTE_VINCULACION' },
+        { movimiento_id: 'OLD-VERIFY', codigo: 'ONB-2024-0002', persona_id: 'P-OLD', operacion_id: 'SV-SS', tipo: 'ONBOARDING', estado: 'ACTIVO', registrado_at: new Date('2024-01-02T10:00:00Z'), jefatura_email: 'jefe-antiguo@demo.invalid', jefe_inmediato_usuario_id_snapshot: 'U-M1', jefe_inmediato_email_snapshot: '', jefatura_verificacion_estado: 'PENDIENTE_VERIFICACION', jefatura_autorizador_actual_usuario_id: 'U-M1' },
+        { movimiento_id: 'OLD-CLOSED', codigo: 'OFF-2023-0001', persona_id: 'P-OLD', operacion_id: 'SV-SS', tipo: 'OFFBOARDING', estado: 'COMPLETADO', registrado_at: new Date('2023-01-01T10:00:00Z'), jefatura_email: 'jefe-cierre@demo.invalid', jefatura_verificacion_estado: 'PENDIENTE_VINCULACION' }],
       ContinuidadAccesos: [
         { continuidad_id: 'C-PENDING', movimiento_baja_id: 'OFF-1', acceso_id: 'A-1', rol_aprobador: 'JEFE_INMEDIATO', estado_autorizacion: 'PENDIENTE', aprobador_esperado_usuario_id: 'U-M1', aprobador_esperado_email: 'jefe1@demo.invalid' },
         { continuidad_id: 'C-APPROVED', movimiento_baja_id: 'OFF-1', acceso_id: 'A-2', rol_aprobador: 'JEFE_INMEDIATO', estado_autorizacion: 'AUTORIZADA', aprobador_esperado_usuario_id: 'U-M1', aprobador_esperado_email: 'jefe1@demo.invalid', decidida_por: 'jefe1@demo.invalid', decidida_at: new Date('2026-10-02T10:00:00Z') }
@@ -142,6 +147,45 @@ function pruebaJefaturasV19Pura() {
     const unresolvedPerson = { persona_id: 'P-UNRESOLVED' };
     const unresolvedSnapshot = jefaturaV19CapturarSnapshotMovimiento_(ctx, unresolvedPerson, 'SV-SS', 'external-manager@demo.invalid', new Date(), 'rrhh@demo.invalid', true);
     assert(unresolvedSnapshot.jefatura_verificacion_estado === 'PENDIENTE_VINCULACION' && !unresolvedPerson.jefe_inmediato_usuario_id, 'un email legacy no vinculable no bloquea el alta existente y no crea una autoridad nominativa');
+
+    const beforeAdminRead = JSON.stringify(state.tables);
+    state.actor = 'rrhh@demo.invalid';
+    const adminData = jefaturaV19DatosAdministracion_();
+    assert(adminData.solo_lectura && adminData.motor_activo === false && adminData.movimientos.some(row => row.movimiento_id === 'OLD-1' && row.vinculacion_inicial_disponible && row.jefatura_historica_email_informativo === 'jefe-antiguo@demo.invalid'), 'panel administrativo expone movimiento pendiente en alcance y deja el email legacy como pista no verificada');
+    assert(adminData.movimientos.some(row => row.movimiento_id === 'OLD-CLOSED' && row.terminal && row.vinculacion_inicial_disponible), 'movimiento terminal sin snapshot se informa para vínculo histórico explícito, no reasignación');
+    assert(adminData.usuarios_elegibles_por_operacion['SV-SS'].some(row => row.usuario_id === 'U-M1') && JSON.stringify(state.tables) === beforeAdminRead, 'catálogo de identidades elegibles es verificado y la consulta no escribe');
+    const linkPreview = jefaturaV19PrevisualizarVinculacionInicial_('OLD-1', 'U-M2');
+    assert(linkPreview.solo_lectura && linkPreview.jefatura_historica_email_informativo === 'jefe-antiguo@demo.invalid' && linkPreview.jefe_seleccionado.usuario_id === 'U-M2' && JSON.stringify(state.tables) === beforeAdminRead,
+      'previsualización histórica no infiere la identidad desde jefatura_email ni escribe');
+    rejected = false;
+    try { jefaturaV19PrevisualizarVinculacionInicial_('OLD-1', 'U-M3'); } catch (_) { rejected = true; }
+    assert(rejected, 'identidad con GERENCIA pero fuera de alcance no es una opción de autoridad');
+    rejected = false;
+    try { jefaturaV19PrevisualizarVinculacionInicial_('OLD-VERIFY', 'U-M2'); } catch (_) { rejected = true; }
+    assert(rejected, 'verificación pendiente no permite sustituir el ID snapshot con otra identidad');
+    const verifyPreview = jefaturaV19PrevisualizarVinculacionInicial_('OLD-VERIFY', 'U-M1');
+    assert(verifyPreview.accion === 'VERIFICAR_IDENTIDAD_EXISTENTE' && verifyPreview.jefe_seleccionado.usuario_id === 'U-M1', 'snapshot nominativo existente se verifica únicamente contra la identidad exacta');
+    const verifyResult = jefaturaV19ConfirmarVinculacionInicial_('OLD-VERIFY', 'U-M1', 'identidad comprobada');
+    assert(verifyResult.cambios === 1 && state.tables.Movimientos.find(row => row.movimiento_id === 'OLD-VERIFY').jefatura_verificacion_estado === 'VERIFICADA', 'verificación nominativa registra el estado sin reemplazar el snapshot');
+    const beforeUnauthorizedLink = JSON.stringify(state.tables);
+    state.actor = 'jefe2@demo.invalid';
+    rejected = false;
+    try { jefaturaV19ConfirmarVinculacionInicial_('OLD-1', 'U-M2', 'revisión'); } catch (_) { rejected = true; }
+    assert(rejected && JSON.stringify(state.tables) === beforeUnauthorizedLink, 'actor sin RRHH/ADMIN no puede vincular snapshots históricos');
+    state.actor = 'rrhh@demo.invalid';
+    state.failAuditInsert = true;
+    rejected = false;
+    try { jefaturaV19ConfirmarVinculacionInicial_('OLD-1', 'U-M2', 'evidencia revisada'); } catch (error) { rejected = error.message.includes('auditoría está pendiente'); }
+    assert(rejected && state.tables.Movimientos.find(row => row.movimiento_id === 'OLD-1').jefe_inmediato_usuario_id_snapshot === 'U-M2' && state.tables.Movimientos.find(row => row.movimiento_id === 'OLD-1').jefatura_email === 'jefe-antiguo@demo.invalid',
+      'si la auditoría falla, la vinculación persiste con marcador recuperable y el dato legacy queda intacto');
+    const linkedMovement = state.tables.Movimientos.find(row => row.movimiento_id === 'OLD-1');
+    const linkedEventId = linkedMovement.jefatura_ultima_auditoria_id;
+    assert(jefaturaV19ConfirmarVinculacionInicial_('OLD-1', 'U-M2', 'reintento')?.cambios === 0 && state.tables.Auditoria.filter(row => row.evento_id === linkedEventId).length === 1,
+      'reintento recupera auditoría e idempotencia sin reescribir el movimiento');
+    assert(state.tables.Personas.find(row => row.persona_id === 'P-OLD').jefe_inmediato_usuario_id === '' && linkedMovement.estado === 'ACTIVO',
+      'vinculación histórica no cambia la jefatura vigente de Persona ni el estado del movimiento');
+    const terminalLink = jefaturaV19ConfirmarVinculacionInicial_('OLD-CLOSED', 'U-M1', 'vínculo histórico verificado');
+    assert(terminalLink.terminal && state.tables.Movimientos.find(row => row.movimiento_id === 'OLD-CLOSED').estado === 'COMPLETADO', 'vinculación inicial terminal explícita preserva el estado cerrado y no es una reasignación');
 
     const previewBefore = JSON.stringify(state.tables);
     const preview = jefaturaV19PrevisualizarReasignacion_('OFF-1');

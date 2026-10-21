@@ -36,12 +36,14 @@ function verificarInicializacionGlobalAppsScript() {
       phase2ApplyLoaded: typeof aplicarConfiguracionProveedorFase2CV19 === 'function',
       jefaturaDiagnosticLoaded: typeof diagnosticarJefaturasV19 === 'function',
       jefaturaServiceLoaded: typeof jefaturaV19ConfirmarReasignacion_ === 'function',
+      jefaturaAdminApiLoaded: typeof apiWebJefaturasAdministracionV19 === 'function',
+      jefaturaLinkServiceLoaded: typeof jefaturaV19ConfirmarVinculacionInicial_ === 'function',
       jefaturaIdentityCatalogLoaded: typeof JEFATURAS_V19_ESTADOS_ !== 'undefined'
     })`, gas);
     if (JSON.stringify(contract.destinations) !== JSON.stringify(contract.continuityDestinations) ||
         contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded || !contract.providerServiceLoaded || !contract.providerDiagnosticLoaded ||
         !contract.phase2PreviewLoaded || !contract.phase2ApplyLoaded || !contract.jefaturaDiagnosticLoaded ||
-        !contract.jefaturaServiceLoaded || !contract.jefaturaIdentityCatalogLoaded) {
+        !contract.jefaturaServiceLoaded || !contract.jefaturaAdminApiLoaded || !contract.jefaturaLinkServiceLoaded || !contract.jefaturaIdentityCatalogLoaded) {
       throw new Error('Apps Script global initialization produced an incomplete continuity and manager identity contract.');
     }
   };
@@ -589,6 +591,66 @@ function extractInlineFunction(name) {
     if (html[i] === '}' && --depth === 0) return html.slice(functionStart, i + 1);
   }
   throw new Error('Unclosed inline function: ' + name);
+}
+
+async function testJefaturasAdminFrontendV19() {
+  const calls = [];
+  const toasts = [];
+  const ui = { modal: '', STATE: {
+    managerAdminBusyV19: false, managerAdminPreviewV19: null, managerAdminSelectionsV19: Object.create(null),
+    managerAdminReasonsV19: Object.create(null), managerAdminModeV19: 'PERSONAS', managerAdminDataV19: null
+  } };
+  const data = {
+    solo_lectura: true, motor_activo: false,
+    operaciones: [{ operacion_id: 'SV-SS', nombre: 'San Salvador' }],
+    personas: [{ persona_id: 'P-1', nombre: 'Persona prueba', operacion_id: 'SV-SS', jefe_actual: null, estado: 'SIN_JEFATURA', historial: [] }],
+    movimientos: [{ movimiento_id: 'M-OLD', codigo: 'ONB-2024-0001', persona_id: 'P-1', persona: 'Persona prueba', operacion_id: 'SV-SS', estado: 'ACTIVO', terminal: false,
+      estado_jefatura: 'PENDIENTE_VINCULACION', jefatura_historica_email_informativo: 'legacy@example.test', vinculacion_inicial_disponible: true,
+      reasignacion_disponible: false, autorizaciones_pendientes: 0, historial: [] }],
+    usuarios_elegibles_por_operacion: { 'SV-SS': [{ usuario_id: 'U-M1', nombre: 'Jefe elegible', email: 'manager@example.test' }] }
+  };
+  const context = vm.createContext({
+    STATE: ui.STATE,
+    esc: value => String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+    showModal: htmlText => { ui.modal = htmlText; },
+    closeModal: async () => {},
+    toast: message => toasts.push(String(message)),
+    server: async (name, args) => {
+      calls.push({ name, args });
+      if (name === 'apiWebJefaturasAdministracionV19') return data;
+      if (name === 'apiWebPrevisualizarAsignacionJefaturaV19') return { solo_lectura: true, kind: 'PERSONA', persona_id: args.persona_id,
+        jefe_actual_usuario_id: '', jefe_propuesto: { usuario_id: args.jefe_usuario_id, nombre: 'Jefe elegible', email: 'manager@example.test' }, movimientos_abiertos_a_revisar: 1 };
+      if (name === 'apiWebAsignarJefaturaV19') return { cambios: 1 };
+      throw new Error('Unexpected RPC ' + name);
+    }
+  });
+  for (const name of ['renderJefaturasAdminV19_', 'openJefaturasAdminV19_', 'managerAdminFieldV19_', 'refreshJefaturasAdminV19_', 'jefaturaAdminClickV19_']) {
+    vm.runInContext(extractInlineFunction(name), context);
+  }
+  await context.openJefaturasAdminV19_();
+  if (!ui.modal.includes('Administración de jefaturas') || !ui.modal.includes('manager@example.test') || !ui.modal.includes('SIN_JEFATURA') || calls.length !== 1) {
+    throw new Error('Actual UI jefatura admin route must render currently scoped employees and eligible identity choices');
+  }
+  const movementModeButton = { dataset: { jefaturaAdminMode: 'MOVIMIENTOS' }, matches: selector => selector === '[data-jefatura-admin-mode]' };
+  await context.jefaturaAdminClickV19_(movementModeButton);
+  if (!ui.modal.includes('PENDIENTE_VINCULACION') || !ui.modal.includes('legacy@example.test') || !ui.modal.includes('no verificada') || ui.modal.includes('Confirmar baja')) {
+    throw new Error('Historical movement view must show legacy email only as unverified information and expose no continuity actions');
+  }
+  const personModeButton = { dataset: { jefaturaAdminMode: 'PERSONAS' }, matches: selector => selector === '[data-jefatura-admin-mode]' };
+  await context.jefaturaAdminClickV19_(personModeButton);
+  const card = { querySelector: selector => selector === '[data-manager-person-select]' ? { value: 'U-M1' } : selector === '[data-manager-person-reason]' ? { value: 'revisión documental' } : null };
+  const previewButton = { dataset: { previewPersonManager: 'P-1' }, closest: () => card, matches: selector => selector === '[data-preview-person-manager]' };
+  await context.jefaturaAdminClickV19_(previewButton);
+  if (!calls.some(call => call.name === 'apiWebPrevisualizarAsignacionJefaturaV19') || !ui.modal.includes('Confirmar cambio') || !ui.modal.includes('movimiento(s) abierto(s)')) {
+    throw new Error('Actual jefatura UI must preview a manager change before enabling explicit confirmation');
+  }
+  const confirmButton = { dataset: { confirmPersonManager: 'P-1', managerId: 'U-M1' }, matches: selector => selector === '[data-confirm-person-manager]' };
+  await context.jefaturaAdminClickV19_(confirmButton);
+  if (calls.map(call => call.name).join('|') !== 'apiWebJefaturasAdministracionV19|apiWebPrevisualizarAsignacionJefaturaV19|apiWebAsignarJefaturaV19|apiWebJefaturasAdministracionV19' ||
+      !toasts.some(message => message.includes('Jefatura actualizada')) || ui.STATE.managerAdminBusyV19) {
+    throw new Error('Actual jefatura UI must make one explicit mutation after preview and refresh the scoped panel');
+  }
+  console.log('PASS actual jefatura admin modal loads scoped identities, previews changes, confirms once, and refreshes without continuity/ticket actions');
 }
 
 // Execute the actual inline detail-opening path. Syntax checks alone missed
@@ -1296,7 +1358,7 @@ async function testActualHistoryFrontend() {
 }
 
 const runtimeTestsWatchdog = setTimeout(() => { console.error('Runtime UI suite timed out before completion'); process.exitCode = 1; }, 5000);
-testActualMovementDetailRender().then(testActualHistoryFrontend).then(testCancellationInProgressFrontend).then(testActualOffboardingCreate).catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(runtimeTestsWatchdog));
+testActualMovementDetailRender().then(testActualHistoryFrontend).then(testCancellationInProgressFrontend).then(testActualOffboardingCreate).then(testJefaturasAdminFrontendV19).catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(runtimeTestsWatchdog));
 
 async function testActualOffboardingCreate() {
   const createSource = extractInlineFunction('submitOffboarding') + '\n' +

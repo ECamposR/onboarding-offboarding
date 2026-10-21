@@ -53,6 +53,22 @@ Una aprobación `JEFE_INMEDIATO` requiere coincidencia exacta con la identidad a
 
 RR. HH. con alcance operativo mantiene la jefatura actual de la persona. Cambiarla no modifica snapshots ni aprobaciones completadas. Los movimientos abiertos con discrepancia bloquean aprobaciones pendientes hasta que RR. HH. previsualice y confirme la reasignación. La confirmación actualiza el aprobador esperado solo en solicitudes pendientes, conserva decisiones históricas y registra auditoría. Los movimientos terminales no se reasignan.
 
-Fase 2D está implementada en código interno, aún no migrada a Sheets ni conectada a la Web App. La extensión objetivo 1.5.0 agrega columnas al final de `Usuarios`, `Personas`, `Movimientos` y `ContinuidadAccesos`; no agrega hojas y no asigna jefaturas a movimientos históricos. `diagnosticarJefaturasV19()` es de solo lectura y requiere ADMIN global. No se debe ejecutar `instalarBaseDatos()` ni funciones de reasignación hasta revisar y autorizar la migración.
+Fase 2D agregó columnas aditivas en `Usuarios`, `Personas`, `Movimientos` y `ContinuidadAccesos`; el usuario confirmó esquema 1.5.0 instalado con 27 hojas y estructura correcta. No agregó hojas ni asignó jefaturas a movimientos históricos. `diagnosticarJefaturasV19()` es de solo lectura y requiere ADMIN global.
+
+### Administración de jefaturas (Fase 2E)
+
+La administración de jefaturas se integra en un modal del dashboard para RR. HH. con alcance de operación y ADMIN global conforme a la autorización existente. No agrega hojas ni columnas. Permite consultar personas y auditoría de cambios, seleccionar únicamente usuarios activos, con `usuario_id` único, email único y permisos de operación, y previsualizar antes de confirmar un cambio. Si no hay usuarios elegibles, no se propone ni asigna una identidad automáticamente. No se crean usuarios ni permisos.
+
+Cambiar la jefatura actual solo actualiza `Personas.jefe_inmediato_usuario_id`. Los movimientos abiertos conservan su snapshot y quedan identificados para revisión; las aprobaciones pendientes continúan bloqueadas por discrepancia hasta que RR. HH. confirma la reasignación por movimiento. Las aprobaciones resueltas no se reescriben. Las mutaciones se validan de nuevo en el servidor bajo `ScriptLock` y quedan auditadas.
+
+Los movimientos con `PENDIENTE_VINCULACION` pueden recibir una identidad nominativa inicial tras revisión expresa de RR. HH.; `jefatura_email` se presenta únicamente como pista histórica no verificada. Un movimiento con `PENDIENTE_VERIFICACION` solo puede verificarse contra el mismo `usuario_id` de su snapshot, nunca reemplazarse mediante ese flujo. Los movimientos terminales con snapshot existente quedan de consulta; una vinculación inicial de snapshot vacío sigue siendo explícita y auditada y no cambia el estado terminal ni la jefatura actual de `Personas`. Una reasignación operativa ordinaria se rechaza para terminales.
+
+La Web App expone los wrappers `apiWebJefaturasAdministracionV19`, `apiWebPrevisualizarAsignacionJefaturaV19`, `apiWebAsignarJefaturaV19`, `apiWebPrevisualizarVinculacionJefaturaV19`, `apiWebVincularJefaturaMovimientoV19`, `apiWebPrevisualizarReasignacionJefaturaV19` y `apiWebConfirmarReasignacionJefaturaV19`. Todos reconstruyen identidad desde la sesión y vuelven a verificar RR. HH./ADMIN y alcance en backend. Esta capacidad administrativa de identidad no activa el motor `PROCEDIMIENTOS_V19_ACTIVO`; continuidad, tickets, aprobaciones de cuentas y cierres siguen sin habilitarse desde la interfaz.
+
+El modelo de autenticación conserva `usuario_id` si cambia el correo, pero Apps Script identifica la sesión mediante el email de Google; por ello, el mantenimiento del correo y de sus filas de permisos debe conservarse coordinado. No existe un subject inmutable de Workspace en el esquema actual.
+
+### VERSION_DB como texto
+
+`instaladorActualizarVersionDB_()` fija el formato de la celda de valor de `VERSION_DB` a texto (`@`) antes de escribir `DB_VERSION`, tanto al actualizar una fila existente como al crearla. Esto corrige también una celda heredada con formato de fecha sin alterar otras configuraciones. No se ha ejecutado el instalador real desde esta fase.
 
 Las acciones nuevas de ticket todavía requieren reglas explícitas propias y no reutilizan automáticamente las acciones legacy de solicitar/confirmar baja. Además, la selección `VARIABLE` de México no se persiste en el movimiento. No configurar estas acciones hasta definir una compatibilidad que preserve la selección y el alcance actuales.

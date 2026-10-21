@@ -1014,19 +1014,27 @@ function instaladorActualizarVersionDB_(ss) {
   const keyCol = headers.indexOf('clave') + 1;
   const valueCol = headers.indexOf('valor') + 1;
   if (!keyCol || !valueCol) throw new Error('Configuracion no contiene las columnas clave/valor.');
-  const values = sh.getRange(2, keyCol, sh.getLastRow() - 1, 1).getValues();
+  const lastRow = sh.getLastRow();
+  const values = lastRow >= 2 ? sh.getRange(2, keyCol, lastRow - 1, 1).getValues() : [];
   const matches = values.map((row, index) => row[0] === 'VERSION_DB' ? index + 2 : 0).filter(Boolean);
   if (matches.length > 1) throw new Error('Configuracion contiene claves VERSION_DB duplicadas.');
   if (!matches.length) {
-    sh.getRange(sh.getLastRow() + 1, 1, 1, DB.Configuracion.length).setValues([[
-      'VERSION_DB', DB_VERSION, 'Versión del esquema de la base de datos.'
+    const row = lastRow + 1;
+    sh.getRange(row, 1, 1, DB.Configuracion.length).setValues([[
+      'VERSION_DB', '', 'Versión del esquema de la base de datos.'
     ]]);
+    instaladorEscribirVersionComoTexto_(sh.getRange(row, valueCol, 1, 1));
     return;
   }
   // Read through getValues(), which is also used by the V1.8 spreadsheet
   // context and keeps the installer compatible with its range contract.
-  const current = sh.getRange(matches[0], valueCol, 1, 1).getValues()[0][0];
-  if (current !== DB_VERSION) sh.getRange(matches[0], valueCol).setValue(DB_VERSION);
+  instaladorEscribirVersionComoTexto_(sh.getRange(matches[0], valueCol, 1, 1));
+}
+
+/** Fuerza VERSION_DB como texto aun si la celda arrastra formato de fecha. */
+function instaladorEscribirVersionComoTexto_(range) {
+  range.setNumberFormat('@');
+  range.setValue(String(DB_VERSION));
 }
 
 

@@ -704,6 +704,46 @@ function apiWebDashboardInternoV18_() {
 
 }
 
+/** Administración de jefaturas: operaciones administrativas separadas del motor operativo V1.9. */
+function apiWebJefaturasAdministracionV19() {
+  return perfV18Ejecutar_('apiWebJefaturasAdministracionV19', () => jefaturaV19DatosAdministracion_());
+}
+
+function apiWebPrevisualizarAsignacionJefaturaV19(entrada) {
+  if (!entrada || typeof entrada !== 'object') throw new Error('Datos de jefatura inválidos.');
+  return perfV18Ejecutar_('apiWebPrevisualizarAsignacionJefaturaV19', () =>
+    jefaturaV19PrevisualizarAsignacionActual_(entrada.persona_id, entrada.jefe_usuario_id));
+}
+
+function apiWebAsignarJefaturaV19(entrada) {
+  if (!entrada || typeof entrada !== 'object') throw new Error('Datos de jefatura inválidos.');
+  return perfV18Ejecutar_('apiWebAsignarJefaturaV19', () =>
+    jefaturaV19AsignarActual_(entrada.persona_id, entrada.jefe_usuario_id, entrada.motivo));
+}
+
+function apiWebPrevisualizarVinculacionJefaturaV19(entrada) {
+  if (!entrada || typeof entrada !== 'object') throw new Error('Datos de vinculación inválidos.');
+  return perfV18Ejecutar_('apiWebPrevisualizarVinculacionJefaturaV19', () =>
+    jefaturaV19PrevisualizarVinculacionInicial_(entrada.movimiento_id, entrada.jefe_usuario_id));
+}
+
+function apiWebVincularJefaturaMovimientoV19(entrada) {
+  if (!entrada || typeof entrada !== 'object') throw new Error('Datos de vinculación inválidos.');
+  return perfV18Ejecutar_('apiWebVincularJefaturaMovimientoV19', () =>
+    jefaturaV19ConfirmarVinculacionInicial_(entrada.movimiento_id, entrada.jefe_usuario_id, entrada.motivo));
+}
+
+function apiWebPrevisualizarReasignacionJefaturaV19(entrada) {
+  if (!entrada || typeof entrada !== 'object') throw new Error('Datos de reasignación inválidos.');
+  return perfV18Ejecutar_('apiWebPrevisualizarReasignacionJefaturaV19', () => jefaturaV19PrevisualizarReasignacion_(entrada.movimiento_id));
+}
+
+function apiWebConfirmarReasignacionJefaturaV19(entrada) {
+  if (!entrada || typeof entrada !== 'object') throw new Error('Datos de reasignación inválidos.');
+  return perfV18Ejecutar_('apiWebConfirmarReasignacionJefaturaV19', () =>
+    jefaturaV19ConfirmarReasignacion_(entrada.movimiento_id, entrada.motivo));
+}
+
 
 /** Historial terminal bajo demanda, paginado y limitado a operaciones autorizadas. */
 function apiWebListarHistorialMovimientosV19(filtros) {

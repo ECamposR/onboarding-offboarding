@@ -298,6 +298,15 @@
 
     }
 
+    .manager-admin-list { display: grid; gap: 12px; }
+    .manager-admin-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: white; }
+    .manager-admin-card h4 { margin: 0 0 5px; }
+    .manager-admin-card p { margin: 4px 0; color: var(--muted); font-size: 13px; }
+    .manager-admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; align-items: end; }
+    .manager-admin-preview { margin-top: 10px; padding: 10px; border-radius: 8px; background: var(--surface-soft); }
+    .manager-admin-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    @media (max-width: 600px) { .manager-admin-grid { grid-template-columns: 1fr; } }
+
 
     /* ======================================================
        BUTTONS
@@ -2140,6 +2149,10 @@
           + Nuevo offboarding
         </button>
 
+        <button type="button" class="btn btn-secondary hidden" data-open-jefaturas-admin>
+          Administrar jefaturas
+        </button>
+
       </div>
 
     </section>
@@ -2299,7 +2312,19 @@
       null,
 
     lifecycleMutationPending:
-      false
+      false,
+
+    managerAdminDataV19: null,
+
+    managerAdminBusyV19: false,
+
+    managerAdminPreviewV19: null,
+
+    managerAdminSelectionsV19: Object.create(null),
+
+    managerAdminReasonsV19: Object.create(null),
+
+    managerAdminModeV19: 'PERSONAS'
 
   };
 
@@ -3617,7 +3642,172 @@
 
     }
 
+    const canManageJefaturas = isAdmin() || hasAnyRole('RRHH');
+    const managerButton = document.querySelector('[data-open-jefaturas-admin]');
+    if (managerButton) managerButton.classList.toggle('hidden', !canManageJefaturas);
 
+
+  }
+
+
+  function hasAnyRole(role) {
+    return !!(STATE.bootstrap && STATE.bootstrap.usuario &&
+      (STATE.bootstrap.usuario.roles || []).includes(role));
+  }
+
+
+  async function openJefaturasAdminV19_() {
+    if (STATE.managerAdminBusyV19) return;
+    STATE.managerAdminBusyV19 = true;
+    STATE.managerAdminPreviewV19 = null;
+    showModal('<div class="modal-header"><h3>Administrar jefaturas</h3><button class="btn btn-small btn-secondary" data-close-jefaturas-admin>Cerrar</button></div><div class="modal-body" aria-live="polite">Cargando información autorizada…</div>');
+    try {
+      const data = await server('apiWebJefaturasAdministracionV19');
+      if (!data || data.solo_lectura !== true || !Array.isArray(data.personas) || !Array.isArray(data.movimientos)) throw new Error('La respuesta de administración de jefaturas está incompleta.');
+      STATE.managerAdminDataV19 = data;
+      renderJefaturasAdminV19_();
+    } catch (error) {
+      showModal('<div class="modal-header"><h3>Administrar jefaturas</h3><button class="btn btn-small btn-secondary" data-close-jefaturas-admin>Cerrar</button></div><div class="modal-body"><p role="alert">No se pudo cargar la administración: ' + esc(error.message) + '</p></div>');
+    } finally {
+      STATE.managerAdminBusyV19 = false;
+    }
+  }
+
+
+  function renderJefaturasAdminV19_() {
+    const data = STATE.managerAdminDataV19;
+    if (!data) return;
+    const people = data.personas || [];
+    const movements = data.movimientos || [];
+    const usersByOperation = data.usuarios_elegibles_por_operacion || {};
+    const personCards = people.map(person => {
+      const key = person.persona_id;
+      const users = usersByOperation[person.operacion_id] || [];
+      const chosen = STATE.managerAdminSelectionsV19[key] || '';
+      const options = users.map(user => '<option value="' + esc(user.usuario_id) + '"' + (chosen === user.usuario_id ? ' selected' : '') + '>' + esc(user.nombre || user.email) + ' · ' + esc(user.email) + '</option>').join('');
+      const preview = STATE.managerAdminPreviewV19 && STATE.managerAdminPreviewV19.kind === 'PERSONA' && STATE.managerAdminPreviewV19.persona_id === key
+        ? '<div class="manager-admin-preview"><p>Actual: ' + esc(STATE.managerAdminPreviewV19.jefe_actual_usuario_id || 'Sin jefatura') + ' · Propuesta: ' + esc(STATE.managerAdminPreviewV19.jefe_propuesto.nombre || STATE.managerAdminPreviewV19.jefe_propuesto.email) + '</p><p>' + esc(STATE.managerAdminPreviewV19.movimientos_abiertos_a_revisar) + ' movimiento(s) abierto(s) requerirán revisión de autoridad; no se reasignarán automáticamente.</p><button type="button" class="btn btn-primary" data-confirm-person-manager="' + esc(key) + '" data-manager-id="' + esc(STATE.managerAdminPreviewV19.jefe_propuesto.usuario_id) + '"' + (STATE.managerAdminBusyV19 ? ' disabled' : '') + '>Confirmar cambio</button></div>' : '';
+      return '<article class="manager-admin-card" data-admin-person-name="' + esc(person.nombre.toLowerCase()) + '"><h4>' + esc(person.nombre) + '</h4><p>' + esc(person.operacion_id) + ' · Jefatura actual: ' + esc(person.jefe_actual ? (person.jefe_actual.nombre || person.jefe_actual.email) : 'Sin jefatura') + ' · ' + esc(person.estado) + '</p>' +
+        (users.length ? '<div class="manager-admin-grid"><label>Nueva jefatura<select data-manager-person-select="' + esc(key) + '"><option value="">Seleccionar identidad habilitada</option>' + options + '</select></label><label>Motivo<input type="text" maxlength="500" data-manager-person-reason="' + esc(key) + '" value="' + esc(STATE.managerAdminReasonsV19[key] || '') + '"></label><button type="button" class="btn btn-secondary" data-preview-person-manager="' + esc(key) + '"' + (STATE.managerAdminBusyV19 ? ' disabled' : '') + '>Previsualizar</button></div>' : '<p>No hay usuarios activos con identidad y permisos de operación elegibles. No se asignará una jefatura automáticamente.</p>') +
+        (person.historial && person.historial.length ? '<details><summary>Historial de jefatura (' + person.historial.length + ')</summary>' + person.historial.map(item => '<p>' + esc(item.fecha) + ' · ' + esc(item.accion) + ' · ' + esc(item.usuario) + ' · ' + esc(item.motivo) + '</p>').join('') + '</details>' : '') + preview + '</article>';
+    }).join('');
+    const movementCards = movements.map(movement => {
+      const key = movement.movimiento_id;
+      const users = usersByOperation[movement.operacion_id] || [];
+      const chosen = STATE.managerAdminSelectionsV19[key] || (movement.verificacion_pendiente && movement.snapshot_jefe ? movement.snapshot_jefe.usuario_id : '');
+      const options = users.map(user => '<option value="' + esc(user.usuario_id) + '"' + (chosen === user.usuario_id ? ' selected' : '') + '>' + esc(user.nombre || user.email) + ' · ' + esc(user.email) + '</option>').join('');
+      const preview = STATE.managerAdminPreviewV19 && STATE.managerAdminPreviewV19.movimiento_id === key
+        ? '<div class="manager-admin-preview"><p>Seleccionado: ' + esc(STATE.managerAdminPreviewV19.jefe_seleccionado.nombre || STATE.managerAdminPreviewV19.jefe_seleccionado.email) + '</p><p>' + esc(STATE.managerAdminPreviewV19.efecto) + '</p><button type="button" class="btn btn-primary" data-confirm-link-manager="' + esc(key) + '" data-manager-id="' + esc(STATE.managerAdminPreviewV19.jefe_seleccionado.usuario_id) + '"' + (STATE.managerAdminBusyV19 ? ' disabled' : '') + '>' + (STATE.managerAdminPreviewV19.accion === 'VERIFICAR_IDENTIDAD_EXISTENTE' ? 'Confirmar identidad histórica' : 'Confirmar vinculación inicial') + '</button></div>'
+        : STATE.managerAdminPreviewV19 && STATE.managerAdminPreviewV19.kind === 'REASIGNACION' && STATE.managerAdminPreviewV19.movimiento_id === key
+          ? '<div class="manager-admin-preview"><p>La jefatura actual difiere del snapshot. Hay ' + esc(STATE.managerAdminPreviewV19.autorizaciones_pendientes.length) + ' autorización(es) nominativa(s) pendiente(s).</p><p>Las decisiones completadas se conservan; solo se actualizarán las pendientes.</p>' +
+            (STATE.managerAdminPreviewV19.listo_para_reasignar ? '<button type="button" class="btn btn-primary" data-confirm-movement-reassignment="' + esc(key) + '"' + (STATE.managerAdminBusyV19 ? ' disabled' : '') + '>Confirmar reasignación de pendientes</button>' : '<p role="status">La jefatura actual no tiene una identidad activa y autorizada para esta operación. No se puede confirmar la reasignación.</p>') + '</div>' : '';
+      return '<article class="manager-admin-card"><h4>' + esc(movement.codigo) + ' · ' + esc(movement.persona) + '</h4><p>' + esc(movement.operacion_id) + ' · ' + esc(movement.estado) + ' · jefatura: ' + esc(movement.estado_jefatura) + (movement.terminal ? ' · terminal' : '') + '</p>' +
+        '<p>Snapshot del movimiento: ' + esc(movement.snapshot_jefe ? (movement.snapshot_jefe.nombre || movement.snapshot_jefe.email) : 'Sin identidad nominativa') + ' · Jefatura actual en Personas: ' + esc(movement.jefe_actual ? (movement.jefe_actual.nombre || movement.jefe_actual.email) : 'Sin jefatura registrada') + '</p>' +
+        (movement.verificacion_pendiente ? '<p>El snapshot tiene una identidad nominativa pendiente de verificación.</p>' : '') +
+        (movement.jefatura_estado_inconsistente ? '<p role="status">El estado de verificación no coincide con el snapshot; no se ofrecerá una mutación automática.</p>' : '') +
+        (movement.discrepancia ? '<p>La jefatura actual difiere de la autoridad del movimiento. Las aprobaciones nominativas pendientes permanecen bloqueadas hasta la revisión de RR. HH. (' + esc(movement.autorizaciones_pendientes) + ' pendiente(s)).</p>' : '') +
+        (movement.jefatura_historica_email_informativo ? '<p>Referencia histórica informativa (no verificada): ' + esc(movement.jefatura_historica_email_informativo) + '</p>' : '') +
+        (movement.vinculacion_inicial_disponible && users.length ? '<div class="manager-admin-grid"><label>Identidad a ' + (movement.verificacion_pendiente ? 'verificar' : 'vincular') + '<select data-manager-movement-select="' + esc(key) + '"><option value="">Seleccionar usuario elegible</option>' + options + '</select></label><label>Justificación<input type="text" maxlength="500" data-manager-movement-reason="' + esc(key) + '" value="' + esc(STATE.managerAdminReasonsV19[key] || '') + '"></label><button type="button" class="btn btn-secondary" data-preview-link-manager="' + esc(key) + '"' + (STATE.managerAdminBusyV19 ? ' disabled' : '') + '>Previsualizar ' + (movement.verificacion_pendiente ? 'verificación' : 'vínculo') + '</button></div>' : movement.vinculacion_inicial_disponible ? '<p>No hay identidades elegibles para esta operación. No se inferirá la jefatura desde el email histórico.</p>' : '') +
+        (movement.reasignacion_disponible ? '<label>Justificación de reasignación<input type="text" maxlength="500" data-reassignment-reason="' + esc(key) + '" value="' + esc(STATE.managerAdminReasonsV19[key] || '') + '"></label><button type="button" class="btn btn-secondary" data-preview-movement-reassignment="' + esc(key) + '"' + (STATE.managerAdminBusyV19 ? ' disabled' : '') + '>Previsualizar reasignación al jefe actual</button>' : '') +
+        (movement.historial && movement.historial.length ? '<details><summary>Historial relevante</summary>' + movement.historial.map(item => '<p>' + esc(item.fecha) + ' · ' + esc(item.accion) + ' · ' + esc(item.usuario) + ' · ' + esc(item.motivo) + '</p>').join('') + '</details>' : '') + preview + '</article>';
+    }).join('');
+    const content = '<div class="modal-header"><h3 id="jefaturasAdminTitleV19">Administración de jefaturas</h3><button class="btn btn-small btn-secondary" data-close-jefaturas-admin>Cerrar</button></div>' +
+      '<div class="modal-body"><p>Solo RR. HH. o ADMIN con alcance de operación. El motor de procedimientos continúa desactivado; este panel administra identidades y snapshots, no ejecuta continuidad ni tickets.</p>' +
+      '<div class="manager-admin-tabs"><button class="btn btn-small btn-secondary" data-jefatura-admin-mode="PERSONAS">Jefaturas actuales</button><button class="btn btn-small btn-secondary" data-jefatura-admin-mode="MOVIMIENTOS">Movimientos por revisar (' + movements.length + ')</button></div>' +
+      (STATE.managerAdminModeV19 === 'MOVIMIENTOS' ? '<div class="manager-admin-list">' + (movementCards || '<p>No hay movimientos pendientes de vinculación o revisión de autoridad.</p>') + '</div>' : '<label>Buscar empleado<input type="search" data-jefatura-admin-search placeholder="Nombre del empleado"></label><div class="manager-admin-list" data-jefatura-admin-list>' + (personCards || '<p>No hay personas en operaciones autorizadas para administrar.</p>') + '</div>') + '</div>';
+    showModal(content);
+  }
+
+
+  function managerAdminFieldV19_(button, selector) {
+    const card = button.closest('.manager-admin-card');
+    const field = card && card.querySelector(selector);
+    return field ? String(field.value || '').trim() : '';
+  }
+
+
+  async function refreshJefaturasAdminV19_() {
+    const data = await server('apiWebJefaturasAdministracionV19');
+    if (!data || data.solo_lectura !== true) throw new Error('La respuesta de administración está incompleta.');
+    STATE.managerAdminDataV19 = data;
+    renderJefaturasAdminV19_();
+  }
+
+
+  async function jefaturaAdminClickV19_(button) {
+    if (!button || STATE.managerAdminBusyV19) return false;
+    const target = button;
+    if (target.matches('[data-open-jefaturas-admin]')) { await openJefaturasAdminV19_(); return true; }
+    if (target.matches('[data-close-jefaturas-admin]')) { STATE.managerAdminDataV19 = null; STATE.managerAdminPreviewV19 = null; await closeModal(); return true; }
+    if (target.matches('[data-jefatura-admin-mode]')) { STATE.managerAdminModeV19 = target.dataset.jefaturaAdminMode; STATE.managerAdminPreviewV19 = null; renderJefaturasAdminV19_(); return true; }
+    if (target.matches('[data-preview-person-manager]')) {
+      const personId = target.dataset.previewPersonManager;
+      const managerId = managerAdminFieldV19_(target, '[data-manager-person-select]');
+      const reason = managerAdminFieldV19_(target, '[data-manager-person-reason]');
+      STATE.managerAdminSelectionsV19[personId] = managerId; STATE.managerAdminReasonsV19[personId] = reason;
+      if (!managerId) { toast('Seleccioná una identidad habilitada.', true); return true; }
+      STATE.managerAdminBusyV19 = true; renderJefaturasAdminV19_();
+      try { STATE.managerAdminPreviewV19 = Object.assign({ kind: 'PERSONA' }, await server('apiWebPrevisualizarAsignacionJefaturaV19', { persona_id: personId, jefe_usuario_id: managerId })); }
+      catch (error) { toast(error.message, true); }
+      finally { STATE.managerAdminBusyV19 = false; renderJefaturasAdminV19_(); }
+      return true;
+    }
+    if (target.matches('[data-confirm-person-manager]')) {
+      const personId = target.dataset.confirmPersonManager;
+      STATE.managerAdminBusyV19 = true; renderJefaturasAdminV19_();
+      try {
+        const result = await server('apiWebAsignarJefaturaV19', { persona_id: personId, jefe_usuario_id: target.dataset.managerId, motivo: STATE.managerAdminReasonsV19[personId] || '' });
+        toast(result && result.cambios ? 'Jefatura actualizada. Revisá los movimientos afectados.' : 'La jefatura ya tenía ese valor.');
+        STATE.managerAdminPreviewV19 = null;
+        await refreshJefaturasAdminV19_();
+      } catch (error) { toast(error.message, true); }
+      finally { STATE.managerAdminBusyV19 = false; if (STATE.managerAdminDataV19) renderJefaturasAdminV19_(); }
+      return true;
+    }
+    if (target.matches('[data-preview-link-manager]')) {
+      const movementId = target.dataset.previewLinkManager;
+      const managerId = managerAdminFieldV19_(target, '[data-manager-movement-select]');
+      STATE.managerAdminSelectionsV19[movementId] = managerId;
+      STATE.managerAdminReasonsV19[movementId] = managerAdminFieldV19_(target, '[data-manager-movement-reason]');
+      if (!managerId) { toast('Seleccioná una identidad habilitada.', true); return true; }
+      STATE.managerAdminBusyV19 = true; renderJefaturasAdminV19_();
+      try { STATE.managerAdminPreviewV19 = await server('apiWebPrevisualizarVinculacionJefaturaV19', { movimiento_id: movementId, jefe_usuario_id: managerId }); }
+      catch (error) { toast(error.message, true); }
+      finally { STATE.managerAdminBusyV19 = false; renderJefaturasAdminV19_(); }
+      return true;
+    }
+    if (target.matches('[data-confirm-link-manager]')) {
+      const movementId = target.dataset.confirmLinkManager;
+      STATE.managerAdminBusyV19 = true; renderJefaturasAdminV19_();
+      try {
+        const result = await server('apiWebVincularJefaturaMovimientoV19', { movimiento_id: movementId, jefe_usuario_id: target.dataset.managerId, motivo: STATE.managerAdminReasonsV19[movementId] || '' });
+        toast(result && result.cambios ? 'Vinculación histórica registrada.' : 'La vinculación ya estaba registrada.');
+        STATE.managerAdminPreviewV19 = null; await refreshJefaturasAdminV19_();
+      } catch (error) { toast(error.message, true); }
+      finally { STATE.managerAdminBusyV19 = false; if (STATE.managerAdminDataV19) renderJefaturasAdminV19_(); }
+      return true;
+    }
+    if (target.matches('[data-preview-movement-reassignment]')) {
+      const movementId = target.dataset.previewMovementReassignment;
+      STATE.managerAdminReasonsV19[movementId] = managerAdminFieldV19_(target, '[data-reassignment-reason]');
+      STATE.managerAdminBusyV19 = true; renderJefaturasAdminV19_();
+      try { STATE.managerAdminPreviewV19 = Object.assign({ kind: 'REASIGNACION' }, await server('apiWebPrevisualizarReasignacionJefaturaV19', { movimiento_id: movementId })); }
+      catch (error) { toast(error.message, true); }
+      finally { STATE.managerAdminBusyV19 = false; renderJefaturasAdminV19_(); }
+      return true;
+    }
+    if (target.matches('[data-confirm-movement-reassignment]')) {
+      const movementId = target.dataset.confirmMovementReassignment;
+      STATE.managerAdminBusyV19 = true; renderJefaturasAdminV19_();
+      try {
+        const result = await server('apiWebConfirmarReasignacionJefaturaV19', { movimiento_id: movementId, motivo: STATE.managerAdminReasonsV19[movementId] || '' });
+        toast(result && result.cambios ? 'Autoridad reasignada. Las decisiones históricas se conservaron.' : 'No había autorizaciones por reasignar.');
+        STATE.managerAdminPreviewV19 = null; await refreshJefaturasAdminV19_();
+      } catch (error) { toast(error.message, true); }
+      finally { STATE.managerAdminBusyV19 = false; if (STATE.managerAdminDataV19) renderJefaturasAdminV19_(); }
+      return true;
+    }
+    return false;
   }
 
 
@@ -9233,6 +9423,13 @@
       const target =
         event.target;
 
+      const managerAdminAction = target.closest('[data-open-jefaturas-admin], [data-close-jefaturas-admin], [data-jefatura-admin-mode], [data-preview-person-manager], [data-confirm-person-manager], [data-preview-link-manager], [data-confirm-link-manager], [data-preview-movement-reassignment], [data-confirm-movement-reassignment]');
+      if (managerAdminAction) {
+        event.preventDefault();
+        await jefaturaAdminClickV19_(managerAdminAction);
+        return;
+      }
+
       const workflowGo = target.closest('[data-workflow-go]');
       if (workflowGo) {
         const destination = workflowGo.dataset.workflowGo;
@@ -9815,12 +10012,28 @@
   );
 
 
+  document.addEventListener('input', event => {
+    const target = event.target;
+    if (!target.matches('[data-jefatura-admin-search]')) return;
+    const query = String(target.value || '').trim().toLowerCase();
+    document.querySelectorAll('[data-admin-person-name]').forEach(card => {
+      card.hidden = !String(card.dataset.adminPersonName || '').includes(query);
+    });
+  });
+
+
   document.addEventListener(
     'change',
     event => {
 
       const target =
         event.target;
+
+      if (target.matches('[data-manager-person-select]')) STATE.managerAdminSelectionsV19[target.dataset.managerPersonSelect] = target.value;
+      if (target.matches('[data-manager-movement-select]')) STATE.managerAdminSelectionsV19[target.dataset.managerMovementSelect] = target.value;
+      if (target.matches('[data-manager-person-reason]')) STATE.managerAdminReasonsV19[target.dataset.managerPersonReason] = target.value;
+      if (target.matches('[data-manager-movement-reason]')) STATE.managerAdminReasonsV19[target.dataset.managerMovementReason] = target.value;
+      if (target.matches('[data-reassignment-reason]')) STATE.managerAdminReasonsV19[target.dataset.reassignmentReason] = target.value;
 
 
       if (

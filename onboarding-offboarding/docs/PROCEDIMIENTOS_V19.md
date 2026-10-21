@@ -8,7 +8,7 @@ El nuevo modelo permanece apagado con `Configuracion.PROCEDIMIENTOS_V19_ACTIVO=N
 
 ## Esquema
 
-El último esquema confirmado en el Spreadsheet de desarrollo es `1.4.0`, con 27 hojas. El código de Fase 2D prepara una migración aditiva a `1.5.0`, todavía no aplicada a la base real. No se crean hojas nuevas ni se modifican datos del Spreadsheet desde esta fase.
+El esquema confirmado por el usuario en el Spreadsheet de desarrollo es `1.5.0`, con 27 hojas y encabezados correctos. Las columnas de jefatura se instalaron aditivamente; no se crearon snapshots históricos de forma automática.
 
 | Hoja | Columnas | Uso |
 | --- | --- | --- |
@@ -89,7 +89,7 @@ Siguen fuera de alcance la interfaz, integración con creación del offboarding,
 
 El diagnóstico propone siete filas explícitas `OPERACION`, una por cada operación aprobada, con `sistemas_ids_json=["CORREO","PROKEY","PROCLOUD","ACADEMIA","SALESFORCE"]`. Reglas GENERAL activas o reglas PERFIL activas que habiliten el procedimiento se consideran conflictos porque extenderían su alcance. La aplicación inicial también se bloquea si aparecen operaciones activas adicionales inesperadas. No se proponen reglas en `ReglasHitos` ni responsables de continuidad.
 
-### Jefatura nominativa y reasignación (Fase 2D)
+### Jefatura nominativa, mantenimiento y reasignación (Fases 2D/2E)
 
 La relación vigente se almacena en `Personas.jefe_inmediato_usuario_id`, con referencia a `Usuarios.usuario_id`. Este ID es estable dentro de la aplicación y no depende del correo, que puede cambiar por mantenimiento administrativo. Apps Script identifica a quien actúa con `Session.getActiveUser().getEmail()` y lo vincula a una fila activa de `Usuarios`; el modelo no recibe un subject inmutable de Google Workspace, por lo que editar emails sigue siendo una operación administrativa sensible.
 
@@ -99,8 +99,14 @@ El aprobador `JEFE_INMEDIATO` se valida por igualdad exacta entre el `usuario_id
 
 RR. HH. con permiso en la operación mantiene la jefatura de `Personas`. Un cambio no altera snapshots de movimientos ni decisiones ya completadas. En movimientos abiertos se calcula una discrepancia; las decisiones pendientes quedan bloqueadas hasta revisión. `jefaturaV19PrevisualizarReasignacion_()` es de solo lectura. `jefaturaV19ConfirmarReasignacion_()` bajo `ScriptLock` reasigna solo aprobaciones pendientes y actualiza la autoridad del movimiento; conserva las aprobaciones resueltas y registra Auditoria. Los marcadores de auditoría permiten completar un evento ausente en un reintento después de una escritura parcial. Los movimientos terminales no pueden reasignarse.
 
-`diagnosticarJefaturasV19()` requiere ADMIN global, es de solo lectura y resume identidades, vínculos pendientes, discrepancias y aprobaciones nominativas. Estas funciones son internas y aún no están conectadas a la Web App. La migración 1.5.0 está pendiente de revisión y ejecución manual autorizada.
+`diagnosticarJefaturasV19()` requiere ADMIN global, es de solo lectura y resume identidades, vínculos pendientes, discrepancias y aprobaciones nominativas. La Fase 2E conecta el mantenimiento administrativo al dashboard mediante un modal, no agrega hojas ni columnas y permanece disponible con el motor de procedimientos apagado. Los wrappers consultan identidades/personas solo dentro del alcance autorizado y verifican de nuevo RR. HH./ADMIN en el backend. Las personas elegibles para jefe deben tener `usuario_id` y email únicos, cuenta activa y permisos en la operación; una lista vacía se informa sin asignaciones automáticas.
+
+El panel permite previsualizar y confirmar cambios de jefatura actual, consultar auditoría, vincular inicialmente snapshots históricos vacíos y verificar snapshots nominativos pendientes contra el mismo ID. `jefatura_email` se muestra solo como dato informativo no verificado. Un cambio de `Personas` no reescribe movimientos; RR. HH. debe revisar cada discrepancia y confirmar reasignación por movimiento. Solo se actualizan autorizaciones nominativas pendientes; las decisiones completadas quedan intactas. La vinculación inicial terminal se permite únicamente si no existe snapshot y es explícita/auditada; un snapshot ya presente en estado terminal es de consulta. Las mutaciones usan lock, revalidación e idempotencia con recuperación de auditoría.
 
 Los servicios de ticket usan seis acciones nuevas (`PREPARAR_BAJA_CONJUNTA`, `REGISTRAR_TICKET_BAJA_CONJUNTA`, `SEGUIR_TICKET_BAJA_CONJUNTA`, `CONFIRMAR_BAJA_CONJUNTA`, `CONFIRMAR_REDIRECCION_CORREO`, `REGISTRAR_INCIDENCIA_TICKET_BAJA`) y las requieren explícitas; no consumen actualmente la matriz legacy `SOLICITAR_BAJA_EXTERNA` / `CONFIRMAR_BAJA_EXTERNA`. La selección manual `VARIABLE` no está persistida como campo de movimiento. Esta compatibilidad requiere una decisión/implementación posterior, no se crean roles de forma automática.
 
-`previsualizarConfiguracionFase2CV19()` es solo lectura y ADMIN global; separa reglas actuales de las propuestas y prueba la resolución efectiva por operación. `aplicarConfiguracionProveedorFase2CV19()` agrega únicamente las reglas OPERACION faltantes, con lock, comprobación de flag apagado, auditoría y recuperación idempotente de auditoría. No altera reglas existentes ni configura aprobaciones o responsabilidades. Una regla heredable existente, una regla por operación incompatible o cualquier referencia ambigua bloquea la aplicación. La previsualización puede repetirse sin escrituras; la aplicación requiere autorización expresa posterior a revisar el resultado. El esquema real confirmado es 1.4.0; la extensión de jefaturas a 1.5.0 aún no se ha instalado.
+`previsualizarConfiguracionFase2CV19()` es solo lectura y ADMIN global; separa reglas actuales de las propuestas y prueba la resolución efectiva por operación. `aplicarConfiguracionProveedorFase2CV19()` agrega únicamente las reglas OPERACION faltantes, con lock, comprobación de flag apagado, auditoría y recuperación idempotente de auditoría. No altera reglas existentes ni configura aprobaciones o responsabilidades. Una regla heredable existente, una regla por operación incompatible o cualquier referencia ambigua bloquea la aplicación. La previsualización puede repetirse sin escrituras; la aplicación requiere autorización expresa posterior a revisar el resultado.
+
+### Persistencia de VERSION_DB
+
+El instalador fija únicamente la celda `Configuracion.valor` correspondiente a `VERSION_DB` con formato de texto antes de escribir la versión. Esto evita que Google Sheets convierta una cadena como `1.5.0` en fecha y corrige de forma segura una celda existente con formato de fecha. Las demás claves y valores de Configuracion se conservan.
