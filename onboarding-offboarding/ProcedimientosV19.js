@@ -486,7 +486,10 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
 }
 
 function procedimientosV19EsLegacyResponsabilidad_(row) {
-  return !String(row && row.alcance_tipo || '').trim() && !String(row && row.alcance_id || '').trim() &&
+  // Una fila sin acción nunca es legacy válida: puede ser el residuo de una
+  // escritura incompleta y debe bloquear la resolución de forma explícita.
+  return !!String(row && row.accion || '').trim() &&
+    !String(row && row.alcance_tipo || '').trim() && !String(row && row.alcance_id || '').trim() &&
     !String(row && row.hereda_de_accion || '').trim();
 }
 

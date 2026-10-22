@@ -75,9 +75,27 @@ function configContinuidadF2HPlanificar_(ctx) {
   });
   const activeUnexpected = operations.filter(row => row.activa === true && !CONFIG_CONTINUIDAD_F2H_OPERACIONES_.includes(String(row.operacion_id)));
   if (activeUnexpected.length) warnings.push('Operaciones activas fuera del conjunto inicial: ' + activeUnexpected.map(row => row.operacion_id).join(', ') + '; no recibirán estas reglas.');
+  let responsibilityRowsValid = true;
+  try {
+    const activeSpreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+    if (!activeSpreadsheet) throw new Error('No existe un Spreadsheet activo para leer físicamente ReglasResponsables.');
+    const physicalRules = configF2HLeerForenseReglas_(activeSpreadsheet, ctx);
+    if (physicalRules.incomplete || physicalRules.duplicateCount) {
+      responsibilityRowsValid = false;
+      errors.push('ReglasResponsables tiene ' + physicalRules.incomplete + ' filas incompletas/formuladas y ' + physicalRules.duplicateCount +
+        ' duplicados lógicos; muestras de fila: ' + physicalRules.anomalies.slice(0, 8).map(row => row.fila).join(', ') +
+        '. Use diagnosticarInterrupcionContinuidadFase2HV19() para el detalle.');
+    }
+  } catch (error) {
+    responsibilityRowsValid = false;
+    errors.push('No se pudo validar la integridad física de ReglasResponsables: ' + String(error.message || error));
+  }
   try { procedimientosV19ValidarReglas_({ operaciones: operations, perfiles: profiles, ajustes: ctxLeerTablaV18_(ctx, 'AjustesPlantillas'),
     hitos: milestones, reglas_responsables: rules, sistemas: systems }); }
-  catch (error) { errors.push('Configuración declarativa existente inválida: ' + String(error.message || error)); }
+  catch (error) {
+    responsibilityRowsValid = false;
+    errors.push('Configuración declarativa existente inválida: ' + String(error.message || error));
+  }
 
   const responsibilityPlan = configContinuidadF2HResponsabilidades_(operations, rules);
   responsibilityPlan.filter(row => row.conflicto).forEach(row => conflicts.push(row.error));
@@ -85,7 +103,7 @@ function configContinuidadF2HPlanificar_(ctx) {
   const simulatedRules = rules.concat(responsibilityProposals);
   let simulatedResponsibilities = 0;
   const responsibilityMatrix = [];
-  CONFIG_CONTINUIDAD_F2H_OPERACIONES_.forEach(operationId => {
+  if (responsibilityRowsValid) CONFIG_CONTINUIDAD_F2H_OPERACIONES_.forEach(operationId => {
     const expected = Object.fromEntries(CONFIG_CONTINUIDAD_F2H_ACCIONES_IT_.map(action => [action, 'IT'])
       .concat(CONFIG_CONTINUIDAD_F2H_ACCIONES_ADMIN_.map(action => [action, configContinuidadF2HRolAdmin_(operationId)])));
     Object.keys(expected).forEach(action => {
@@ -98,6 +116,7 @@ function configContinuidadF2HPlanificar_(ctx) {
       } catch (error) { conflicts.push(operationId + ' / ' + action + ': ' + String(error.message || error)); }
     });
   });
+  else warnings.push('La resolución de responsabilidades se omitió por filas inválidas; ejecute el diagnóstico forense para ver sus filas, sin una cascada de errores repetidos.');
 
   const milestoneProposals = [];
   CONFIG_CONTINUIDAD_F2H_OPERACIONES_.forEach(operationId => CONFIG_CONTINUIDAD_F2H_CONDICIONES_.forEach(condition => {
@@ -160,6 +179,8 @@ function configContinuidadF2HPlanificar_(ctx) {
   const existingResponsibilityCount = rules.length;
   const existingMilestoneCount = milestones.length;
   const allErrors = [...new Set(errors.concat(conflicts))];
+  const actionValidation = configF2HValidacionAccionResumen_(ctx);
+  if (!actionValidation.correcta) errors.push('La validación física de ReglasResponsables.accion no admite exactamente el catálogo vigente; use el diagnóstico forense y la reparación específica de validación.');
   const applicationSafe = !motorActivo && allErrors.length === 0 && responsibilityMatrix.length === 49 &&
     responsibilityMatrix.every(row => row.coincide) && effectiveMilestones.length === CONFIG_CONTINUIDAD_F2H_OPERACIONES_.length * systemList.length * 3 &&
     effectiveMilestones.every(row => row.coincide);
@@ -172,6 +193,8 @@ function configContinuidadF2HPlanificar_(ctx) {
     const rows = effectiveMilestones.filter(row => row.condicion === condition);
     return { condicion: condition, resoluciones: rows.length, correctas: rows.filter(row => row.coincide).length };
   });
+  const uniqueConflicts = [...new Set(conflicts)];
+  const uniqueErrors = [...new Set(errors)];
   return { solo_lectura: true, esquema: version, esquema_requerido: DB_VERSION, motor_activo: motorActivo,
     operaciones: operations.filter(row => row.activa === true).length, operaciones_objetivo: CONFIG_CONTINUIDAD_F2H_OPERACIONES_.length,
     reglas_responsables_actuales: existingResponsibilityCount, reglas_responsables_legacy_preservadas: legacyResponsibilities,
@@ -186,12 +209,332 @@ function configContinuidadF2HPlanificar_(ctx) {
     autorizaciones_por_condicion: authorizationSummary,
     autorizaciones_iniciales_preservadas: authorizationSummary[0].correctas,
     identidades_jefe_pendientes: identityPending, permisos_operativos_pendientes: permissionGaps,
-    conflictos: [...new Set(conflicts)], errores: [...new Set(errors)], configuraciones_pendientes: {
+    conflictos_total: uniqueConflicts.length, conflictos: uniqueConflicts.slice(0, 12), conflictos_omitidos: Math.max(0, uniqueConflicts.length - 12),
+    errores_total: uniqueErrors.length, errores: uniqueErrors.slice(0, 12), errores_omitidos: Math.max(0, uniqueErrors.length - 12), configuraciones_pendientes: {
       ejecucion_en_WebApp: true, notificacion_salida_efectiva: true, integraciones_tecnicas_externas: true,
       resolucion_final_destino: true
     }, advertencias: warnings,
-    aplicacion_administrativa_segura: applicationSafe && JSON.stringify(ctxCabecerasV18_(ctx, 'ReglasResponsables')) === JSON.stringify(DB.ReglasResponsables) &&
+    validacion_fisica_accion: actionValidation,
+    aplicacion_administrativa_segura: applicationSafe && actionValidation.correcta && JSON.stringify(ctxCabecerasV18_(ctx, 'ReglasResponsables')) === JSON.stringify(DB.ReglasResponsables) &&
       JSON.stringify(ctxCabecerasV18_(ctx, 'ReglasHitos')) === JSON.stringify(DB.ReglasHitos) };
+}
+
+function configF2HValidacionAccionResumen_(ctx) {
+  const allowed = PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.slice();
+  const sheet = ctxHojaV18_(ctx, 'ReglasResponsables');
+  const rows = Math.max(0, sheet.getMaxRows() - 1);
+  if (!rows || typeof sheet.getRange(2, 2, rows, 1).getDataValidations !== 'function') {
+    return { correcta: false, filas_inspeccionadas: rows, filas_con_validacion: 0, codigos_faltantes: allowed,
+      criterio: 'NO_DISPONIBLE', mensaje: 'No se pudo inspeccionar la validación física de la columna B.' };
+  }
+  const validations = sheet.getRange(2, 2, rows, 1).getDataValidations();
+  let withValidation = 0, invalid = 0;
+  const observed = new Set();
+  validations.forEach(line => {
+    const rule = line && line[0];
+    if (!rule) { invalid++; return; }
+    withValidation++;
+    let type = '';
+    try { type = String(rule.getCriteriaType()); } catch (_) {}
+    let values = [];
+    try {
+      const args = rule.getCriteriaValues() || [];
+      values = Array.isArray(args[0]) ? args[0].map(String) : [];
+    } catch (_) {}
+    values.forEach(value => observed.add(value));
+    let allowInvalid = true;
+    try { allowInvalid = rule.getAllowInvalid() === true; } catch (_) {}
+    if (type !== 'VALUE_IN_LIST' || allowInvalid || values.length !== allowed.length || allowed.some(value => !values.includes(value))) invalid++;
+  });
+  return { correcta: invalid === 0 && withValidation === rows, filas_inspeccionadas: rows, filas_con_validacion: withValidation,
+    codigos_presentes: allowed.filter(value => observed.has(value)), codigos_faltantes: allowed.filter(value => !observed.has(value)), criterio: invalid ? 'INCOMPATIBLE' : 'VALUE_IN_LIST',
+    filas_incompatibles: invalid };
+}
+
+function configF2HValorDiagnostico_(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString();
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value.slice(0, 120);
+  return typeof value === 'number' || typeof value === 'boolean' ? value : String(value).slice(0, 120);
+}
+
+function configF2HLeerForenseReglas_(ss, ctx) {
+  const sheet = ss.getSheetByName('ReglasResponsables');
+  if (!sheet) throw new Error('No existe la hoja ReglasResponsables.');
+  const headers = sheet.getRange(1, 1, 1, DB.ReglasResponsables.length).getValues()[0];
+  if (JSON.stringify(headers) !== JSON.stringify(DB.ReglasResponsables)) throw new Error('Los encabezados de ReglasResponsables no coinciden con el esquema 1.6.0; diagnóstico detenido sin escrituras.');
+  const lastRow = sheet.getLastRow();
+  const count = Math.max(0, lastRow - 1);
+  const values = count ? sheet.getRange(2, 1, count, DB.ReglasResponsables.length).getValues() : [];
+  const formulas = count ? sheet.getRange(2, 1, count, DB.ReglasResponsables.length).getFormulas() : [];
+  const operations = ctxLeerTablaV18_(ctx, 'Operaciones');
+  const profiles = ctxLeerTablaV18_(ctx, 'PerfilesProceso');
+  const rows = [], anomalies = [], keys = new Map();
+  let logical = 0, valid = 0, incomplete = 0, duplicateCount = 0;
+  values.forEach((raw, index) => {
+    const formulaRow = formulas[index] || [];
+    const hasAny = raw.some(value => value !== '' && value !== null) || formulaRow.some(value => !!value);
+    if (!hasAny) return;
+    logical++;
+    const object = Object.fromEntries(DB.ReglasResponsables.map((header, i) => [header, raw[i]]));
+    const rowNumber = index + 2;
+    const reasons = [];
+    if (!String(object.accion || '').trim()) reasons.push('accion_vacia');
+    else if (!PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes(String(object.accion).trim().toUpperCase())) reasons.push('accion_no_admitida');
+    try { procedimientosV19ValidarResponsabilidades_([object], operations, profiles); }
+    catch (error) { reasons.push(String(error.message || error)); }
+    const item = { fila: rowNumber, object, raw: raw.map(configF2HValorDiagnostico_), formulas: formulaRow.map((formula, i) => formula ? DB.ReglasResponsables[i] : '') };
+    rows.push(item);
+    if (item.formulas.filter(Boolean).length) reasons.push('formula_en_fila_de_configuracion');
+    if (reasons.length) { incomplete++; anomalies.push(Object.assign(item, { razones: [...new Set(reasons)] })); }
+    else {
+      valid++;
+      const legacy = procedimientosV19EsLegacyResponsabilidad_(object);
+      const key = legacy ? 'LEGACY|' + object.operacion_id + '|' + object.accion : String(object.alcance_tipo || '') + '|' + String(object.alcance_id || '') + '|' + String(object.accion || '');
+      if (keys.has(key)) {
+        duplicateCount++;
+        anomalies.push(Object.assign(item, { razones: ['duplicado_logico'], duplicado_de_fila: keys.get(key) }));
+      } else keys.set(key, rowNumber);
+    }
+  });
+  return { sheet, headers, lastRow, values, formulas, rows, anomalies, logical, valid, incomplete, duplicateCount };
+}
+
+function configF2HEsperadasResponsabilidades_(operations) {
+  const expected = [];
+  CONFIG_CONTINUIDAD_F2H_OPERACIONES_.forEach(operationId => {
+    if (!operations.some(row => String(row.operacion_id) === operationId && row.activa === true)) return;
+    CONFIG_CONTINUIDAD_F2H_ACCIONES_IT_.forEach(action => expected.push({ operacion_id: operationId, accion: action,
+      rol_responsable: 'IT', seleccion_manual: false, alcance_tipo: 'OPERACION', alcance_id: operationId, activo: true, hereda_de_accion: '' }));
+    CONFIG_CONTINUIDAD_F2H_ACCIONES_ADMIN_.forEach(action => expected.push({ operacion_id: operationId, accion: action,
+      rol_responsable: configContinuidadF2HRolAdmin_(operationId), seleccion_manual: false, alcance_tipo: 'OPERACION',
+      alcance_id: operationId, activo: true, hereda_de_accion: '' }));
+  });
+  return expected;
+}
+
+function configF2HEsIgualFila_(actual, expected) {
+  return DB.ReglasResponsables.every(field => {
+    const a = actual[field] === null || actual[field] === undefined ? '' : actual[field];
+    const b = expected[field] === null || expected[field] === undefined ? '' : expected[field];
+    return a === b;
+  });
+}
+
+function configF2HForenseInterno_(ss, ctx) {
+  const physical = configF2HLeerForenseReglas_(ss, ctx);
+  const actionsValidation = configF2HValidacionAccionResumen_(ctx);
+  const operations = ctxLeerTablaV18_(ctx, 'Operaciones');
+  const expected = configF2HEsperadasResponsabilidades_(operations);
+  const matching = expected.map(rule => ({ rule, rows: physical.rows.filter(row => configF2HEsIgualFila_(row.object, rule)) }));
+  const duplicated = matching.filter(item => item.rows.length > 1);
+  const targetDuplicateExcess = duplicated.reduce((sum, item) => sum + item.rows.length - 1, 0);
+  const completeTarget = matching.filter(item => item.rows.length === 1).length;
+  const targetedConflicts = expected.flatMap(rule => physical.rows.filter(row =>
+    String(row.object.alcance_tipo || '').toUpperCase() === 'OPERACION' && String(row.object.alcance_id || '') === rule.operacion_id &&
+    String(row.object.accion || '').toUpperCase() === rule.accion && !configF2HEsIgualFila_(row.object, rule))
+    .map(row => ({ fila: row.fila, operacion_id: rule.operacion_id, accion: rule.accion, tipo: 'mismo_alcance_con_atributos_incompatibles' })));
+  const pending = Math.max(0, matching.filter(item => item.rows.length === 0).length - new Set(targetedConflicts.map(row => row.operacion_id + '|' + row.accion)).size);
+  const audit = ctxLeerTablaV18_(ctx, 'Auditoria');
+  const intents = audit.filter(row => String(row.evento_id || '').startsWith(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-' + CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'RESP-'));
+  const completions = audit.filter(row => String(row.evento_id || '').startsWith(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'RESP-') ||
+    String(row.evento_id || '').startsWith(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'HITO-'));
+  const milestones = ctxLeerTablaV18_(ctx, 'ReglasHitos');
+  const profiles = ctxLeerTablaV18_(ctx, 'PerfilesProceso');
+  let declarativeConfigValid = true, declarativeConfigError = '';
+  try { procedimientosV19ValidarReglas_({ operaciones: operations, perfiles: profiles, ajustes: ctxLeerTablaV18_(ctx, 'AjustesPlantillas'),
+    hitos: milestones, reglas_responsables: ctxLeerTablaV18_(ctx, 'ReglasResponsables'), sistemas: ctxLeerTablaV18_(ctx, 'Sistemas') }); }
+  catch (error) { declarativeConfigValid = false; declarativeConfigError = String(error.message || error); }
+  const baselineMilestones = CONFIG_CONTINUIDAD_F2H_OPERACIONES_.filter(operationId => milestones.some(row =>
+    row.alcance_tipo === 'OPERACION' && row.alcance_id === operationId && row.tipo_movimiento === 'OFFBOARDING' &&
+    row.hito_codigo === 'CONTINUIDAD_CUENTA' && row.condicion_codigo === 'CONTINUIDAD_SOLICITADA' &&
+    row.rol_aprobador === 'JEFE_INMEDIATO' && row.aprobacion_requerida === true && row.activo === true)).length;
+  const milestoneStatus = CONFIG_CONTINUIDAD_F2H_OPERACIONES_.map(operationId => ({ operacion_id: operationId,
+    solicitud_inicial_preservada: milestones.some(row => row.alcance_tipo === 'OPERACION' && row.alcance_id === operationId &&
+      row.tipo_movimiento === 'OFFBOARDING' && row.hito_codigo === 'CONTINUIDAD_CUENTA' && row.condicion_codigo === 'CONTINUIDAD_SOLICITADA' &&
+      row.rol_aprobador === 'JEFE_INMEDIATO' && row.aprobacion_requerida === true && row.activo === true),
+    reglas_hito_fase2h: milestones.filter(row => row.alcance_tipo === 'OPERACION' && row.alcance_id === operationId &&
+      row.tipo_movimiento === 'OFFBOARDING' && row.hito_codigo === 'CONTINUIDAD_CUENTA' && CONFIG_CONTINUIDAD_F2H_CONDICIONES_.includes(row.condicion_codigo)).length }));
+  const configRows = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => String(row.clave || '') === 'VERSION_DB');
+  const allHitos = [];
+  CONFIG_CONTINUIDAD_F2H_OPERACIONES_.forEach(operationId => CONFIG_CONTINUIDAD_F2H_CONDICIONES_.forEach(condition => allHitos.push(configContinuidadF2HReglaHito_(operationId, condition))));
+  const expectedEvents = configContinuidadF2HEventos_({ filas_responsabilidades_propuestas: expected, filas_hitos_propuestas: allHitos }, { email: '' }, new Date(0));
+  const expectedIntentRows = expectedEvents.map(event => Object.assign({}, event, { evento_id: CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-' + event.evento_id,
+      accion: 'INTENCION:' + event.accion }));
+  const expectedIntentIds = expectedIntentRows.map(row => row.evento_id);
+  const intentById = new Map();
+  audit.filter(row => expectedIntentIds.includes(String(row.evento_id || ''))).forEach(row => {
+    const key = String(row.evento_id);
+    if (!intentById.has(key)) intentById.set(key, []);
+    intentById.get(key).push(row);
+  });
+  const intentsMatch = expectedIntentRows.filter(expectedIntent => {
+    const matches = intentById.get(expectedIntent.evento_id) || [];
+    if (matches.length !== 1) return false;
+    const item = matches[0];
+    if (String(item.accion || '') !== expectedIntent.accion || String(item.entidad || '') !== expectedIntent.entidad || String(item.entidad_id || '') !== expectedIntent.entidad_id) return false;
+    try {
+      const parsed = JSON.parse(String(item.valor_nuevo || '{}'));
+      return JSON.stringify(parsed) === JSON.stringify(JSON.parse(expectedIntent.valor_nuevo));
+    } catch (_) { return false; }
+  }).length;
+  const expectedIntentDuplicates = [...intentById.values()].filter(rows => rows.length > 1).length;
+  const expectedCompletionIds = new Set(expectedIntentRows.map(row => row.evento_id.replace(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-', '')));
+  const expectedCompletionById = new Map(expectedIntentRows.map(row => [row.evento_id.replace(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-', ''), row]));
+  const completionGroups = new Map();
+  completions.forEach(row => {
+    const id = String(row.evento_id || '');
+    if (!completionGroups.has(id)) completionGroups.set(id, []);
+    completionGroups.get(id).push(row);
+  });
+  const inconsistentCompletions = completions.filter(row => {
+    const id = String(row.evento_id || ''), expectedRow = expectedCompletionById.get(id);
+    const linkedIntent = intentById.get(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-' + id) || [];
+    if (!expectedCompletionIds.has(id) || linkedIntent.length !== 1 || !expectedRow) return true;
+    return String(row.accion || '') !== expectedRow.accion.replace(/^INTENCION:/, '') ||
+      String(row.entidad || '') !== expectedRow.entidad || String(row.entidad_id || '') !== expectedRow.entidad_id ||
+      String(row.valor_nuevo || '') !== String(expectedRow.valor_nuevo || '');
+  }).length +
+    [...completionGroups.values()].filter(group => group.length > 1).length;
+  const allUnique = duplicated.length === 0 && physical.duplicateCount === 0;
+  let motorActive = null, motorError = '';
+  try { motorActive = procedimientosV19FlagActivo_(ctx); } catch (error) { motorError = String(error.message || error); }
+  const versionValid = configRows.length === 1 && String(configRows[0].valor || '') === DB_VERSION;
+  const safe = declarativeConfigValid && physical.incomplete === 0 && allUnique && targetedConflicts.length === 0 && actionsValidation.correcta && expectedIntentIds.length === intentsMatch && !expectedIntentDuplicates && !inconsistentCompletions &&
+    versionValid && motorActive === false && !motorError;
+  const incidentWindow = [];
+  for (let rowNumber = 1029; rowNumber <= 1034; rowNumber++) {
+    const index = rowNumber - 2;
+    const raw = physical.values[index] || Array(DB.ReglasResponsables.length).fill('');
+    const formulaRow = physical.formulas[index] || Array(DB.ReglasResponsables.length).fill('');
+    incidentWindow.push({ fila: rowNumber, valores_A_H: raw.map(configF2HValorDiagnostico_),
+      formulas_presentes_en: formulaRow.map((formula, col) => formula ? DB.ReglasResponsables[col] : '').filter(Boolean) });
+  }
+  return { solo_lectura: true, esquema: String(configRows[0] && configRows[0].valor || ''), esquema_requerido: DB_VERSION,
+    version_valida: versionValid, motor_activo: motorActive,
+    filas_logicas: physical.logical, filas_fisicas_hasta_ultima_relevante: physical.lastRow > 1 ? physical.lastRow - 1 : 0,
+    reglas_validas: physical.valid, reglas_incompletas: physical.incomplete, reglas_fase2h_validas: completeTarget,
+    reglas_fase2h_pendientes: pending, reglas_fase2h_conflictivas: targetedConflicts.length, conflictos_muestra: targetedConflicts.slice(0, 8),
+    duplicados: Math.max(physical.duplicateCount, targetDuplicateExcess),
+    reglas_legacy_validas: physical.rows.filter(row => !physical.anomalies.some(a => a.fila === row.fila) && procedimientosV19EsLegacyResponsabilidad_(row.object)).length,
+    configuracion_declarativa_valida: declarativeConfigValid, error_configuracion_declarativa: declarativeConfigError,
+    filas_sospechosas: physical.anomalies.slice(0, 12).map(row => ({ fila: row.fila, valores_A_H: row.raw,
+      formulas_presentes_en: row.formulas.filter(Boolean), razones: row.razones, duplicado_de_fila: row.duplicado_de_fila || null })),
+    filas_sospechosas_omitidas: Math.max(0, physical.anomalies.length - 12),
+    ventana_incidente_filas_1029_1034: incidentWindow,
+    validacion_columna_B: actionsValidation,
+    hitos_iniciales_preservados: baselineMilestones, hitos_actuales: milestones.length, estado_hitos_por_operacion: milestoneStatus,
+    intenciones_fase2h_responsabilidades: intents.length, intenciones_coincidentes_con_plan: intentsMatch,
+    intenciones_esperadas: expectedIntentIds.length, intenciones_identificadas: intentById.size,
+    intenciones_duplicadas: expectedIntentDuplicates, auditorias_completadas: completions.length,
+    intenciones_muestra: expectedIntentRows.filter(row => intentById.has(row.evento_id)).slice(0, 8).map(row => ({ evento_id: row.evento_id, accion: row.accion, entidad_id: row.entidad_id })),
+    auditorias_completadas_inconsistentes: inconsistentCompletions,
+    recuperacion_automatica_segura: safe, recuperacion_bloqueada_por: [
+      ...(physical.incomplete ? ['filas incompletas o anómalas sin identidad de recuperación demostrable'] : []),
+      ...(!declarativeConfigValid ? ['validación declarativa falló: ' + declarativeConfigError] : []),
+      ...(!allUnique ? ['duplicados lógicos'] : []), ...(targetedConflicts.length ? ['reglas objetivo incompatibles'] : []), ...(!actionsValidation.correcta ? ['validación física desactualizada'] : []),
+      ...(intentsMatch !== expectedIntentIds.length ? ['intenciones ausentes, duplicadas o inconsistentes'] : []),
+      ...(inconsistentCompletions ? ['auditoría de finalización duplicada o sin intención correspondiente'] : []),
+      ...(!versionValid ? ['VERSION_DB ausente, duplicada o distinta'] : []), ...(motorActive === true ? ['motor activo'] : []), ...(motorError ? [motorError] : [])],
+    advertencia: 'La celda donde Sheets reportó la validación identifica el rechazo, no prueba qué filas quedaron escritas. No se atribuyen filas por número ni solo por acción vacía.' };
+}
+
+/** Diagnóstico forense ADMIN, lectura directa de ReglasResponsables y sin escrituras. */
+function diagnosticarInterrupcionContinuidadFase2HV19() {
+  authExigirAdminGlobal_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('No existe un Spreadsheet activo.');
+  const result = configF2HForenseInterno_(ss, ctxCrearV18_());
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+function configF2HValidarEsquemaYMotor_(ctx) {
+  const versions = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => String(row.clave || '') === 'VERSION_DB');
+  if (versions.length !== 1 || String(versions[0].valor || '').trim() !== DB_VERSION) throw new Error('Se requiere exactamente VERSION_DB=' + DB_VERSION + '.');
+  if (JSON.stringify(ctxCabecerasV18_(ctx, 'ReglasResponsables')) !== JSON.stringify(DB.ReglasResponsables)) throw new Error('Encabezados de ReglasResponsables incorrectos.');
+  if (procedimientosV19FlagActivo_(ctx)) throw new Error('PROCEDIMIENTOS_V19_ACTIVO debe permanecer en NO.');
+}
+
+function configF2HValidarPreflightEscritura_(ctx, plan) {
+  configF2HValidarEsquemaYMotor_(ctx);
+  if (!configF2HValidacionAccionResumen_(ctx).correcta) throw new Error('Preflight: la validación física de ReglasResponsables.accion no admite todas las acciones; no se escribió nada.');
+  const rulesSheet = ctxHojaV18_(ctx, 'ReglasResponsables');
+  const hitosSheet = ctxHojaV18_(ctx, 'ReglasHitos');
+  const rules = ctxLeerTablaV18_(ctx, 'ReglasResponsables');
+  const operations = ctxLeerTablaV18_(ctx, 'Operaciones');
+  const profiles = ctxLeerTablaV18_(ctx, 'PerfilesProceso');
+  procedimientosV19ValidarResponsabilidades_(rules, operations, profiles);
+  const activeSpreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  if (!activeSpreadsheet) throw new Error('Preflight: no existe Spreadsheet activo; no se escribió nada.');
+  const physicalRules = configF2HLeerForenseReglas_(activeSpreadsheet, ctx);
+  if (physicalRules.incomplete || physicalRules.duplicateCount) throw new Error('Preflight: ReglasResponsables tiene filas incompletas, fórmulas o duplicados; no se escribió nada.');
+  const neededRules = plan.filas_responsabilidades_propuestas.length;
+  const neededMilestones = plan.filas_hitos_propuestas.length;
+  if (rulesSheet.getLastRow() + neededRules > rulesSheet.getMaxRows() || hitosSheet.getLastRow() + neededMilestones > hitosSheet.getMaxRows()) {
+    throw new Error('Preflight: capacidad física insuficiente en ReglasResponsables o ReglasHitos; no se escribió nada.');
+  }
+  const allowed = new Set(PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_);
+  const invalidProposed = plan.filas_responsabilidades_propuestas.filter(row => !allowed.has(String(row.accion || '')));
+  if (invalidProposed.length) throw new Error('Preflight: el plan contiene acciones no admitidas: ' + invalidProposed.map(row => row.accion || '(vacía)').join(', '));
+}
+
+/** Previsualiza la reparación exclusiva de la validación de ReglasResponsables.accion. */
+function previsualizarReparacionValidacionContinuidadFase2HV19() {
+  authExigirAdminGlobal_();
+  const ctx = ctxCrearV18_();
+  configF2HValidarEsquemaYMotor_(ctx);
+  return { solo_lectura: true, esquema: DB_VERSION, motor_activo: false,
+    rango_objetivo: 'ReglasResponsables!B2:B' + ctxHojaV18_(ctx, 'ReglasResponsables').getMaxRows(),
+    acciones_requeridas: PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.length,
+    validacion_actual: configF2HValidacionAccionResumen_(ctx), contenidos_modificados: 0,
+    apta_para_reparar: true };
+}
+
+/** Repara solo la validación de datos de ReglasResponsables!B2:B; no cambia valores ni formatos. */
+function repararValidacionContinuidadFase2HV19() {
+  authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('El sistema está procesando otra operación.');
+  try {
+    authExigirAdminGlobal_();
+    const ctx = ctxCrearV18_();
+    configF2HValidarEsquemaYMotor_(ctx);
+    const sheet = ctxHojaV18_(ctx, 'ReglasResponsables');
+    const numberRows = sheet.getMaxRows() - 1;
+    if (numberRows < 1) throw new Error('No hay filas físicas disponibles para instalar la validación.');
+    const current = configF2HValidacionAccionResumen_(ctx);
+    if (!current.correcta) {
+      const rule = SpreadsheetApp.newDataValidation().requireValueInList(PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_, true).setAllowInvalid(false).build();
+      sheet.getRange(2, 2, numberRows, 1).setDataValidation(rule);
+    }
+    const verified = configF2HValidacionAccionResumen_(ctx);
+    if (!verified.correcta) throw new Error('La validación se aplicó, pero la verificación posterior falló. No se modificaron contenidos.');
+    return { accion: current.correcta ? 'SIN_CAMBIOS' : 'VALIDACION_REPARADA', rango: 'B2:B' + sheet.getMaxRows(),
+      codigos_permitidos: PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.length, contenidos_modificados: 0, validacion_verificada: true };
+  } finally { lock.releaseLock(); }
+}
+
+function previsualizarRecuperacionContinuidadFase2HV19() {
+  authExigirAdminGlobal_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('No existe un Spreadsheet activo.');
+  const report = configF2HForenseInterno_(ss, ctxCrearV18_());
+  return { solo_lectura: true, recuperacion_automatica_segura: report.recuperacion_automatica_segura,
+    reglas_completas_reconocidas: report.reglas_fase2h_validas, reglas_pendientes: report.reglas_fase2h_pendientes,
+    filas_sospechosas: report.filas_sospechosas, bloqueos: report.recuperacion_bloqueada_por,
+    accion_recomendada: report.recuperacion_automatica_segura ? 'Puede reintentarse la aplicación idempotente bajo lock.' : 'No reparar automáticamente; revisar filas y auditoría antes de autorizar una corrección puntual.' };
+}
+
+/** Recupera únicamente una aplicación auditada sin filas ambiguas; nunca borra ni completa una fila anómala. */
+function recuperarEscrituraParcialContinuidadFase2HV19() {
+  authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('El sistema está procesando otra operación.');
+  try {
+    authExigirAdminGlobal_();
+    return configF2HEjecutarAplicacionBajoLock_(true);
+  } finally { lock.releaseLock(); }
 }
 
 /** Resumen ADMIN global, compacto y exclusivamente de lectura. */
@@ -229,48 +572,67 @@ function aplicarConfiguracionContinuidadFase2HV19() {
   if (!lock.tryLock(30000)) throw new Error('El sistema está procesando otra operación.');
   try {
     authExigirAdminGlobal_();
-    const ctx = ctxCrearV18_();
-    const actor = authPerfilContextoV18_(ctx);
-    if (procedimientosV19FlagActivo_(ctx)) throw new Error('PROCEDIMIENTOS_V19_ACTIVO debe permanecer en NO.');
-    const plan = configContinuidadF2HPlanificar_(ctx);
-    if (!plan.aplicacion_administrativa_segura) throw new Error('No se aplicó la configuración: el resumen detecta errores, conflictos o esquema incompleto.');
-    const events = configContinuidadF2HEventos_(plan, actor, new Date());
-    const auditCtx = ctxCrearV18_();
-    const auditRows = ctxLeerTablaV18_(auditCtx, 'Auditoria');
-    const intentPrefix = 'INTENCION:';
-    const intents = events.map(event => Object.assign({}, event, { evento_id: CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-' + event.evento_id,
-      accion: intentPrefix + event.accion, motivo: 'Intención registrada antes de agregar reglas; no confirma por sí sola la aplicación.' }));
-    const missingIntents = intents.filter(row => !auditRows.some(audit => String(audit.evento_id) === row.evento_id));
-    if (missingIntents.length) {
-      try { ctxInsertarFilasV18_(auditCtx, 'Auditoria', missingIntents); }
-      catch (_) { throw new Error('No se pudo registrar la intención; no se modificó configuración. Revise Auditoria antes de reintentar.'); }
-    }
-    try {
-      if (plan.responsabilidades_nuevas) ctxInsertarFilasV18_(ctx, 'ReglasResponsables', plan.filas_responsabilidades_propuestas);
-      if (plan.hitos_nuevos) ctxInsertarFilasV18_(ctx, 'ReglasHitos', plan.filas_hitos_propuestas);
-    } catch (error) {
-      throw new Error('La configuración puede haberse escrito parcialmente. No se revirtió; la intención quedó auditada. Ejecute el resumen y reintente solo si no hay conflictos. Detalle: ' + String(error.message || error));
-    }
-    const verifyCtx = ctxCrearV18_();
-    const finalPlan = configContinuidadF2HPlanificar_(verifyCtx);
-    if (!finalPlan.aplicacion_administrativa_segura || finalPlan.responsabilidades_nuevas || finalPlan.hitos_nuevos) {
-      throw new Error('La verificación posterior no confirmó la matriz completa; revise ReglasResponsables, ReglasHitos y Auditoria.');
-    }
-    const finalAuditCtx = ctxCrearV18_();
-    const finalAudits = ctxLeerTablaV18_(finalAuditCtx, 'Auditoria');
-    const allIntents = finalAudits.filter(row => String(row.evento_id || '').startsWith(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-'));
-    const completions = allIntents.map(intent => ({ evento_id: String(intent.evento_id).replace(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-', ''),
-      fecha_hora: intent.fecha_hora, usuario: intent.usuario, entidad: intent.entidad, entidad_id: intent.entidad_id,
-      accion: String(intent.accion || '').replace(/^INTENCION:/, ''), valor_anterior: intent.valor_anterior, valor_nuevo: intent.valor_nuevo,
-      motivo: 'Configuración verificada y aplicada; intención vinculada ' + intent.evento_id + '.' }));
-    const missingCompletions = completions.filter(event => !finalAudits.some(row => String(row.evento_id) === event.evento_id));
-    if (missingCompletions.length) {
-      try { ctxInsertarFilasV18_(finalAuditCtx, 'Auditoria', missingCompletions); }
-      catch (_) { throw new Error('Las reglas están verificadas; la auditoría final requiere recuperación. Reejecute la misma función.'); }
-    }
-    return { accion: plan.responsabilidades_nuevas || plan.hitos_nuevos ? 'CONFIGURACION_APLICADA' : (missingIntents.length || missingCompletions.length ? 'AUDITORIA_RECUPERADA' : 'SIN_CAMBIOS'),
-      responsabilidades_agregadas: plan.responsabilidades_nuevas, hitos_agregados: plan.hitos_nuevos,
-      reglas_responsables_finales: finalPlan.reglas_responsables_actuales,
-      reglas_hito_finales: finalPlan.reglas_hito_actuales, motor_activo: finalPlan.motor_activo };
+    return configF2HEjecutarAplicacionBajoLock_(false);
   } finally { lock.releaseLock(); }
+}
+
+function configF2HEjecutarAplicacionBajoLock_(requireAuditedRecovery) {
+  const ctx = ctxCrearV18_();
+  const actor = authPerfilContextoV18_(ctx);
+  configF2HValidarEsquemaYMotor_(ctx);
+  if (requireAuditedRecovery) {
+    const recoverySpreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+    if (!recoverySpreadsheet) throw new Error('Recuperación bloqueada: no existe un Spreadsheet activo.');
+    const forensic = configF2HForenseInterno_(recoverySpreadsheet, ctxCrearV18_());
+    if (!forensic.recuperacion_automatica_segura) throw new Error('Recuperación automática bloqueada: ' + forensic.recuperacion_bloqueada_por.join('; '));
+  }
+  const plan = configContinuidadF2HPlanificar_(ctx);
+  if (!plan.aplicacion_administrativa_segura) throw new Error('No se aplicó la configuración: el resumen detecta errores, conflictos o esquema incompleto.');
+  configF2HValidarPreflightEscritura_(ctx, plan);
+  const events = configContinuidadF2HEventos_(plan, actor, new Date());
+  const auditCtx = ctxCrearV18_();
+  const auditRows = ctxLeerTablaV18_(auditCtx, 'Auditoria');
+  const intents = events.map(event => Object.assign({}, event, { evento_id: CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-' + event.evento_id,
+    accion: 'INTENCION:' + event.accion, motivo: 'Intención registrada antes de agregar reglas; no confirma por sí sola la aplicación.' }));
+  const missingIntents = [];
+  intents.forEach(intent => {
+    const existing = auditRows.filter(audit => String(audit.evento_id) === intent.evento_id);
+    if (existing.length > 1) throw new Error('Auditoría duplicada para la intención ' + intent.evento_id + '; no se escribió configuración.');
+    if (existing.length === 1) {
+      const row = existing[0];
+      if (String(row.accion || '') !== intent.accion || String(row.entidad || '') !== intent.entidad || String(row.entidad_id || '') !== intent.entidad_id ||
+          String(row.valor_nuevo || '') !== intent.valor_nuevo) throw new Error('Intención de auditoría incompatible para ' + intent.evento_id + '; no se escribió configuración.');
+    } else missingIntents.push(intent);
+  });
+  if (missingIntents.length) {
+    try { ctxInsertarFilasV18_(auditCtx, 'Auditoria', missingIntents); }
+    catch (_) { throw new Error('No se pudo registrar la intención; no se modificó configuración. Revise Auditoria antes de reintentar.'); }
+  }
+  try {
+    if (plan.responsabilidades_nuevas) ctxInsertarFilasV18_(ctx, 'ReglasResponsables', plan.filas_responsabilidades_propuestas);
+    if (plan.hitos_nuevos) ctxInsertarFilasV18_(ctx, 'ReglasHitos', plan.filas_hitos_propuestas);
+  } catch (error) {
+    throw new Error('La configuración puede haberse escrito parcialmente. No se revirtió; la intención quedó auditada. Ejecute primero diagnosticarInterrupcionContinuidadFase2HV19(); no reintente hasta revisar filas, validación y auditoría. Detalle: ' + String(error.message || error));
+  }
+  const verifyCtx = ctxCrearV18_();
+  const finalPlan = configContinuidadF2HPlanificar_(verifyCtx);
+  if (!finalPlan.aplicacion_administrativa_segura || finalPlan.responsabilidades_nuevas || finalPlan.hitos_nuevos) {
+    throw new Error('La verificación posterior no confirmó la matriz completa; revise ReglasResponsables, ReglasHitos y Auditoria.');
+  }
+  const finalAuditCtx = ctxCrearV18_();
+  const finalAudits = ctxLeerTablaV18_(finalAuditCtx, 'Auditoria');
+  const allIntents = finalAudits.filter(row => String(row.evento_id || '').startsWith(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-'));
+  const completions = allIntents.map(intent => ({ evento_id: String(intent.evento_id).replace(CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ + 'INTENT-', ''),
+    fecha_hora: intent.fecha_hora, usuario: intent.usuario, entidad: intent.entidad, entidad_id: intent.entidad_id,
+    accion: String(intent.accion || '').replace(/^INTENCION:/, ''), valor_anterior: intent.valor_anterior, valor_nuevo: intent.valor_nuevo,
+    motivo: 'Configuración verificada y aplicada; intención vinculada ' + intent.evento_id + '.' }));
+  const missingCompletions = completions.filter(event => !finalAudits.some(row => String(row.evento_id) === event.evento_id));
+  if (missingCompletions.length) {
+    try { ctxInsertarFilasV18_(finalAuditCtx, 'Auditoria', missingCompletions); }
+    catch (_) { throw new Error('Las reglas están verificadas; la auditoría final requiere recuperación. Reejecute la misma función.'); }
+  }
+  return { accion: plan.responsabilidades_nuevas || plan.hitos_nuevos ? 'CONFIGURACION_APLICADA' : (missingIntents.length || missingCompletions.length ? 'AUDITORIA_RECUPERADA' : 'SIN_CAMBIOS'),
+    responsabilidades_agregadas: plan.responsabilidades_nuevas, hitos_agregados: plan.hitos_nuevos,
+    reglas_responsables_finales: finalPlan.reglas_responsables_actuales,
+    reglas_hito_finales: finalPlan.reglas_hito_actuales, motor_activo: finalPlan.motor_activo };
 }

@@ -1,9 +1,10 @@
 function pruebaConfiguracionContinuidadFase2HV19Pura() {
   const assert = (ok, message) => { if (!ok) throw new Error('Configuración continuidad 2H: ' + message); };
-  const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxCabecerasV18_', 'ctxInsertarFilasV18_', 'authExigirAdminGlobal_',
+  const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxCabecerasV18_', 'ctxInsertarFilasV18_', 'ctxHojaV18_', 'authExigirAdminGlobal_',
     'authPerfilContextoV18_', 'procedimientosV19FlagActivo_'];
   const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
   const oldLock = LockService.getScriptLock, oldLog = Logger.log;
+  const oldGetActiveSpreadsheet = SpreadsheetApp.getActiveSpreadsheet, oldNewDataValidation = SpreadsheetApp.newDataValidation;
   const ops = [['SV-SS','PP-SV-SS'],['SV-SA','PP-SV-SA-SM'],['SV-SM','PP-SV-SA-SM'],['MX-AGS','PP-MX'],['MX-GPE','PP-MX'],['MX-01','PP-MX'],['MX-02','PP-MX']]
     .map(([operacion_id, perfil_proceso_id]) => ({ operacion_id, perfil_proceso_id, activa: true }));
   const profiles = [...new Set(ops.map(row => row.perfil_proceso_id))].map(perfil_proceso_id => ({ perfil_proceso_id, codigo: perfil_proceso_id, nombre: perfil_proceso_id, activo: true }));
@@ -18,6 +19,7 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
   const hitosInitial = ops.map(op => configFase2FReglaJefe_(op.operacion_id));
   const systems = ['CORREO','PROKEY','PROCLOUD','ACADEMIA','SALESFORCE'].map(sistema_id => ({ sistema_id, nombre: sistema_id, activo: true }));
   const state = { admin: true, writes: 0, logs: [], flag: false, lock: true, failMilestoneBatchOnce: false, snapshotRules: null,
+    validationActions: PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.slice(), formulaCell: null,
     tables: { Operaciones: ops, PerfilesProceso: profiles, Sistemas: systems, ReglasResponsables: legacy.concat(normalized, relations),
       ReglasHitos: hitosInitial, ReglasProveedor: ops.map(op => ({ regla_proveedor_id: 'P-' + op.operacion_id, alcance_tipo: 'OPERACION', alcance_id: op.operacion_id,
         proveedor_codigo: 'ARGENTINA_FRANQUICIANTE', aplicable: true, sistemas_ids_json: JSON.stringify(systems.map(row => row.sistema_id)), activo: true })),
@@ -29,6 +31,35 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
   const hitoBaseline = JSON.stringify(state.tables.ReglasHitos);
   const providerBaseline = JSON.stringify(state.tables.ReglasProveedor);
   try {
+    const validationRule = actions => ({ getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [actions, true], getAllowInvalid: () => false });
+    const physicalSheet = table => ({
+      getMaxRows: () => 1100,
+      getLastRow: () => (state.tables[table] || []).length + 1,
+      getRange: (row, col, numRows, numCols) => ({
+        getValues: () => {
+          if (row === 1) return [DB[table].slice(col - 1, col - 1 + numCols)];
+          const source = state.tables[table] || [];
+          return Array.from({ length: numRows }, (_, offset) => {
+            const item = source[row + offset - 2] || {};
+            return DB[table].slice(col - 1, col - 1 + numCols).map(key => item[key] === undefined ? '' : item[key]);
+          });
+        },
+        getFormulas: () => Array.from({ length: numRows }, (_, offset) => Array.from({ length: numCols }, (_, colOffset) =>
+          state.formulaCell && state.formulaCell.row === row + offset && state.formulaCell.col === col + colOffset ? '=IF(1=1,"","x")' : '')),
+        getDataValidations: () => Array.from({ length: numRows }, () => [state.validationActions ? validationRule(state.validationActions) : null]),
+        setDataValidation: rule => { state.writes++; state.validationActions = rule.getCriteriaValues()[0].slice(); }
+      })
+    });
+    const rulesPhysical = physicalSheet('ReglasResponsables');
+    const milestonesPhysical = physicalSheet('ReglasHitos');
+    ctxHojaV18_ = (_ctx, table) => table === 'ReglasResponsables' ? rulesPhysical : table === 'ReglasHitos' ? milestonesPhysical : null;
+    SpreadsheetApp.getActiveSpreadsheet = () => ({ getSheetByName: name => name === 'ReglasResponsables' ? rulesPhysical : name === 'ReglasHitos' ? milestonesPhysical : null });
+    SpreadsheetApp.newDataValidation = () => {
+      let actions = [];
+      const builder = { requireValueInList: list => { actions = list.slice(); return builder; }, setAllowInvalid: () => builder,
+        build: () => validationRule(actions) };
+      return builder;
+    };
     ctxCrearV18_ = () => ({ fixture: true, tables: state.tables });
     ctxLeerTablaV18_ = (_ctx, name) => state.tables[name] || [];
     ctxPorIndiceV18_ = (_ctx, table, key, value) => {
@@ -77,6 +108,84 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
     assert(state.logs[0].length < 8000, 'resumen compacto no se trunca en Logger (' + state.logs[0].length + ' chars)');
     assert(state.writes === 0 && JSON.stringify(state.tables.ReglasResponsables) === legacyBaseline && JSON.stringify(state.tables.ReglasHitos) === hitoBaseline &&
       JSON.stringify(state.tables.ReglasProveedor) === providerBaseline && state.logs.length === 1, 'el resumen es de solo lectura y emite un único JSON compacto');
+    assert(PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes('EJECUTAR_CAMBIO_CUSTODIO_CONTINUIDAD') &&
+      PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes('EJECUTAR_LIBERACION_CONTINUIDAD'),
+      'el catálogo canónico incluye las dos acciones técnicas y alimenta la validación del instalador');
+
+    const oldActionList = PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.filter(action => !['EJECUTAR_CAMBIO_CUSTODIO_CONTINUIDAD','EJECUTAR_LIBERACION_CONTINUIDAD'].includes(action));
+    state.validationActions = oldActionList;
+    const staleValidation = resumenConfiguracionContinuidadFase2HV19();
+    assert(!staleValidation.aplicacion_administrativa_segura && !staleValidation.validacion_fisica_accion.correcta &&
+      staleValidation.validacion_fisica_accion.codigos_faltantes.length === 2, 'validación física anterior bloquea aplicación antes de cualquier escritura');
+    const writesBeforeBlockedApply = state.writes;
+    let staleApplyError = '';
+    try { aplicarConfiguracionContinuidadFase2HV19(); } catch (error) { staleApplyError = error.message; }
+    assert(staleApplyError.includes('resumen detecta') && state.writes === writesBeforeBlockedApply,
+      'el preflight rechaza la lista física antigua sin auditoría ni configuración parcial');
+    const writesBeforeValidationPreview = state.writes;
+    const validationPreview = previsualizarReparacionValidacionContinuidadFase2HV19();
+    assert(validationPreview.solo_lectura && !validationPreview.validacion_actual.correcta && state.writes === writesBeforeValidationPreview,
+      'previsualización de reparación detecta la lista vieja y no escribe');
+    const rulesBeforeValidationRepair = JSON.stringify(state.tables.ReglasResponsables);
+    const milestonesBeforeValidationRepair = JSON.stringify(state.tables.ReglasHitos);
+    const providersBeforeValidationRepair = JSON.stringify(state.tables.ReglasProveedor);
+    const validationRepair = repararValidacionContinuidadFase2HV19();
+    assert(validationRepair.accion === 'VALIDACION_REPARADA' && validationRepair.validacion_verificada &&
+      state.validationActions.length === PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.length &&
+      JSON.stringify(state.tables.ReglasResponsables) === rulesBeforeValidationRepair && JSON.stringify(state.tables.ReglasHitos) === milestonesBeforeValidationRepair &&
+      JSON.stringify(state.tables.ReglasProveedor) === providersBeforeValidationRepair,
+      'reparación específica solo reemplaza la validación de columna B y conserva datos de ReglasResponsables, hitos y proveedores');
+
+    state.tables.ReglasResponsables.push({ operacion_id: 'SV-SS', accion: 'ASEGURAR_ACCESO_PERSONAL', rol_responsable: 'IT', seleccion_manual: false,
+      alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', activo: true, hereda_de_accion: '' });
+    state.tables.ReglasResponsables.push({ operacion_id: 'MX-02', accion: '', rol_responsable: 'IT', seleccion_manual: false,
+      alcance_tipo: '', alcance_id: '', activo: '', hereda_de_accion: '' });
+    const interruptedSummary = resumenConfiguracionContinuidadFase2HV19();
+    assert(interruptedSummary.reglas_responsables_actuales === 74 && interruptedSummary.reglas_responsables_legacy_preservadas === 42 &&
+      interruptedSummary.responsabilidades_nuevas === 48 && interruptedSummary.resoluciones_responsables_simuladas === 0 &&
+      interruptedSummary.matriz_efectiva_propuesta.every(row => row.acciones_resueltas === 0) && !interruptedSummary.aplicacion_administrativa_segura &&
+      interruptedSummary.errores.length <= 2,
+      'reproduce resumen 74/42/48 sin contar vacía como legacy ni generar cascada de conflictos');
+    const beforeForensicData = JSON.stringify(state.tables);
+    const beforeForensicWrites = state.writes;
+    const forensic = diagnosticarInterrupcionContinuidadFase2HV19();
+    assert(forensic.solo_lectura && forensic.reglas_incompletas === 1 && forensic.reglas_legacy_validas === 42 &&
+      forensic.reglas_fase2h_validas === 1 && forensic.reglas_fase2h_pendientes === 48 &&
+      forensic.hitos_iniciales_preservados === 7 && forensic.hitos_actuales === 7 && forensic.estado_hitos_por_operacion.length === 7 &&
+      forensic.filas_sospechosas.length === 1 && forensic.filas_sospechosas[0].valores_A_H[1] === '' &&
+      state.writes === beforeForensicWrites && JSON.stringify(state.tables) === beforeForensicData,
+      'diagnóstico forense lee la fila incompleta sin clasificarla como legacy ni modificar datos');
+    assert(!forensic.recuperacion_automatica_segura && forensic.recuperacion_bloqueada_por.length > 0,
+      'una fila incompleta sin identidad demostrable bloquea recuperación automática');
+    let recoveryError = '';
+    const writesBeforeRecovery = state.writes;
+    try { recuperarEscrituraParcialContinuidadFase2HV19(); } catch (error) { recoveryError = error.message; }
+    assert(recoveryError.includes('bloqueada') && state.writes === writesBeforeRecovery,
+      'la recuperación rechaza la fila ambigua sin alterar reglas ni auditoría');
+    state.tables.ReglasResponsables.pop();
+    state.tables.ReglasResponsables.pop();
+
+    state.tables.ReglasResponsables.push({ operacion_id: 'MX-02', accion: 'ASEGURAR_ACCESO_PERSONAL', rol_responsable: 'IT', seleccion_manual: false,
+      alcance_tipo: 'OPERACION', alcance_id: 'MX-02', activo: true, hereda_de_accion: '' });
+    state.formulaCell = { row: state.tables.ReglasResponsables.length + 1, col: 3 };
+    const formulaForensic = diagnosticarInterrupcionContinuidadFase2HV19();
+    assert(formulaForensic.reglas_incompletas === 1 && formulaForensic.filas_sospechosas[0].razones.includes('formula_en_fila_de_configuracion'),
+      'una fórmula en una fila de configuración se detecta aunque su resultado parezca válido');
+    const writesBeforeFormulaApply = state.writes;
+    let formulaApplyError = '';
+    try { aplicarConfiguracionContinuidadFase2HV19(); } catch (error) { formulaApplyError = error.message; }
+    assert((formulaApplyError.includes('No se aplicó') || formulaApplyError.includes('Preflight')) && state.writes === writesBeforeFormulaApply,
+      'preflight bloquea fórmula preexistente antes de crear intención o configuración');
+    state.formulaCell = null;
+    state.tables.ReglasResponsables.pop();
+
+    state.tables.ReglasResponsables.push({ operacion_id: '', accion: '', rol_responsable: 'IT', seleccion_manual: '',
+      alcance_tipo: '', alcance_id: '', activo: '', hereda_de_accion: '' });
+    const missingKeySummary = resumenConfiguracionContinuidadFase2HV19();
+    assert(!missingKeySummary.aplicacion_administrativa_segura && missingKeySummary.resoluciones_responsables_simuladas === 0 &&
+      missingKeySummary.errores.some(message => message.includes('filas incompletas/formuladas')),
+      'el preflight del resumen detecta una fila parcial que el contexto tabular habría omitido por su primera columna vacía');
+    state.tables.ReglasResponsables.pop();
 
     state.tables.Operaciones.push({ operacion_id: 'FUTURA', perfil_proceso_id: 'PP-MX', activa: true });
     const future = resumenConfiguracionContinuidadFase2HV19();
@@ -93,6 +202,9 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
     state.tables.ReglasResponsables.push(bad);
     const conflict = resumenConfiguracionContinuidadFase2HV19();
     assert(!conflict.aplicacion_administrativa_segura && conflict.conflictos.length > 0, 'una regla incompatible bloquea la aplicación sin corregirse silenciosamente');
+    const incompatibleRecovery = previsualizarRecuperacionContinuidadFase2HV19();
+    assert(!incompatibleRecovery.recuperacion_automatica_segura && incompatibleRecovery.bloqueos.some(message => message.includes('incompatibles')),
+      'una fila completa incompatible se conserva y bloquea recuperación en lugar de atribuirla al intento');
     state.tables.ReglasResponsables.pop();
     const broadHito = { regla_hito_id: 'H-GENERAL-CHANGE', alcance_tipo: 'GENERAL', alcance_id: '', tipo_movimiento: 'OFFBOARDING',
       hito_codigo: 'CONTINUIDAD_CUENTA', condicion_codigo: 'CAMBIO_CUSTODIO_SOLICITADO', rol_aprobador: 'JEFE_INMEDIATO',
@@ -105,9 +217,15 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
 
     state.admin = false;
     let denied = '', deniedApply = '';
+    const writesBeforePermissionChecks = state.writes;
     try { resumenConfiguracionContinuidadFase2HV19(); } catch (error) { denied = error.message; }
     try { aplicarConfiguracionContinuidadFase2HV19(); } catch (error) { deniedApply = error.message; }
-    assert(denied.includes('ADMIN global') && deniedApply.includes('ADMIN global') && state.writes === 0, 'diagnóstico y aplicación exigen ADMIN global');
+    let deniedForensic = '', deniedValidationRepair = '';
+    try { diagnosticarInterrupcionContinuidadFase2HV19(); } catch (error) { deniedForensic = error.message; }
+    try { repararValidacionContinuidadFase2HV19(); } catch (error) { deniedValidationRepair = error.message; }
+    assert(denied.includes('ADMIN global') && deniedApply.includes('ADMIN global') && deniedForensic.includes('ADMIN global') &&
+      deniedValidationRepair.includes('ADMIN global') && state.writes === writesBeforePermissionChecks,
+      'diagnósticos, aplicación y reparación requieren ADMIN global');
     state.admin = true;
 
     state.failMilestoneBatchOnce = true;
@@ -116,7 +234,17 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
       'interrupción conserva inserciones parciales y las intenciones previas permiten reintento (' + partial + '; ' + state.tables.ReglasResponsables.length + '/' + state.tables.ReglasHitos.length + ')');
     const afterPartial = resumenConfiguracionContinuidadFase2HV19();
     assert(afterPartial.aplicacion_administrativa_segura, 'estado parcial reconocido como reintentable: ' + JSON.stringify({ row: state.tables.ReglasHitos.find(row => String(row.regla_hito_id || '').startsWith('F2H')), errores: afterPartial.errores, conflictos: afterPartial.conflictos, responsables: afterPartial.responsabilidades_nuevas, hitos: afterPartial.hitos_nuevos, res: afterPartial.resoluciones_responsables_simuladas, auth: afterPartial.autorizaciones_efectivas_simuladas }));
-    const recovered = aplicarConfiguracionContinuidadFase2HV19();
+    const recoveryPreview = previsualizarRecuperacionContinuidadFase2HV19();
+    assert(recoveryPreview.recuperacion_automatica_segura && recoveryPreview.reglas_completas_reconocidas === 49,
+      'forense reconoce reglas completas auditadas y permite reintento de las faltantes: ' + JSON.stringify(recoveryPreview));
+    const intentToTamper = state.tables.Auditoria.find(row => String(row.evento_id || '').includes('INTENT-CFG-F2H-RESP-'));
+    const priorIntentValue = intentToTamper.valor_nuevo;
+    intentToTamper.valor_nuevo = '{"corrupto":true}';
+    const auditMismatch = previsualizarRecuperacionContinuidadFase2HV19();
+    assert(!auditMismatch.recuperacion_automatica_segura && auditMismatch.bloqueos.some(message => message.includes('intenciones')),
+      'una intención de auditoría contradictoria bloquea la recuperación');
+    intentToTamper.valor_nuevo = priorIntentValue;
+    const recovered = recuperarEscrituraParcialContinuidadFase2HV19();
     assert(recovered.hitos_agregados === 11 && recovered.responsabilidades_agregadas === 0 && state.tables.ReglasHitos.length === 21 && state.tables.ReglasResponsables.length === 121,
       'reintento completa únicamente reglas faltantes sin duplicar');
     assert(JSON.stringify(state.tables.ReglasResponsables.slice(0, 72)) === legacyBaseline && JSON.stringify(state.tables.ReglasHitos.slice(0, 7)) === hitoBaseline,
@@ -130,8 +258,13 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
     const flagSummary = resumenConfiguracionContinuidadFase2HV19();
     let flagApply = '';
     try { aplicarConfiguracionContinuidadFase2HV19(); } catch (error) { flagApply = error.message; }
+    let flagRepair = '';
+    const writesBeforeFlagRepair = state.writes;
+    try { repararValidacionContinuidadFase2HV19(); } catch (error) { flagRepair = error.message; }
     assert(flagSummary.motor_activo && !flagSummary.aplicacion_administrativa_segura && flagApply.includes('debe permanecer en NO'),
       'el motor activo bloquea resumen seguro y aplicación administrativa');
+    assert(flagRepair.includes('debe permanecer en NO') && state.writes === writesBeforeFlagRepair,
+      'el motor activo también bloquea la reparación de validación sin escritura');
     state.flag = false;
     assert(state.tables.ReglasResponsables.filter(procedimientosV19EsLegacyResponsabilidad_).length === 42 &&
       JSON.stringify(state.tables.ReglasProveedor) === providerBaseline && !state.tables.Movimientos.some(row => row.movimiento_id === 'OFF-2026-0001'),
@@ -141,5 +274,7 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
     names.forEach(name => { globalThis[name] = saved[name]; });
     LockService.getScriptLock = oldLock;
     Logger.log = oldLog;
+    SpreadsheetApp.getActiveSpreadsheet = oldGetActiveSpreadsheet;
+    SpreadsheetApp.newDataValidation = oldNewDataValidation;
   }
 }

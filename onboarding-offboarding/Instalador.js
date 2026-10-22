@@ -2434,6 +2434,8 @@ function aplicarValidaciones_(ss) {
   lista('AjustesPlantillas', 'tipo_movimiento', ['ONBOARDING', 'OFFBOARDING']);
   lista('AjustesPlantillas', 'accion', ['AGREGAR', 'MODIFICAR', 'EXCLUIR']);
   lista('ReglasResponsables', 'alcance_tipo', ['GENERAL', 'PERFIL', 'OPERACION']);
+  // Catálogo canónico compartido con el backend; incluye las actuaciones
+  // técnicas de continuidad y evita que el dropdown físico quede obsoleto.
   lista('ReglasResponsables', 'accion', PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_);
   lista('ReglasResponsables', 'rol_responsable', ['RRHH', 'IT', 'GERENCIA', 'VARIABLE']);
   booleano('ReglasResponsables', 'seleccion_manual');
