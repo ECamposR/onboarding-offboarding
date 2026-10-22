@@ -625,6 +625,174 @@ function previsualizarLimpiezaResiduoContinuidadFase2HV19() {
   return result;
 }
 
+const CONFIG_F2H_RESIDUO_A1032_INTENT_ID_ = 'CFG-F2H-CLEAN-A1032-INTENT';
+const CONFIG_F2H_RESIDUO_A1032_DONE_ID_ = 'CFG-F2H-CLEAN-A1032-DONE';
+const CONFIG_F2H_RESIDUO_A1032_MOTIVO_ = 'Limpieza limitada del valor residual A1032. Evidencia manual aportada por el usuario: en el historial de versiones, la hoja terminaba en fila 1030 el 21/10/2026 16:54; tras la ejecución fallida del 22/10/2026 10:33, A1032 quedó como SV-SS y las otras celdas coinciden con el patrón documentado. El código no puede verificar si hubo ediciones posteriores.';
+
+function configF2HEvaluarLimpiezaResiduoConfirmado_(ss, ctx) {
+  const errors = [], warnings = [
+    'La atribución histórica proviene de la comprobación manual del historial de versiones aportada por el usuario; el código no puede demostrar que no hubo ediciones posteriores.'
+  ];
+  const sheet = ss && ss.getSheetByName('ReglasResponsables');
+  if (!sheet) throw new Error('No existe la hoja ReglasResponsables.');
+  const rowRange = sheet.getRange(1032, 1, 1, DB.ReglasResponsables.length);
+  const values = rowRange.getValues()[0];
+  const formulas = rowRange.getFormulas()[0];
+  const index = Object.fromEntries(DB.ReglasResponsables.map((name, i) => [name, i]));
+  const physical = configF2HLeerForenseReglas_(ss, ctx);
+  const forensic = configF2HForenseInterno_(ss, ctx);
+  const validation = configF2HValidacionAccionResumen_(ctx);
+  let schemaReady = true, motorActivo = null;
+  try { configF2HValidarEsquemaYMotor_(ctx); motorActivo = false; }
+  catch (error) {
+    const message = String(error.message || error);
+    if (message.indexOf('PROCEDIMIENTOS_V19_ACTIVO') >= 0) motorActivo = true;
+    schemaReady = false;
+    errors.push(message);
+  }
+  const expectedRow1031 = { operacion_id: 'SV-SS', accion: 'ASEGURAR_ACCESO_PERSONAL', rol_responsable: 'IT',
+    seleccion_manual: false, alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', activo: true, hereda_de_accion: '' };
+  const previousRow = physical.values[1029] || [];
+  const previousObject = Object.fromEntries(DB.ReglasResponsables.map((name, i) => [name, previousRow[i]]));
+  const previousFormulas = physical.formulas[1029] || [];
+  const previousRuleOk = configF2HEsIgualFila_(previousObject, expectedRow1031) && previousFormulas.every(value => !value);
+  if (!previousRuleOk) errors.push('La regla válida de la fila 1031 no coincide exactamente o contiene fórmulas.');
+
+  const noFormula = formulas.every(value => !value);
+  const blank = value => value === '' || value === null || value === undefined;
+  const residuePattern = values[index.operacion_id] === 'SV-SS' && blank(values[index.accion]) && blank(values[index.rol_responsable]) &&
+    values[index.seleccion_manual] === false && blank(values[index.alcance_tipo]) && blank(values[index.alcance_id]) &&
+    values[index.activo] === false && blank(values[index.hereda_de_accion]);
+  const cleanPattern = blank(values[index.operacion_id]) && blank(values[index.accion]) && blank(values[index.rol_responsable]) &&
+    values[index.seleccion_manual] === false && blank(values[index.alcance_tipo]) && blank(values[index.alcance_id]) &&
+    values[index.activo] === false && blank(values[index.hereda_de_accion]);
+  if (!noFormula) errors.push('A1032:H1032 contiene una o más fórmulas.');
+  if (noFormula && !residuePattern && !cleanPattern) errors.push('A1032:H1032 no coincide con el residuo documentado ni con el patrón ya limpio.');
+
+  const onlyExpectedAnomaly = residuePattern && physical.anomalies.length === 1 && physical.anomalies[0].fila === 1032 &&
+    physical.incomplete === 1 && physical.unknownActions === 0;
+  const noAnomalies = cleanPattern && physical.anomalies.length === 0 && physical.incomplete === 0 && physical.unknownActions === 0;
+  if (!(onlyExpectedAnomaly || noAnomalies)) errors.push('Hay anomalías adicionales, o la anomalía de la fila 1032 no es la única incompleta.');
+  const originalRulesOk = forensic.reglas_originales_preservadas === 72 && forensic.reglas_originales_conteo_coincide &&
+    forensic.reglas_fase2h_validas === 1 && forensic.reglas_validas === 73 && forensic.duplicados === 0 && physical.duplicateCount === 0;
+  if (!originalRulesOk) errors.push('No se verifican exactamente las 72 reglas previas, la regla Fase 2H de 1031 y cero duplicados.');
+  if (!residuePattern && !cleanPattern) errors.push('No se pudo confirmar que A1032 carezca de una configuración válida asociada.');
+  if (!validation.correcta) errors.push('La validación física de ReglasResponsables!B2:B no está corregida.');
+
+  const auditCtx = ctxCrearV18_();
+  const audits = ctxLeerTablaV18_(auditCtx, 'Auditoria');
+  const intentRows = audits.filter(row => String(row.evento_id || '') === CONFIG_F2H_RESIDUO_A1032_INTENT_ID_);
+  const doneRows = audits.filter(row => String(row.evento_id || '') === CONFIG_F2H_RESIDUO_A1032_DONE_ID_);
+  const expectedBefore = JSON.stringify({ A1032: 'SV-SS', B1032: '', C1032: '', D1032: false, E1032: '', F1032: '', G1032: false, H1032: '' });
+  const expectedIntentAfter = JSON.stringify({ celda: 'A1032', contenido: '' });
+  const intentShapeOk = intentRows.length <= 1 && (!intentRows.length ||
+    (intentRows[0].accion === 'INTENCION:LIMPIAR_RESIDUO_CONFIRMADO' && intentRows[0].entidad === 'REGLAS_RESPONSABLES' &&
+      intentRows[0].entidad_id === 'A1032' && intentRows[0].valor_anterior === expectedBefore &&
+      intentRows[0].valor_nuevo === expectedIntentAfter && intentRows[0].motivo === CONFIG_F2H_RESIDUO_A1032_MOTIVO_));
+  const doneShapeOk = doneRows.length <= 1 && (!doneRows.length ||
+    (doneRows[0].accion === 'LIMPIAR_RESIDUO_CONFIRMADO' && doneRows[0].entidad === 'REGLAS_RESPONSABLES' &&
+      doneRows[0].entidad_id === 'A1032' && doneRows[0].valor_anterior === JSON.stringify({ A1032: 'SV-SS' }) &&
+      doneRows[0].motivo === CONFIG_F2H_RESIDUO_A1032_MOTIVO_ && (() => {
+        try {
+          const result = JSON.parse(doneRows[0].valor_nuevo || '{}');
+          return result.celda === 'A1032' && result.contenido === '' &&
+            ['LIMPIEZA_EJECUTADA_Y_VERIFICADA', 'YA_LIMPIA_EN_REINTENTO; NO_SE_ATRIBUYE_QUIEN_LIMPIO'].includes(result.verificacion);
+        } catch (_) { return false; }
+      })()));
+  if (!intentShapeOk || !doneShapeOk || (doneRows.length && !intentRows.length)) errors.push('La auditoría previa tiene duplicados, campos incompatibles o una finalización sin intención.');
+  if (doneRows.length && residuePattern) errors.push('La auditoría indica finalización, pero el residuo sigue presente.');
+
+  const status = cleanPattern ? 'YA_LIMPIA' : residuePattern ? 'LISTA_PARA_LIMPIAR' : 'BLOQUEADA';
+  const preconditions = { admin_global: true, esquema_y_encabezados: schemaReady, motor_desactivado: motorActivo === false,
+    fila_1032_patron_confirmado_o_limpio: residuePattern || cleanPattern, sin_formulas: noFormula, regla_1031_intacta: previousRuleOk,
+    '72_reglas_previas_y_una_regla_fase2h': originalRulesOk, sin_otras_anomalias: onlyExpectedAnomaly || noAnomalies,
+    sin_configuracion_valida_en_1032: residuePattern || cleanPattern, validacion_columna_B_correcta: validation.correcta,
+    auditoria_consistente: intentShapeOk && doneShapeOk && !(doneRows.length && residuePattern) };
+  return { apta: errors.length === 0, apta_para_ejecutar: errors.length === 0, estado: status, errores: errors, advertencias: warnings, precondiciones: preconditions,
+    fila_objetivo: 1032, valores_actuales: values.map(configF2HValorDiagnostico_), formulas_presentes_en: formulas
+      .map((formula, i) => formula ? DB.ReglasResponsables[i] : '').filter(Boolean),
+    datos_que_se_conservaran: { B: configF2HValorDiagnostico_(values[index.accion]), C: configF2HValorDiagnostico_(values[index.rol_responsable]),
+      D: values[index.seleccion_manual], E: configF2HValorDiagnostico_(values[index.alcance_tipo]), F: configF2HValorDiagnostico_(values[index.alcance_id]),
+      G: values[index.activo], H: configF2HValorDiagnostico_(values[index.hereda_de_accion]) },
+    celda_que_se_limpiar: residuePattern ? 'A1032' : '', regla_1031_intacta: previousRuleOk,
+    reglas_originales_preservadas: forensic.reglas_originales_preservadas, regla_fase2h_instalada: forensic.reglas_fase2h_validas,
+    validacion_columna_B_correcta: validation.correcta, intencion_existente: intentRows.length === 1,
+    auditoria_final_existente: doneRows.length === 1, modificaciones_en_previsualizacion: 0 };
+}
+
+/** Previsualiza la limpieza de A1032 sin escrituras; la referencia histórica fue aportada manualmente. */
+function previsualizarLimpiezaConfirmadaContinuidadFase2HV19() {
+  authExigirAdminGlobal_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('No existe un Spreadsheet activo.');
+  const result = configF2HEvaluarLimpiezaResiduoConfirmado_(ss, ctxCrearV18_());
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+/** Limpia solo A1032 tras revalidar bajo lock; una intención previa permite reintentar sin duplicarla. */
+function limpiarResiduoConfirmadoContinuidadFase2HV19() {
+  authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('El sistema está procesando otra operación.');
+  try {
+    authExigirAdminGlobal_();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (!ss) throw new Error('No existe un Spreadsheet activo.');
+    const ctx = ctxCrearV18_();
+    const check = configF2HEvaluarLimpiezaResiduoConfirmado_(ss, ctx);
+    if (!check.apta) throw new Error('Limpieza bloqueada: ' + check.errores.join('; '));
+    const auditCtx = ctxCrearV18_();
+    const audits = ctxLeerTablaV18_(auditCtx, 'Auditoria');
+    const intentRows = audits.filter(row => String(row.evento_id || '') === CONFIG_F2H_RESIDUO_A1032_INTENT_ID_);
+    const doneRows = audits.filter(row => String(row.evento_id || '') === CONFIG_F2H_RESIDUO_A1032_DONE_ID_);
+    if (check.estado === 'YA_LIMPIA') {
+      if (doneRows.length) return { estado: 'YA_LIMPIA', celda: 'A1032', cambios_configuracion: 0, auditoria: 'YA_COMPLETA' };
+      if (!intentRows.length) return { estado: 'YA_LIMPIA', celda: 'A1032', cambios_configuracion: 0, auditoria: 'SIN_CAMBIOS' };
+      const completion = configF2HEventoLimpiezaResiduo_(false, authPerfilContextoV18_(ctx));
+      ctxInsertarFilasV18_(ctxCrearV18_(), 'Auditoria', [completion]);
+      const verified = ctxLeerTablaV18_(ctxCrearV18_(), 'Auditoria').filter(row => String(row.evento_id || '') === CONFIG_F2H_RESIDUO_A1032_DONE_ID_);
+      const auditCheck = configF2HEvaluarLimpiezaResiduoConfirmado_(ss, ctxCrearV18_());
+      if (verified.length !== 1 || !auditCheck.apta || auditCheck.estado !== 'YA_LIMPIA') throw new Error('A1032 ya estaba limpia, pero no se pudo verificar la auditoría final de recuperación.');
+      return { estado: 'YA_LIMPIA', celda: 'A1032', cambios_configuracion: 0, auditoria: 'FINALIZACION_RECUPERADA' };
+    }
+    const actor = authPerfilContextoV18_(ctx);
+    if (!intentRows.length) {
+      ctxInsertarFilasV18_(ctxCrearV18_(), 'Auditoria', [configF2HEventoIntencionLimpiezaResiduo_(actor)]);
+    }
+    const persistedIntent = ctxLeerTablaV18_(ctxCrearV18_(), 'Auditoria').filter(row => String(row.evento_id || '') === CONFIG_F2H_RESIDUO_A1032_INTENT_ID_);
+    if (persistedIntent.length !== 1 || persistedIntent[0].motivo !== CONFIG_F2H_RESIDUO_A1032_MOTIVO_) {
+      throw new Error('La intención administrativa no quedó verificada; A1032 no se modificó.');
+    }
+    const checkedAgain = configF2HEvaluarLimpiezaResiduoConfirmado_(ss, ctxCrearV18_());
+    if (!checkedAgain.apta || checkedAgain.estado !== 'LISTA_PARA_LIMPIAR') throw new Error('El estado cambió después de registrar la intención; A1032 no se modificó.');
+    ss.getSheetByName('ReglasResponsables').getRange(1032, 1, 1, 1).clearContent();
+    const post = configF2HEvaluarLimpiezaResiduoConfirmado_(ss, ctxCrearV18_());
+    if (!post.apta || post.estado !== 'YA_LIMPIA') throw new Error('Se limpió A1032, pero la verificación posterior falló; revise la auditoría antes de reintentar.');
+    const completion = configF2HEventoLimpiezaResiduo_(true, actor);
+    ctxInsertarFilasV18_(ctxCrearV18_(), 'Auditoria', [completion]);
+    const verifiedCompletion = ctxLeerTablaV18_(ctxCrearV18_(), 'Auditoria').filter(row => String(row.evento_id || '') === CONFIG_F2H_RESIDUO_A1032_DONE_ID_);
+    const finalCheck = configF2HEvaluarLimpiezaResiduoConfirmado_(ss, ctxCrearV18_());
+    if (verifiedCompletion.length !== 1 || !finalCheck.apta || finalCheck.estado !== 'YA_LIMPIA') throw new Error('A1032 quedó limpia, pero no se pudo verificar la auditoría final. Reejecute para recuperar solo la auditoría.');
+    return { estado: 'LIMPIEZA_COMPLETADA', celda: 'A1032', cambios_configuracion: 1, auditoria: 'INTENCION_Y_RESULTADO_VERIFICADOS' };
+  } finally { lock.releaseLock(); }
+}
+
+function configF2HEventoIntencionLimpiezaResiduo_(actor) {
+  return { evento_id: CONFIG_F2H_RESIDUO_A1032_INTENT_ID_, fecha_hora: new Date(), usuario: actor.email,
+    entidad: 'REGLAS_RESPONSABLES', entidad_id: 'A1032', accion: 'INTENCION:LIMPIAR_RESIDUO_CONFIRMADO',
+    valor_anterior: JSON.stringify({ A1032: 'SV-SS', B1032: '', C1032: '', D1032: false, E1032: '', F1032: '', G1032: false, H1032: '' }),
+    valor_nuevo: JSON.stringify({ celda: 'A1032', contenido: '' }), motivo: CONFIG_F2H_RESIDUO_A1032_MOTIVO_ };
+}
+
+function configF2HEventoLimpiezaResiduo_(clearedByThisRun, actor) {
+  return { evento_id: CONFIG_F2H_RESIDUO_A1032_DONE_ID_, fecha_hora: new Date(), usuario: actor.email,
+    entidad: 'REGLAS_RESPONSABLES', entidad_id: 'A1032', accion: 'LIMPIAR_RESIDUO_CONFIRMADO',
+    valor_anterior: JSON.stringify({ A1032: 'SV-SS' }), valor_nuevo: JSON.stringify({ celda: 'A1032', contenido: '',
+      verificacion: clearedByThisRun ? 'LIMPIEZA_EJECUTADA_Y_VERIFICADA' : 'YA_LIMPIA_EN_REINTENTO; NO_SE_ATRIBUYE_QUIEN_LIMPIO' }),
+    motivo: CONFIG_F2H_RESIDUO_A1032_MOTIVO_ };
+}
+
 /** Recupera únicamente una aplicación auditada sin filas ambiguas; nunca borra ni completa una fila anómala. */
 function recuperarEscrituraParcialContinuidadFase2HV19() {
   authExigirAdminGlobal_();

@@ -19,6 +19,7 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
   const hitosInitial = ops.map(op => configFase2FReglaJefe_(op.operacion_id));
   const systems = ['CORREO','PROKEY','PROCLOUD','ACADEMIA','SALESFORCE'].map(sistema_id => ({ sistema_id, nombre: sistema_id, activo: true }));
   const state = { admin: true, writes: 0, logs: [], flag: false, lock: true, failMilestoneBatchOnce: false, snapshotRules: null,
+    failCellClearBeforeOnce: false, failCellClearAfterOnce: false,
     validationActions: PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.slice(), formulaCell: null,
     tables: { Operaciones: ops, PerfilesProceso: profiles, Sistemas: systems, ReglasResponsables: legacy.concat(normalized, relations),
       ReglasHitos: hitosInitial, ReglasProveedor: ops.map(op => ({ regla_proveedor_id: 'P-' + op.operacion_id, alcance_tipo: 'OPERACION', alcance_id: op.operacion_id,
@@ -48,6 +49,14 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
         getFormulas: () => Array.from({ length: numRows }, (_, offset) => Array.from({ length: numCols }, (_, colOffset) =>
           state.formulaCell && state.formulaCell.row === row + offset && state.formulaCell.col === col + colOffset ? '=IF(1=1,"","x")' : '')),
         getDataValidations: () => Array.from({ length: numRows }, () => [state.validationActions ? validationRule(state.validationActions) : null]),
+        clearContent: () => {
+          if (numRows !== 1 || numCols !== 1) throw new Error('fixture solo permite limpiar una celda');
+          if (state.failCellClearBeforeOnce) { state.failCellClearBeforeOnce = false; throw new Error('interrupción antes de limpiar'); }
+          state.writes++;
+          const item = (state.tables[table] || [])[row - 2];
+          if (item) item[DB[table][col - 1]] = '';
+          if (state.failCellClearAfterOnce) { state.failCellClearAfterOnce = false; throw new Error('interrupción después de limpiar'); }
+        },
         setDataValidation: rule => { state.writes++; state.validationActions = rule.getCriteriaValues()[0].slice(); }
       })
     });
@@ -237,6 +246,7 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
     while (state.tables.ReglasResponsables.length < 1029) state.tables.ReglasResponsables.push(Object.assign({}, emptyCheckboxRow));
     const validF2HRule = { operacion_id: 'SV-SS', accion: 'ASEGURAR_ACCESO_PERSONAL', rol_responsable: 'IT', seleccion_manual: false,
       alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', activo: true, hereda_de_accion: '' };
+    const validF2HRuleBaseline = Object.assign({}, validF2HRule);
     state.tables.ReglasResponsables.push(validF2HRule); // Fila física 1031 en este fixture.
     const partialIncidentRow = { operacion_id: 'SV-SS', accion: '', rol_responsable: '', seleccion_manual: false,
       alcance_tipo: '', alcance_id: '', activo: false, hereda_de_accion: '' };
@@ -311,8 +321,122 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
       JSON.stringify(state.tables.ReglasResponsables) === foreignPreviewBefore,
       'un residuo con operación ajena se preserva y la previsualización no escribe');
     state.tables.ReglasResponsables.pop();
-    state.tables.Auditoria = JSON.parse(auditBaseline);
+
+    const targetIndex = 1030;
+    const targetBaseline = Object.assign({}, state.tables.ReglasResponsables[targetIndex]);
+    const rulesBeforeConfirmedPreview = JSON.stringify(state.tables.ReglasResponsables);
+    const auditsBeforeConfirmedPreview = JSON.stringify(state.tables.Auditoria);
+    const writesBeforeConfirmedPreview = state.writes;
+    const confirmedPreview = previsualizarLimpiezaConfirmadaContinuidadFase2HV19();
+    assert(confirmedPreview.apta && confirmedPreview.estado === 'LISTA_PARA_LIMPIAR' && confirmedPreview.celda_que_se_limpiar === 'A1032' &&
+      confirmedPreview.valores_actuales[0] === 'SV-SS' && confirmedPreview.formulas_presentes_en.length === 0 &&
+      confirmedPreview.precondiciones.regla_1031_intacta && confirmedPreview.precondiciones['72_reglas_previas_y_una_regla_fase2h'] &&
+      confirmedPreview.precondiciones.validacion_columna_B_correcta && state.writes === writesBeforeConfirmedPreview &&
+      JSON.stringify(state.tables.ReglasResponsables) === rulesBeforeConfirmedPreview && JSON.stringify(state.tables.Auditoria) === auditsBeforeConfirmedPreview &&
+      state.logs[state.logs.length - 1].length < 8000,
+      'la previsualización confirma solo A1032, expone precondiciones y no escribe');
+    state.tables.ReglasResponsables[targetIndex].operacion_id = '';
+    const alreadyCleanPreviewWrites = state.writes;
+    const alreadyCleanPreview = previsualizarLimpiezaConfirmadaContinuidadFase2HV19();
+    assert(alreadyCleanPreview.apta && alreadyCleanPreview.estado === 'YA_LIMPIA' && alreadyCleanPreview.celda_que_se_limpiar === '' &&
+      limpiarResiduoConfirmadoContinuidadFase2HV19().estado === 'YA_LIMPIA' && state.writes === alreadyCleanPreviewWrites,
+      'una fila ya limpia y sin anomalías devuelve YA_LIMPIA sin escrituras');
+    state.tables.ReglasResponsables[targetIndex].operacion_id = targetBaseline.operacion_id;
+
+    const unexpectedByField = { operacion_id: 'OTRA_OPERACION', accion: 'OTRA_ACCION', rol_responsable: 'RRHH', seleccion_manual: true,
+      alcance_tipo: 'GENERAL', alcance_id: 'SV-SS', activo: true, hereda_de_accion: 'SOLICITAR_BAJA_EXTERNA' };
+    Object.keys(unexpectedByField).forEach(field => {
+      state.tables.ReglasResponsables[targetIndex][field] = unexpectedByField[field];
+      const result = previsualizarLimpiezaConfirmadaContinuidadFase2HV19();
+      assert(!result.apta && result.errores.length > 0, 'contenido inesperado en ' + field + ' bloquea la limpieza');
+      state.tables.ReglasResponsables[targetIndex][field] = targetBaseline[field];
+    });
+    state.formulaCell = { row: 1032, col: 8 };
+    assert(!previsualizarLimpiezaConfirmadaContinuidadFase2HV19().apta, 'una fórmula en A1032:H1032 bloquea la limpieza');
+    state.formulaCell = null;
+    state.tables.ReglasResponsables[1029].rol_responsable = 'GERENCIA';
+    assert(!previsualizarLimpiezaConfirmadaContinuidadFase2HV19().apta, 'una fila 1031 modificada bloquea la limpieza');
+    state.tables.ReglasResponsables[1029] = Object.assign({}, validF2HRuleBaseline);
+    const extraPartial = { operacion_id: 'OTRA_OPERACION', accion: '', rol_responsable: '', seleccion_manual: false,
+      alcance_tipo: '', alcance_id: '', activo: false, hereda_de_accion: '' };
+    state.tables.ReglasResponsables[1032] = extraPartial;
+    assert(!previsualizarLimpiezaConfirmadaContinuidadFase2HV19().apta, 'otra fila incompleta bloquea la limpieza de A1032');
+    delete state.tables.ReglasResponsables[1032];
+    state.validationActions = PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.slice(0, -1);
+    assert(!previsualizarLimpiezaConfirmadaContinuidadFase2HV19().apta, 'validación física incorrecta bloquea la limpieza');
+    state.validationActions = PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.slice();
+    state.admin = false;
+    let deniedConfirmedPreview = '';
+    try { previsualizarLimpiezaConfirmadaContinuidadFase2HV19(); } catch (error) { deniedConfirmedPreview = error.message; }
+    state.admin = true;
+    assert(deniedConfirmedPreview.includes('ADMIN global'), 'la previsualización de limpieza requiere ADMIN global');
+    state.flag = true;
+    assert(!previsualizarLimpiezaConfirmadaContinuidadFase2HV19().apta, 'motor activo bloquea la previsualización de limpieza');
+    const writesBeforeFlaggedCleanup = state.writes;
+    let flaggedCleanupError = '';
+    try { limpiarResiduoConfirmadoContinuidadFase2HV19(); } catch (error) { flaggedCleanupError = error.message; }
+    assert(flaggedCleanupError.includes('PROCEDIMIENTOS_V19_ACTIVO') && state.writes === writesBeforeFlaggedCleanup,
+      'motor activo rechaza la mutación antes de auditoría o limpieza');
+    state.flag = false;
+
+    const baseline72 = JSON.stringify(state.tables.ReglasResponsables.slice(0, 72));
+    const row1031Baseline = JSON.stringify(state.tables.ReglasResponsables[1029]);
+    const hitosBeforeCleanup = JSON.stringify(state.tables.ReglasHitos);
+    const providersBeforeCleanup = JSON.stringify(state.tables.ReglasProveedor);
+    const beforeCleanupRows = JSON.parse(JSON.stringify(state.tables.ReglasResponsables));
+    state.admin = false;
+    const writesBeforeDeniedCleanup = state.writes;
+    let deniedCleanupError = '';
+    try { limpiarResiduoConfirmadoContinuidadFase2HV19(); } catch (error) { deniedCleanupError = error.message; }
+    state.admin = true;
+    assert(deniedCleanupError.includes('ADMIN global') && state.writes === writesBeforeDeniedCleanup,
+      'usuario sin ADMIN no registra auditoría ni limpia A1032');
+    state.lock = false;
+    let lockedCleanupError = '';
+    try { limpiarResiduoConfirmadoContinuidadFase2HV19(); } catch (error) { lockedCleanupError = error.message; }
+    state.lock = true;
+    assert(lockedCleanupError.includes('otra operación') && state.writes === writesBeforeDeniedCleanup,
+      'la falta de ScriptLock impide cualquier escritura');
+    beforeCleanupRows[targetIndex].operacion_id = '';
+    const cleanupResult = limpiarResiduoConfirmadoContinuidadFase2HV19();
+    assert(cleanupResult.estado === 'LIMPIEZA_COMPLETADA' && cleanupResult.celda === 'A1032' && cleanupResult.cambios_configuracion === 1 &&
+      state.tables.ReglasResponsables[targetIndex].operacion_id === '' && state.tables.ReglasResponsables[targetIndex].seleccion_manual === false &&
+      state.tables.ReglasResponsables[targetIndex].activo === false && JSON.stringify(state.tables.ReglasResponsables.slice(0, 72)) === baseline72 &&
+      JSON.stringify(state.tables.ReglasResponsables[1029]) === row1031Baseline &&
+      JSON.stringify(state.tables.ReglasResponsables) === JSON.stringify(beforeCleanupRows) &&
+      JSON.stringify(state.tables.ReglasHitos) === hitosBeforeCleanup && JSON.stringify(state.tables.ReglasProveedor) === providersBeforeCleanup &&
+      state.tables.Auditoria.filter(row => row.evento_id === CONFIG_F2H_RESIDUO_A1032_INTENT_ID_).length === 1 &&
+      state.tables.Auditoria.filter(row => row.evento_id === CONFIG_F2H_RESIDUO_A1032_DONE_ID_).length === 1,
+      'la limpieza cambia solo A1032, preserva 72 reglas, fila 1031, hitos y proveedor, y audita intención/resultado');
+    const afterCleanupWrites = state.writes;
+    const alreadyClean = limpiarResiduoConfirmadoContinuidadFase2HV19();
+    assert(alreadyClean.estado === 'YA_LIMPIA' && state.writes === afterCleanupWrites,
+      'la repetición idempotente no vuelve a escribir la configuración ni la auditoría');
+
+    state.tables.ReglasResponsables[targetIndex] = Object.assign({}, targetBaseline);
+    state.tables.Auditoria = state.tables.Auditoria.filter(row => ![CONFIG_F2H_RESIDUO_A1032_INTENT_ID_, CONFIG_F2H_RESIDUO_A1032_DONE_ID_].includes(row.evento_id));
+    state.failCellClearBeforeOnce = true;
+    let interruptedBeforeClear = '';
+    try { limpiarResiduoConfirmadoContinuidadFase2HV19(); } catch (error) { interruptedBeforeClear = error.message; }
+    assert(interruptedBeforeClear.includes('interrupción antes de limpiar') && state.tables.ReglasResponsables[targetIndex].operacion_id === 'SV-SS' &&
+      state.tables.Auditoria.filter(row => row.evento_id === CONFIG_F2H_RESIDUO_A1032_INTENT_ID_).length === 1 &&
+      limpiarResiduoConfirmadoContinuidadFase2HV19().estado === 'LIMPIEZA_COMPLETADA' &&
+      state.tables.Auditoria.filter(row => row.evento_id === CONFIG_F2H_RESIDUO_A1032_INTENT_ID_).length === 1,
+      'la interrupción después de la intención permite reintento sin duplicar auditoría');
+
+    state.tables.ReglasResponsables[targetIndex] = Object.assign({}, targetBaseline);
+    state.tables.Auditoria = state.tables.Auditoria.filter(row => ![CONFIG_F2H_RESIDUO_A1032_INTENT_ID_, CONFIG_F2H_RESIDUO_A1032_DONE_ID_].includes(row.evento_id));
+    state.failCellClearAfterOnce = true;
+    let interruptedAfterClear = '';
+    try { limpiarResiduoConfirmadoContinuidadFase2HV19(); } catch (error) { interruptedAfterClear = error.message; }
+    const recoveredAudit = limpiarResiduoConfirmadoContinuidadFase2HV19();
+    const recoveredDone = state.tables.Auditoria.find(row => row.evento_id === CONFIG_F2H_RESIDUO_A1032_DONE_ID_);
+    assert(interruptedAfterClear.includes('interrupción después de limpiar') && recoveredAudit.estado === 'YA_LIMPIA' &&
+      recoveredAudit.auditoria === 'FINALIZACION_RECUPERADA' && recoveredDone.valor_nuevo.includes('NO_SE_ATRIBUYE_QUIEN_LIMPIO') &&
+      state.tables.Auditoria.filter(row => row.evento_id === CONFIG_F2H_RESIDUO_A1032_INTENT_ID_).length === 1,
+      'si la celda se limpió antes de la interrupción, el reintento completa auditoría sin atribuir quién la limpió');
     state.tables.ReglasResponsables = beforeSparseRules;
+    state.tables.Auditoria = JSON.parse(auditBaseline);
 
     state.tables.ReglasResponsables.push({ operacion_id: '', accion: '', rol_responsable: 'IT', seleccion_manual: '',
       alcance_tipo: '', alcance_id: '', activo: '', hereda_de_accion: '' });
