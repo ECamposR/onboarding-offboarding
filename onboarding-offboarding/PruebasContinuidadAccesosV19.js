@@ -8,18 +8,21 @@ function pruebaContinuidadAccesosV19Pura() {
   const state = { actor: 'rrhh@example.test', roles: ['RRHH'], flag: false, lock: true, auditFailOnce: false, ledgerFailOnce: false, id: 0,
     tables: {
       Movimientos: [{ movimiento_id: 'OFF-1', codigo: 'OFF-2026-0001', tipo: 'OFFBOARDING', persona_id: 'P-1', operacion_id: 'SV-SS', estado: 'EN_BAJA' }],
+      Personas: [{ persona_id: 'P-1', jefe_inmediato_usuario_id: '' }],
       Operaciones: [{ operacion_id: 'SV-SS', perfil_proceso_id: 'PP-SS', zona_horaria: 'America/El_Salvador', activa: true }],
       PerfilesProceso: [{ perfil_proceso_id: 'PP-SS', codigo: 'PP-SS', nombre: 'San Salvador', activo: true }],
       Usuarios: [
-        { email: 'rrhh@example.test', nombre: 'RRHH', activo: true },
-        { email: 'it@example.test', nombre: 'IT', activo: true },
-        { email: 'manager@example.test', nombre: 'Gerencia', activo: true },
-        { email: 'outsider@example.test', nombre: 'Fuera', activo: true }
+        { usuario_id: 'U-RRHH', email: 'rrhh@example.test', nombre: 'RRHH', activo: true },
+        { usuario_id: 'U-IT', email: 'it@example.test', nombre: 'IT', activo: true },
+        { usuario_id: 'U-MANAGER', email: 'manager@example.test', nombre: 'Jefatura', activo: true },
+        { usuario_id: 'U-OTHER-MANAGER', email: 'other-manager@example.test', nombre: 'Gerencia distinta', activo: true },
+        { usuario_id: 'U-OUTSIDER', email: 'outsider@example.test', nombre: 'Fuera', activo: true }
       ],
       Permisos: [
         { email: 'rrhh@example.test', rol: 'RRHH', operacion_id: 'SV-SS' },
         { email: 'it@example.test', rol: 'IT', operacion_id: 'SV-SS' },
         { email: 'manager@example.test', rol: 'GERENCIA', operacion_id: 'SV-SS' },
+        { email: 'other-manager@example.test', rol: 'GERENCIA', operacion_id: 'SV-SS' },
         { email: 'outsider@example.test', rol: 'IT', operacion_id: 'SV-SA' }
       ],
       Sistemas: [{ sistema_id: 'SYS-A', nombre: 'Correo', activo: true }, { sistema_id: 'SYS-B', nombre: 'Drive', activo: true }],
@@ -29,6 +32,7 @@ function pruebaContinuidadAccesosV19Pura() {
         { acceso_id: 'A-3', persona_id: 'P-1', sistema_id: 'SYS-B', estado: 'REPORTADO' },
         { acceso_id: 'A-4', persona_id: 'P-1', sistema_id: 'SYS-B', estado: 'HABILITADO' },
         { acceso_id: 'A-5', persona_id: 'P-1', sistema_id: 'SYS-B', estado: 'HABILITADO' },
+        { acceso_id: 'A-6', persona_id: 'P-1', sistema_id: 'SYS-B', estado: 'HABILITADO' },
         { acceso_id: 'A-FOREIGN', persona_id: 'P-OTHER', sistema_id: 'SYS-A', estado: 'HABILITADO' }
       ],
       ContinuidadAccesos: [], Auditoria: [], ReglasHitos: [
@@ -64,14 +68,14 @@ function pruebaContinuidadAccesosV19Pura() {
       state.tables[table].push(...rows.map(row => Object.assign({}, row)));
       return { firstRow: 2, lastRow: state.tables[table].length + 1 };
     };
-    authPerfilContextoV18_ = () => ({ email: state.actor, roles: state.roles, permisos: state.tables.Permisos.filter(row => row.email === state.actor) });
+    authPerfilContextoV18_ = () => ({ email: state.actor, usuario_id: (state.tables.Usuarios.find(row => row.email === state.actor) || {}).usuario_id || '', roles: state.roles, permisos: state.tables.Permisos.filter(row => row.email === state.actor) });
     authTienePermisoContextoV18_ = (profile, role, operationId) => profile.permisos.some(row => row.rol === role && (row.operacion_id === '*' || row.operacion_id === operationId)) || profile.permisos.some(row => row.rol === 'ADMIN' && row.operacion_id === '*');
     authConstruirPerfilContextoV18_ = (_ctx, email) => {
       const user = state.tables.Usuarios.find(row => row.email === email && row.activo === true);
       if (!user) throw new Error('custodio no activo');
       const permissions = state.tables.Permisos.filter(row => row.email === email);
       if (!permissions.length) throw new Error('custodio sin permisos');
-      return { email, permisos: permissions };
+      return { email, usuario_id: user.usuario_id || '', permisos: permissions };
     };
     procedimientosV19ResolverResponsableContexto_ = (ctx, operation, action) => procedimientosV19ResolverResponsable_({
       operaciones: ctxLeerTablaV18_(ctx, 'Operaciones'), perfiles: ctxLeerTablaV18_(ctx, 'PerfilesProceso'), reglas_responsables: ctxLeerTablaV18_(ctx, 'ReglasResponsables')
@@ -203,7 +207,7 @@ function pruebaContinuidadAccesosV19Pura() {
     state.tables.ReglasHitos = savedMilestones;
 
     const listing = continuidadV19ListarRecursos_(ctx, 'OFF-1');
-    assert(listing.length === 5 && listing[0].acceso_id === 'A-1' && listing[1].acceso_id === 'A-2', 'la lectura conserva cuentas separadas aunque compartan sistema');
+    assert(listing.length === 6 && listing[0].acceso_id === 'A-1' && listing[1].acceso_id === 'A-2', 'la lectura conserva cuentas separadas aunque compartan sistema');
     assert(!JSON.stringify(listing).includes('no-se-expone') && state.tables.ContinuidadAccesos.length === 0, 'lectura no expone usuario del sistema ni crea registros');
 
     let disabled = '';
@@ -212,9 +216,14 @@ function pruebaContinuidadAccesosV19Pura() {
     state.flag = true;
 
     state.actor = 'it@example.test'; state.roles = ['IT'];
-    const ensured = continuidadV19AsegurarAcceso_('OFF-1', 'A-1', 'REVISION_SESIONES');
+    const ensured = continuidadV19AsegurarAcceso_('OFF-1', 'A-1', 'REVISION_SESIONES', 'REF-SEC-001: sesiones revocadas y acceso personal bloqueado');
     assert(ensured.cambios === 1 && state.tables.ContinuidadAccesos[0].estado_aseguramiento === 'ASEGURADO', 'aseguramiento explícito crea seguimiento con actor y fecha');
     assert(state.tables.Accesos[0].estado === 'HABILITADO', 'asegurar no modifica el estado compartido del onboarding');
+    const ledgerBeforeMissingEvidence = state.tables.ContinuidadAccesos.length;
+    let missingEvidence = '';
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-6', 'REVISION_SESIONES', ''); } catch (error) { missingEvidence = error.message; }
+    assert(missingEvidence.includes('evidencia') && state.tables.ContinuidadAccesos.length === ledgerBeforeMissingEvidence,
+      'no se registra el aseguramiento técnico sin evidencia');
 
     state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
     let invalidBatch = '';
@@ -247,7 +256,7 @@ function pruebaContinuidadAccesosV19Pura() {
     assert(!duplicateApproval && state.tables.ContinuidadAccesos[0].estado_continuidad === 'EN_CONTINUIDAD', 'reintento de aprobación idéntica es idempotente');
 
     state.actor = 'it@example.test'; state.roles = ['IT'];
-    continuidadV19AsegurarAcceso_('OFF-1', 'A-2', 'CAMBIO_CREDENCIALES');
+    continuidadV19AsegurarAcceso_('OFF-1', 'A-2', 'CAMBIO_CREDENCIALES', 'REF-SEC-002: credenciales rotadas');
     assert(state.tables.ContinuidadAccesos[1].estado_continuidad === 'EN_CONTINUIDAD' && state.tables.ContinuidadAccesos[1].estado_aseguramiento === 'ASEGURADO', 'asegurar después de aprobar habilita seguimiento bajo custodia');
     const beforeIdempotent = state.tables.Auditoria.length;
     state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
@@ -264,13 +273,69 @@ function pruebaContinuidadAccesosV19Pura() {
     state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
     continuidadV19CambiarCustodio_('OFF-1', 'A-1', 'rrhh@example.test', 'Cambio de responsable');
     assert(state.tables.ContinuidadAccesos[0].custodio_email === 'it@example.test' && state.tables.ContinuidadAccesos[0].custodio_propuesto_email === 'rrhh@example.test', 'el custodio actual se mantiene hasta autorizar el cambio');
+    assert(continuidadV19CambiarCustodio_('OFF-1', 'A-1', 'rrhh@example.test', 'Cambio de responsable').cambios === 0, 'reintentar la misma propuesta no duplica auditoría');
+    let executeBeforeApproval = '';
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    try { continuidadV19EjecutarCambioCustodio_('OFF-1', 'A-1', 'REF-CUST-001: cambio aplicado'); } catch (error) { executeBeforeApproval = error.message; }
+    assert(executeBeforeApproval.includes('no tiene una autorización empresarial válida') && state.tables.ContinuidadAccesos[0].custodio_email === 'it@example.test', 'IT no puede ejecutar antes de la aprobación');
+    state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
     continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-1', decision: 'AUTORIZAR' }]);
-    assert(state.tables.ContinuidadAccesos[0].custodio_email === 'rrhh@example.test' && !state.tables.ContinuidadAccesos[0].custodio_propuesto_email, 'el cambio autorizado de custodio se aplica individualmente');
+    assert(state.tables.ContinuidadAccesos[0].custodio_email === 'it@example.test' && state.tables.ContinuidadAccesos[0].custodio_propuesto_email === 'rrhh@example.test' && state.tables.ContinuidadAccesos[0].estado_autorizacion === 'AUTORIZADA', 'la aprobación conserva la propuesta y no ejecuta el cambio de custodio');
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    continuidadV19EjecutarCambioCustodio_('OFF-1', 'A-1', 'REF-CUST-001: custodio actualizado en repositorio empresarial');
+    assert(state.tables.ContinuidadAccesos[0].custodio_email === 'rrhh@example.test' && !state.tables.ContinuidadAccesos[0].custodio_propuesto_email, 'IT aplica el cambio aprobado y deja evidencia en auditoría');
+    assert(state.tables.Auditoria.some(row => row.accion === 'EJECUTAR_CAMBIO_CUSTODIO_CONTINUIDAD' && row.motivo.includes('REF-CUST-001')),
+      'la evidencia técnica se conserva en el evento de auditoría');
+    state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
     continuidadV19Liberar_('OFF-1', 'A-1', 'DESACTIVACION_EXTERNA', 'Cuenta ya no requerida');
     assert(state.tables.ContinuidadAccesos[0].estado_continuidad === 'EN_CONTINUIDAD' && !state.tables.ContinuidadAccesos[0].destino_final, 'destino con autorización pendiente no finge liberación');
+    let releaseBeforeApproval = '';
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    try { continuidadV19EjecutarLiberacion_('OFF-1', 'A-1', 'REF-LIB-001: solicitado al proveedor'); } catch (error) { releaseBeforeApproval = error.message; }
+    assert(releaseBeforeApproval.includes('no tiene una autorización empresarial válida') && state.tables.ContinuidadAccesos[0].estado_continuidad === 'EN_CONTINUIDAD', 'IT no puede liberar antes de aprobación');
+    state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
     continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-1', decision: 'AUTORIZAR' }]);
-    assert(state.tables.ContinuidadAccesos[0].estado_continuidad === 'LIBERADA' && state.tables.ContinuidadAccesos[0].destino_final_estado === 'PENDIENTE_RESOLUCION', 'liberación conserva el destino técnico como pendiente, sin ejecutar la desactivación');
+    assert(state.tables.ContinuidadAccesos[0].estado_continuidad === 'EN_CONTINUIDAD' && state.tables.ContinuidadAccesos[0].destino_final_propuesto === 'DESACTIVACION_EXTERNA' && state.tables.ContinuidadAccesos[0].estado_autorizacion === 'AUTORIZADA', 'la aprobación de liberación no cambia el estado de continuidad ni afirma una baja técnica');
+    state.actor = 'it@example.test'; state.roles = ['IT'];
+    continuidadV19EjecutarLiberacion_('OFF-1', 'A-1', 'REF-LIB-001: solicitud técnica enviada al proveedor, pendiente de confirmación');
+    assert(state.tables.ContinuidadAccesos[0].estado_continuidad === 'LIBERADA' && state.tables.ContinuidadAccesos[0].destino_final_estado === 'PENDIENTE_RESOLUCION', 'IT registra ejecución y evidencia; la baja externa continúa pendiente de confirmación');
+    assert(state.tables.Auditoria.some(row => row.accion === 'EJECUTAR_LIBERACION_CONTINUIDAD' && row.motivo.includes('pendiente de confirmación')),
+      'la liberación conserva evidencia y no afirma que el proveedor desactivó la cuenta');
+    state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
     assert(continuidadV19Liberar_('OFF-1', 'A-1', 'DESACTIVACION_EXTERNA', 'Cuenta ya no requerida').cambios === 0, 'reintentar liberación no crea cambios');
+
+    // Nominative approval uses the verified movement snapshot, not the generic GERENCIA role.
+    state.tables.Movimientos[0].jefe_inmediato_usuario_id_snapshot = 'U-MANAGER';
+    state.tables.Movimientos[0].jefatura_autorizador_actual_usuario_id = 'U-MANAGER';
+    state.tables.Movimientos[0].jefatura_verificacion_estado = 'VERIFICADA';
+    state.tables.Personas[0].jefe_inmediato_usuario_id = 'U-MANAGER';
+    const continuityRule = state.tables.ReglasHitos.find(row => row.condicion_codigo === 'CONTINUIDAD_SOLICITADA');
+    const oldApproverRole = continuityRule.rol_aprobador;
+    continuityRule.rol_aprobador = 'JEFE_INMEDIATO';
+    state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
+    const beforeNominativeRequest = state.tables.ContinuidadAccesos.length;
+    state.tables.Movimientos[0].jefatura_verificacion_estado = 'PENDIENTE_VINCULACION';
+    let unverifiedManager = '';
+    try { continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-6', custodio_email: 'it@example.test', justificacion: 'Continuidad de prueba', proxima_revision: '2026-11-15' }]); }
+    catch (error) { unverifiedManager = error.message; }
+    assert(unverifiedManager.includes('no tiene una jefatura nominativa verificada') && state.tables.ContinuidadAccesos.length === beforeNominativeRequest,
+      'la solicitud con jefe inmediato queda bloqueada si el snapshot no está verificado');
+    state.tables.Movimientos[0].jefatura_verificacion_estado = 'VERIFICADA';
+    continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-6', custodio_email: 'it@example.test', justificacion: 'Continuidad de prueba', proxima_revision: '2026-11-15' }]);
+    state.actor = 'other-manager@example.test'; state.roles = ['GERENCIA'];
+    let wrongManager = '';
+    try { continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-6', decision: 'AUTORIZAR' }]); } catch (error) { wrongManager = error.message; }
+    assert(wrongManager.includes('únicamente al jefe inmediato') && state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-6').estado_autorizacion === 'PENDIENTE',
+      'otro gerente no puede autorizar por pertenecer a GERENCIA');
+    state.actor = 'manager@example.test'; state.roles = ['GERENCIA'];
+    continuidadV19AutorizarLote_('OFF-1', [{ acceso_id: 'A-6', decision: 'AUTORIZAR' }]);
+    assert(state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-6').decidida_por === 'manager@example.test',
+      'la identidad nominativa del snapshot puede aprobar con permisos vigentes');
+    continuityRule.rol_aprobador = oldApproverRole;
+    delete state.tables.Movimientos[0].jefe_inmediato_usuario_id_snapshot;
+    delete state.tables.Movimientos[0].jefatura_autorizador_actual_usuario_id;
+    delete state.tables.Movimientos[0].jefatura_verificacion_estado;
+    state.tables.Personas[0].jefe_inmediato_usuario_id = '';
 
     state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
     let invalidCustodian = '';
@@ -299,7 +364,7 @@ function pruebaContinuidadAccesosV19Pura() {
     const withoutApproval = continuidadV19SolicitarLote_('OFF-1', [{ acceso_id: 'A-4', custodio_email: 'it@example.test', justificacion: 'Continuidad sin aprobación requerida', proxima_revision: '2026-11-15' }]);
     assert(withoutApproval.cambios === 1 && state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-4').estado_autorizacion === 'NO_REQUERIDA' && state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-4').estado_continuidad === 'SOLICITADA', 'configuración puede declarar que no se requiere aprobación, pero la solicitud sigue pendiente de aseguramiento');
     state.actor = 'it@example.test'; state.roles = ['IT'];
-    continuidadV19AsegurarAcceso_('OFF-1', 'A-4', 'REVISION_SESIONES');
+    continuidadV19AsegurarAcceso_('OFF-1', 'A-4', 'REVISION_SESIONES', 'REF-SEC-004: sesiones verificadas');
     assert(state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-4').estado_continuidad === 'EN_CONTINUIDAD', 'sin aprobación requerida, la continuidad se activa solo tras asegurar el acceso personal');
     state.tables.ReglasHitos[0].aprobacion_requerida = true;
     state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
@@ -309,12 +374,12 @@ function pruebaContinuidadAccesosV19Pura() {
     assert(state.tables.ContinuidadAccesos.find(row => row.acceso_id === 'A-5').estado_continuidad === 'RECHAZADA', 'rechazo de una solicitud individual queda auditado y no activa continuidad');
     let foreignAccess = '';
     state.actor = 'it@example.test'; state.roles = ['IT'];
-    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-FOREIGN', 'REVISION_SESIONES'); } catch (error) { foreignAccess = error.message; }
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-FOREIGN', 'REVISION_SESIONES', 'REF-SEC-X: prueba'); } catch (error) { foreignAccess = error.message; }
     assert(foreignAccess.includes('no pertenece') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-FOREIGN'), 'acceso de otra persona se rechaza');
 
     state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
     let unauthorized = '';
-    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { unauthorized = error.message; }
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES', 'REF-SEC-X: prueba'); } catch (error) { unauthorized = error.message; }
     assert(unauthorized.includes('permisos') && !state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-3'), 'rol sin responsabilidad de aseguramiento no puede mutar');
     state.actor = 'outsider@example.test'; state.roles = ['IT'];
     let outOfScope = '';
@@ -324,7 +389,7 @@ function pruebaContinuidadAccesosV19Pura() {
 
     state.auditFailOnce = true;
     let auditFailure = '';
-    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { auditFailure = error.message; }
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES', 'REF-SEC-003: sesiones revocadas'); } catch (error) { auditFailure = error.message; }
     assert(auditFailure.includes('auditoría requiere recuperación') && state.tables.ContinuidadAccesos.some(row => row.acceso_id === 'A-3' && row.estado_aseguramiento === 'ASEGURADO'), 'escritura parcial deja marcador recuperable y reporta claramente');
     const auditCountBeforeUnauthorizedRecovery = state.tables.Auditoria.length;
     state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
@@ -333,22 +398,22 @@ function pruebaContinuidadAccesosV19Pura() {
     assert(unauthorizedRecovery.includes('autorización') && state.tables.Auditoria.length === auditCountBeforeUnauthorizedRecovery,
       'un aprobador no autorizado no dispara la recuperación de auditoría como efecto lateral');
     state.actor = 'it@example.test'; state.roles = ['IT'];
-    continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES');
+    continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES', 'REF-SEC-003: sesiones revocadas');
     assert(state.tables.Auditoria.some(row => row.evento_id === state.tables.ContinuidadAccesos.find(item => item.acceso_id === 'A-3').ultima_auditoria_id), 'reintento recupera la auditoría sin duplicar la continuidad');
 
     let wrongType = '';
     state.tables.Movimientos[0].tipo = 'ONBOARDING';
-    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { wrongType = error.message; }
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES', 'REF-SEC-X: prueba'); } catch (error) { wrongType = error.message; }
     assert(wrongType.includes('solo corresponde a un offboarding'), 'movimiento de onboarding se rechaza');
     state.tables.Movimientos[0].tipo = 'OFFBOARDING';
     state.tables.Movimientos[0].estado = 'COMPLETADO';
     let terminal = '';
-    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { terminal = error.message; }
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES', 'REF-SEC-X: prueba'); } catch (error) { terminal = error.message; }
     assert(terminal.includes('movimiento cerrado'), 'movimiento terminal rechaza mutaciones');
     state.tables.Movimientos[0].estado = 'EN_BAJA';
     state.lock = false;
     let lockError = '';
-    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES'); } catch (error) { lockError = error.message; }
+    try { continuidadV19AsegurarAcceso_('OFF-1', 'A-3', 'REVISION_SESIONES', 'REF-SEC-X: prueba'); } catch (error) { lockError = error.message; }
     assert(lockError.includes('procesando otra operación'), 'el servicio protege concurrencia con ScriptLock');
     state.lock = true;
 

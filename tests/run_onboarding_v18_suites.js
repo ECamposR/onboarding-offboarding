@@ -39,6 +39,10 @@ function verificarInicializacionGlobalAppsScript() {
       phase2FAuthorizationApplyLoaded: typeof aplicarAutorizacionJefeContinuidadFase2FV19 === 'function',
       phase2GCompactSummaryLoaded: typeof resumenResponsabilidadesTicketFase2GV19 === 'function',
       phase2GAdminApplyLoaded: typeof aplicarResponsabilidadesTicketFase2GV19 === 'function',
+      phase2HContinuitySummaryLoaded: typeof resumenConfiguracionContinuidadFase2HV19 === 'function',
+      phase2HContinuityApplyLoaded: typeof aplicarConfiguracionContinuidadFase2HV19 === 'function',
+      continuityCustodianExecutionLoaded: typeof continuidadV19EjecutarCambioCustodio_ === 'function',
+      continuityReleaseExecutionLoaded: typeof continuidadV19EjecutarLiberacion_ === 'function',
       jefaturaDiagnosticLoaded: typeof diagnosticarJefaturasV19 === 'function',
       jefaturaServiceLoaded: typeof jefaturaV19ConfirmarReasignacion_ === 'function',
       jefaturaAdminApiLoaded: typeof apiWebJefaturasAdministracionV19 === 'function',
@@ -48,7 +52,8 @@ function verificarInicializacionGlobalAppsScript() {
     if (JSON.stringify(contract.destinations) !== JSON.stringify(contract.continuityDestinations) ||
         contract.destinations.length !== 4 || !contract.serviceLoaded || !contract.diagnosticLoaded || !contract.providerServiceLoaded || !contract.providerDiagnosticLoaded ||
         !contract.phase2PreviewLoaded || !contract.phase2ApplyLoaded || !contract.phase2FAuthorizationPreviewLoaded || !contract.phase2FCompactSummaryLoaded || !contract.phase2FAuthorizationApplyLoaded ||
-        !contract.phase2GCompactSummaryLoaded || !contract.phase2GAdminApplyLoaded || !contract.jefaturaDiagnosticLoaded ||
+        !contract.phase2GCompactSummaryLoaded || !contract.phase2GAdminApplyLoaded || !contract.phase2HContinuitySummaryLoaded ||
+        !contract.phase2HContinuityApplyLoaded || !contract.continuityCustodianExecutionLoaded || !contract.continuityReleaseExecutionLoaded || !contract.jefaturaDiagnosticLoaded ||
         !contract.jefaturaServiceLoaded || !contract.jefaturaAdminApiLoaded || !contract.jefaturaLinkServiceLoaded || !contract.jefaturaIdentityCatalogLoaded) {
       throw new Error('Apps Script global initialization produced an incomplete continuity and manager identity contract.');
     }
@@ -119,6 +124,8 @@ const files = [
   'PruebasCancelacionV19.js',
   'PruebasProcedimientosV19.js',
   'PruebasContinuidadAccesosV19.js',
+  'ConfiguracionContinuidadFase2HV19.js',
+  'PruebasConfiguracionContinuidadFase2HV19.js',
   'PruebasJefaturasV19.js',
   'BajasProveedorV19.js',
   'PruebasBajasProveedorV19.js',
@@ -156,6 +163,7 @@ const suites = [
   'pruebaDetalleTerminalHistorialV19Pura',
   'pruebaProcedimientosV19Pura',
   'pruebaContinuidadAccesosV19Pura',
+  'pruebaConfiguracionContinuidadFase2HV19Pura',
   'pruebaJefaturasV19Pura',
   'pruebaBajasProveedorV19Pura',
   'pruebaConfiguracionFase2CV19Pura',

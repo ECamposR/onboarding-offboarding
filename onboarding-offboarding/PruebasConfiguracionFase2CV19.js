@@ -42,9 +42,9 @@ function pruebaConfiguracionFase2CV19Pura() {
       'la propuesta limita exactamente los cinco sistemas y no crea alcances heredables');
     assert(preview.cambios_reglas_hito === 0 && preview.jefe_inmediato.estado === 'BLOQUEADO' && state.writes === 0,
       'no propone autorizaciones nominativas sin relación autoritativa y no escribe');
-    assert(preview.reglas_responsables_existentes === 66 && preview.responsabilidades_continuidad_pendientes === 35 &&
+    assert(preview.reglas_responsables_existentes === 66 && preview.responsabilidades_continuidad_pendientes === 49 &&
       preview.responsabilidades_ticket_pendientes === 42 && preview.acciones_ticket_pendientes.length === 6,
-      'inventario detecta que las operaciones de ticket usan seis acciones nuevas aún no configuradas y no reutilizan silenciosamente la matriz anterior');
+      'inventario refleja las 49 responsabilidades de continuidad aún no instaladas y detecta que seis acciones del ticket requieren configuración explícita');
     assert(state.tables.ReglasResponsables.length === 66 && JSON.stringify(state.tables.ReglasResponsables) === beforeLegacy,
       'preview conserva las 66 responsabilidades actuales');
     let futureResolution = '';

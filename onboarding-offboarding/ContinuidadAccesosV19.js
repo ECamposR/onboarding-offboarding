@@ -402,7 +402,7 @@ function continuidadV19Guardar_(ctx, profile, now, changes) {
     if (previous && JSON.stringify(before) === JSON.stringify(after)) return;
     const auditId = dbNuevoId_();
     const actionCode = change.action;
-    const reason = String(change.auditReason || '').slice(0, 300);
+    const reason = String(change.auditReason || '').slice(0, 500);
     next.actualizado_por = profile.email;
     next.actualizado_at = now;
     next.ultima_accion = actionCode;
@@ -463,20 +463,28 @@ function continuidadV19EstadoResultante_(row) {
   return row.estado_aseguramiento === 'ASEGURADO' && authorizationReady ? 'EN_CONTINUIDAD' : 'SOLICITADA';
 }
 
-function continuidadV19AsegurarAcceso_(movementId, accessId, actuation) {
+function continuidadV19ValidarEvidenciaTecnica_(value, label) {
+  const evidence = String(value || '').trim();
+  if (!evidence || evidence.length > 500) throw new Error(label + ' requiere una referencia o descripción de evidencia de hasta 500 caracteres. No incluyas contraseñas, tokens ni secretos.');
+  return evidence;
+}
+
+function continuidadV19AsegurarAcceso_(movementId, accessId, actuation, evidence) {
   return continuidadV19EjecutarMutacion_(movementId, 'ASEGURAR_ACCESO_PERSONAL', (ctx, movement, profile, now) => {
     const value = String(actuation || '').trim().toUpperCase();
     if (!PROCEDIMIENTOS_V19_ACTUACIONES_SEGURIDAD_.includes(value)) throw new Error('La actuación de seguridad indicada no está admitida.');
+    const evidenceText = continuidadV19ValidarEvidenciaTecnica_(evidence, 'Asegurar el acceso personal');
     const tracked = continuidadV19Filas_(ctx, movement.movimiento_id);
     const item = continuidadV19ObtenerOBase_(ctx, movement, accessId, profile, now, tracked);
-    if (item.record && item.record.data.estado_aseguramiento === 'ASEGURADO' && item.record.data.actuacion_seguridad === value) {
+    if (item.record && item.record.data.estado_aseguramiento === 'ASEGURADO' && item.record.data.actuacion_seguridad === value &&
+        item.record.data.ultima_auditoria_motivo === evidenceText) {
       continuidadV19RecuperarAuditoriasPendientes_(ctx);
       return { cambios: 0 };
     }
     const next = Object.assign({}, item.base, { estado_aseguramiento: 'ASEGURADO', actuacion_seguridad: value, asegurado_por: profile.email, asegurado_at: now });
     next.estado_continuidad = continuidadV19EstadoResultante_(next);
     continuidadV19RecuperarAuditoriasPendientes_(ctx);
-    return continuidadV19Guardar_(ctx, profile, now, [{ record: item.record, base: item.base, next, action: 'ASEGURAR_ACCESO_PERSONAL' }]);
+    return continuidadV19Guardar_(ctx, profile, now, [{ record: item.record, base: item.base, next, action: 'ASEGURAR_ACCESO_PERSONAL', auditReason: evidenceText }]);
   });
 }
 
@@ -559,16 +567,11 @@ function continuidadV19AutorizarLote_(movementId, decisions) {
         next.proxima_revision_propuesta = '';
       } else if (current.solicitud_tipo === 'CAMBIO_CUSTODIO') {
         if (!current.custodio_propuesto_email) throw new Error('Falta el custodio propuesto.');
-        next.custodio_email = current.custodio_propuesto_email;
-        next.custodio_propuesto_email = '';
+        // Approval is a business decision only. IT applies the proposed change
+        // through continuidadV19EjecutarCambioCustodio_ after this ledger write.
       } else if (current.solicitud_tipo === 'LIBERACION') {
         if (!current.destino_final_propuesto) throw new Error('Falta el destino final propuesto.');
-        next.estado_continuidad = 'LIBERADA';
-        next.destino_final = current.destino_final_propuesto;
-        next.destino_final_propuesto = '';
-        next.destino_final_estado = 'PENDIENTE_RESOLUCION';
-        next.liberada_por = profile.email;
-        next.liberada_at = now;
+        // Approval does not release the account or claim an external change.
       } else throw new Error('Tipo de solicitud de continuidad desconocido.');
       return { record, base: current, next, action: decision === 'AUTORIZAR' ? 'AUTORIZAR_CONTINUIDAD_ACCESO' : 'RECHAZAR_CONTINUIDAD_ACCESO', auditReason: reason };
     });
@@ -584,6 +587,10 @@ function continuidadV19Revisar_(movementId, accessId, decision) {
     if (!record || record.data.estado_continuidad !== 'EN_CONTINUIDAD') throw new Error('La cuenta no está actualmente bajo continuidad.');
     const nextDate = continuidadV19Fecha_(decision && decision.proxima_revision, ctxPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movement.operacion_id));
     if (nextDate.key < calendarioV19HoyOperacion_(ctx, movement.operacion_id, now)) throw new Error('La próxima revisión no puede estar en el pasado.');
+    if (record.data.solicitud_tipo === 'RENOVACION' && record.data.estado_autorizacion === 'PENDIENTE') {
+      if (calendarioV19FechaClave_(record.data.proxima_revision_propuesta, 'UTC') === nextDate.key) return { cambios: 0 };
+      throw new Error('Ya existe una renovación pendiente de decisión; resuélvala antes de solicitar otra.');
+    }
     const rule = continuidadV19ResolverHito_(ctx, movement, 'CONTINUIDAD_SOLICITADA', record.data.sistema_id);
     const expectedApprover = continuidadV19AprobadorEsperado_(ctx, movement, rule);
     const current = record.data;
@@ -608,13 +615,20 @@ function continuidadV19CambiarCustodio_(movementId, accessId, newCustodianEmail,
     }
     const reason = String(justification || '').trim();
     if (!reason || reason.length > 1000) throw new Error('El cambio de custodio requiere una justificación.');
+    if (record.data.solicitud_tipo === 'CAMBIO_CUSTODIO' && record.data.custodio_propuesto_email &&
+        ['PENDIENTE', 'AUTORIZADA', 'NO_REQUERIDA'].includes(record.data.estado_autorizacion)) {
+      if (email === record.data.custodio_propuesto_email && reason === record.data.justificacion) return { cambios: 0 };
+      throw new Error('Ya existe un cambio de custodio pendiente de aprobación o ejecución técnica; resuélvalo antes de iniciar otro.');
+    }
     const rule = continuidadV19ResolverHito_(ctx, movement, 'CAMBIO_CUSTODIO_SOLICITADO', record.data.sistema_id);
     const expectedApprover = continuidadV19AprobadorEsperado_(ctx, movement, rule);
     const next = Object.assign({}, record.data, { solicitud_tipo: 'CAMBIO_CUSTODIO', custodio_propuesto_email: email, autorizacion_requerida: rule.approvalRequired,
       aprobador_esperado_usuario_id: expectedApprover.usuarioId, aprobador_esperado_email: expectedApprover.email,
       regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
-      rol_aprobador: rule.role, estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA', decidida_por: '', decidida_at: '', motivo_decision: '' });
-    if (!rule.approvalRequired) { next.custodio_email = email; next.custodio_propuesto_email = ''; }
+      rol_aprobador: rule.role, estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA',
+      justificacion: reason, decidida_por: '', decidida_at: '', motivo_decision: '' });
+    // Even when approval is explicitly not required, the effective custodian
+    // changes only after an authorized IT execution.
     continuidadV19RecuperarAuditoriasPendientes_(ctx);
     return continuidadV19Guardar_(ctx, profile, now, [{ record, base: record.data, next, action: 'CAMBIAR_CUSTODIO_CONTINUIDAD', auditReason: reason }]);
   });
@@ -629,17 +643,66 @@ function continuidadV19Liberar_(movementId, accessId, destination, justification
     if (!record || record.data.estado_continuidad !== 'EN_CONTINUIDAD') throw new Error('Solo se puede liberar una cuenta actualmente conservada.');
     const reason = String(justification || '').trim();
     if (!reason || reason.length > 1000) throw new Error('Liberar la continuidad requiere una justificación.');
+    if (record.data.solicitud_tipo === 'LIBERACION' && record.data.destino_final_propuesto &&
+        ['PENDIENTE', 'AUTORIZADA', 'NO_REQUERIDA'].includes(record.data.estado_autorizacion)) {
+      if (dest === record.data.destino_final_propuesto && reason === record.data.justificacion) return { cambios: 0 };
+      throw new Error('Ya existe una liberación pendiente de aprobación o ejecución técnica; resuélvala antes de iniciar otra.');
+    }
     const rule = continuidadV19ResolverHito_(ctx, movement, 'LIBERACION_CONTINUIDAD_SOLICITADA', record.data.sistema_id);
     const expectedApprover = continuidadV19AprobadorEsperado_(ctx, movement, rule);
     const next = Object.assign({}, record.data, { solicitud_tipo: 'LIBERACION', destino_final_propuesto: dest, autorizacion_requerida: rule.approvalRequired,
       aprobador_esperado_usuario_id: expectedApprover.usuarioId, aprobador_esperado_email: expectedApprover.email,
       regla_hito_id: rule.ruleId, alcance_regla_tipo: rule.scope, alcance_regla_id: rule.scopeId,
-      rol_aprobador: rule.role, estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA', decidida_por: '', decidida_at: '', motivo_decision: '' });
-    if (!rule.approvalRequired) {
-      next.estado_continuidad = 'LIBERADA'; next.destino_final = dest; next.destino_final_propuesto = '';
-      next.destino_final_estado = 'PENDIENTE_RESOLUCION'; next.liberada_por = profile.email; next.liberada_at = now;
-    }
+      rol_aprobador: rule.role, estado_autorizacion: rule.approvalRequired ? 'PENDIENTE' : 'NO_REQUERIDA',
+      justificacion: reason, decidida_por: '', decidida_at: '', motivo_decision: '' });
+    // Authorization and technical release are separate transitions.
     continuidadV19RecuperarAuditoriasPendientes_(ctx);
     return continuidadV19Guardar_(ctx, profile, now, [{ record, base: record.data, next, action: 'LIBERAR_CONTINUIDAD_ACCESO', auditReason: reason }]);
+  });
+}
+
+function continuidadV19EjecutarCambioCustodio_(movementId, accessId, evidence) {
+  return continuidadV19EjecutarMutacion_(movementId, 'EJECUTAR_CAMBIO_CUSTODIO_CONTINUIDAD', (ctx, movement, profile, now) => {
+    const record = continuidadV19Filas_(ctx, movement.movimiento_id).get(String(accessId));
+    if (!record) throw new Error('No existe el seguimiento de continuidad para esta cuenta.');
+    continuidadV19RecuperarAuditoriasPendientes_(ctx);
+    const current = record.data;
+    if (current.ultima_accion === 'EJECUTAR_CAMBIO_CUSTODIO_CONTINUIDAD' && !current.custodio_propuesto_email) return { cambios: 0 };
+    if (current.solicitud_tipo !== 'CAMBIO_CUSTODIO' || !current.custodio_propuesto_email) {
+      throw new Error('No hay un cambio de custodio pendiente de ejecución técnica.');
+    }
+    if (current.estado_continuidad !== 'EN_CONTINUIDAD' || !['AUTORIZADA', 'NO_REQUERIDA'].includes(current.estado_autorizacion)) {
+      throw new Error('El cambio de custodio no tiene una autorización empresarial válida para ejecución.');
+    }
+    if (current.estado_autorizacion === 'AUTORIZADA' && (!current.decidida_por || !current.decidida_at)) {
+      throw new Error('La autorización no conserva identidad y fecha verificables.');
+    }
+    const evidenceText = continuidadV19ValidarEvidenciaTecnica_(evidence, 'Ejecutar el cambio de custodio');
+    const next = Object.assign({}, current, { custodio_email: current.custodio_propuesto_email, custodio_propuesto_email: '' });
+    return continuidadV19Guardar_(ctx, profile, now, [{ record, base: current, next, action: 'EJECUTAR_CAMBIO_CUSTODIO_CONTINUIDAD', auditReason: evidenceText }]);
+  });
+}
+
+function continuidadV19EjecutarLiberacion_(movementId, accessId, evidence) {
+  return continuidadV19EjecutarMutacion_(movementId, 'EJECUTAR_LIBERACION_CONTINUIDAD', (ctx, movement, profile, now) => {
+    const record = continuidadV19Filas_(ctx, movement.movimiento_id).get(String(accessId));
+    if (!record) throw new Error('No existe el seguimiento de continuidad para esta cuenta.');
+    continuidadV19RecuperarAuditoriasPendientes_(ctx);
+    const current = record.data;
+    if (current.ultima_accion === 'EJECUTAR_LIBERACION_CONTINUIDAD' && current.estado_continuidad === 'LIBERADA' && current.destino_final) return { cambios: 0 };
+    if (current.solicitud_tipo !== 'LIBERACION' || !current.destino_final_propuesto) {
+      throw new Error('No hay una liberación pendiente de ejecución técnica.');
+    }
+    if (current.estado_continuidad !== 'EN_CONTINUIDAD' || !['AUTORIZADA', 'NO_REQUERIDA'].includes(current.estado_autorizacion)) {
+      throw new Error('La liberación no tiene una autorización empresarial válida para ejecución.');
+    }
+    if (current.estado_autorizacion === 'AUTORIZADA' && (!current.decidida_por || !current.decidida_at)) {
+      throw new Error('La autorización no conserva identidad y fecha verificables.');
+    }
+    const evidenceText = continuidadV19ValidarEvidenciaTecnica_(evidence, 'Ejecutar la liberación');
+    const destination = current.destino_final_propuesto;
+    const next = Object.assign({}, current, { estado_continuidad: 'LIBERADA', destino_final: destination,
+      destino_final_propuesto: '', destino_final_estado: 'PENDIENTE_RESOLUCION', liberada_por: profile.email, liberada_at: now });
+    return continuidadV19Guardar_(ctx, profile, now, [{ record, base: current, next, action: 'EJECUTAR_LIBERACION_CONTINUIDAD', auditReason: evidenceText }]);
   });
 }
