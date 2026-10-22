@@ -246,8 +246,10 @@ function configF2HValidacionAccionResumen_(ctx) {
     try { allowInvalid = rule.getAllowInvalid() === true; } catch (_) {}
     if (type !== 'VALUE_IN_LIST' || allowInvalid || values.length !== allowed.length || allowed.some(value => !values.includes(value))) invalid++;
   });
+  const admitted = Array.from(observed).sort();
   return { correcta: invalid === 0 && withValidation === rows, filas_inspeccionadas: rows, filas_con_validacion: withValidation,
-    codigos_presentes: allowed.filter(value => observed.has(value)), codigos_faltantes: allowed.filter(value => !observed.has(value)), criterio: invalid ? 'INCOMPATIBLE' : 'VALUE_IN_LIST',
+    codigos_presentes: allowed.filter(value => observed.has(value)), codigos_actualmente_admitidos: admitted,
+    codigos_faltantes: allowed.filter(value => !observed.has(value)), criterio: invalid ? 'INCOMPATIBLE' : 'VALUE_IN_LIST',
     filas_incompatibles: invalid };
 }
 
@@ -502,12 +504,40 @@ function configF2HValidarPreflightEscritura_(ctx, plan) {
 function previsualizarReparacionValidacionContinuidadFase2HV19() {
   authExigirAdminGlobal_();
   const ctx = ctxCrearV18_();
-  configF2HValidarEsquemaYMotor_(ctx);
-  return { solo_lectura: true, esquema: DB_VERSION, motor_activo: false,
-    rango_objetivo: 'ReglasResponsables!B2:B' + ctxHojaV18_(ctx, 'ReglasResponsables').getMaxRows(),
-    acciones_requeridas: PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.length,
-    validacion_actual: configF2HValidacionAccionResumen_(ctx), contenidos_modificados: 0,
-    apta_para_reparar: true };
+  const errors = [], warnings = [];
+  const configRows = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => String(row.clave || '') === 'VERSION_DB');
+  const version = configRows.length === 1 ? String(configRows[0].valor || '').trim() : '';
+  if (configRows.length !== 1 || version !== DB_VERSION) errors.push('Se requiere exactamente VERSION_DB=' + DB_VERSION + '.');
+  const headersCorrect = JSON.stringify(ctxCabecerasV18_(ctx, 'ReglasResponsables')) === JSON.stringify(DB.ReglasResponsables);
+  if (!headersCorrect) errors.push('Encabezados de ReglasResponsables incorrectos.');
+  let motorActivo = null;
+  try { motorActivo = procedimientosV19FlagActivo_(ctx); }
+  catch (error) { errors.push('No se pudo verificar PROCEDIMIENTOS_V19_ACTIVO: ' + error.message); }
+  if (motorActivo === true) errors.push('PROCEDIMIENTOS_V19_ACTIVO debe permanecer en NO.');
+  if (motorActivo === false) warnings.push('El motor V1.9 está desactivado.');
+
+  const sheet = ctxHojaV18_(ctx, 'ReglasResponsables');
+  const validation = configF2HValidacionAccionResumen_(ctx);
+  const rowsAffected = Math.max(0, sheet.getMaxRows() - 1);
+  if (rowsAffected < 1) errors.push('No hay filas físicas disponibles para la validación.');
+  if (validation.mensaje) errors.push(validation.mensaje);
+  const allowed = PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.slice();
+  const currentCodes = validation.codigos_actualmente_admitidos || [];
+  const unknownCodes = currentCodes.filter(code => !allowed.includes(code));
+  if (unknownCodes.length) errors.push('La validación contiene códigos no catalogados que requieren revisión: ' + unknownCodes.join(', '));
+  const changes = validation.correcta ? [] : [{ rango: 'ReglasResponsables!B2:B' + sheet.getMaxRows(),
+    criterio: 'VALUE_IN_LIST', codigos: allowed, permitir_valores_invalidos: false }];
+  if (!validation.correcta && !validation.mensaje) warnings.push('La validación física está incompleta o desactualizada y requiere reparación.');
+  if (validation.filas_incompatibles) warnings.push('La cantidad de filas incompatibles con la validación propuesta es ' + validation.filas_incompatibles + '.');
+  const result = { solo_lectura: true, apta_para_reparar: errors.length === 0, esquema_instalado: version,
+    esquema_requerido: DB_VERSION, motor_activo: motorActivo, rango_objetivo: 'ReglasResponsables!B2:B' + sheet.getMaxRows(),
+    filas_inspeccionadas: rowsAffected, filas_afectadas: validation.filas_incompatibles || 0,
+    codigos_actualmente_admitidos: currentCodes, codigos_faltantes: validation.codigos_faltantes || allowed,
+    codigos_que_conservara: currentCodes.filter(code => allowed.includes(code)), codigos_adicionales_no_catalogados: unknownCodes,
+    codigos_que_admitira_despues: allowed, cambios_propuestos: changes, validacion_actual: validation, contenidos_modificados: 0,
+    auditoria_modificada: false, errores: errors, advertencias: warnings };
+  Logger.log(JSON.stringify(result));
+  return result;
 }
 
 /** Repara solo la validación de datos de ReglasResponsables!B2:B; no cambia valores ni formatos. */
@@ -539,10 +569,15 @@ function previsualizarRecuperacionContinuidadFase2HV19() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) throw new Error('No existe un Spreadsheet activo.');
   const report = configF2HForenseInterno_(ss, ctxCrearV18_());
-  return { solo_lectura: true, recuperacion_automatica_segura: report.recuperacion_automatica_segura,
+  const result = { solo_lectura: true, recuperacion_automatica_segura: report.recuperacion_automatica_segura,
     reglas_completas_reconocidas: report.reglas_fase2h_validas, reglas_pendientes: report.reglas_fase2h_pendientes,
     filas_sospechosas: report.filas_sospechosas, bloqueos: report.recuperacion_bloqueada_por,
     accion_recomendada: report.recuperacion_automatica_segura ? 'Puede reintentarse la aplicación idempotente bajo lock.' : 'No reparar automáticamente; revisar filas y auditoría antes de autorizar una corrección puntual.' };
+  Logger.log(JSON.stringify({ solo_lectura: result.solo_lectura, recuperacion_automatica_segura: result.recuperacion_automatica_segura,
+    reglas_completas_reconocidas: result.reglas_completas_reconocidas, reglas_pendientes: result.reglas_pendientes,
+    filas_sospechosas: result.filas_sospechosas.length, bloqueos: result.bloqueos.slice(0, 6),
+    bloqueos_omitidos: Math.max(0, result.bloqueos.length - 6), accion_recomendada: result.accion_recomendada }));
+  return result;
 }
 
 /**
@@ -575,13 +610,19 @@ function previsualizarLimpiezaResiduoContinuidadFase2HV19() {
   });
   const ambiguousSample = anomalies.filter(row => row.requiere_comparacion_con_respaldo).slice(0, 8)
     .map(row => row.fila + ' (' + row.candidatos_de_regla_por_campos_no_vacios.length + ' candidatas)');
-  return { solo_lectura: true, limpieza_automatica_segura: false, filas_anomalas: anomalies.slice(0, 12),
+  const result = { solo_lectura: true, limpieza_automatica_segura: false, filas_anomalas: anomalies.slice(0, 12),
     filas_anomalas_total: anomalies.length, filas_anomalas_omitidas: Math.max(0, anomalies.length - 12),
     intenciones_identifican_plan_no_filas: true,
     filas_ambiguas_muestra: ambiguousSample,
     motivo_bloqueo: 'El ledger registra las reglas previstas, pero no contiene números de fila ni prueba qué celdas alcanzó setValues antes del rechazo. Ninguna fila se atribuye solo por posición o por acción vacía.',
     comprobacion_manual_requerida: 'Comparar A:H y fórmulas de cada fila candidata contra una copia de seguridad anterior al intento, o contra un registro previo verificable de esa fila. Confirmar que estaba vacía y que ningún proceso/persona la editó después. Si no existe ese respaldo/evidencia, no limpiar automáticamente.',
     modificaciones: 0 };
+  Logger.log(JSON.stringify({ solo_lectura: result.solo_lectura, limpieza_automatica_segura: result.limpieza_automatica_segura,
+    filas_anomalas_total: result.filas_anomalas_total, filas_anomalas_omitidas: result.filas_anomalas_omitidas,
+    filas_muestra: result.filas_anomalas.slice(0, 8).map(row => row.fila), filas_ambiguas_muestra: result.filas_ambiguas_muestra,
+    intenciones_identifican_plan_no_filas: result.intenciones_identifican_plan_no_filas, motivo_bloqueo: result.motivo_bloqueo,
+    comprobacion_manual_requerida: result.comprobacion_manual_requerida, modificaciones: result.modificaciones }));
+  return result;
 }
 
 /** Recupera únicamente una aplicación auditada sin filas ambiguas; nunca borra ni completa una fila anómala. */
@@ -600,7 +641,13 @@ function resumenConfiguracionContinuidadFase2HV19() {
   authExigirAdminGlobal_();
   const plan = configContinuidadF2HPlanificar_(ctxCrearV18_());
   const { filas_responsabilidades_propuestas: _internalResponsibilityRows, filas_hitos_propuestas: _internalMilestoneRows, ...result } = plan;
-  Logger.log(JSON.stringify(result));
+  const logResult = Object.assign({}, result, {
+    matriz_efectiva_propuesta: result.matriz_efectiva_propuesta.map(row => ({ operacion_id: row.operacion_id,
+      acciones_resueltas: row.acciones_resueltas, todas_coinciden: row.todas_coinciden })),
+    autorizaciones_por_condicion: result.autorizaciones_por_condicion.map(row => ({ condicion: row.condicion,
+      resoluciones: row.resoluciones, correctas: row.correctas }))
+  });
+  Logger.log(JSON.stringify(logResult));
   return result;
 }
 

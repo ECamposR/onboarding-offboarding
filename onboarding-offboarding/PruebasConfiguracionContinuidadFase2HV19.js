@@ -126,9 +126,31 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
     assert(staleApplyError.includes('resumen detecta') && state.writes === writesBeforeBlockedApply,
       'el preflight rechaza la lista física antigua sin auditoría ni configuración parcial');
     const writesBeforeValidationPreview = state.writes;
+    const logsBeforeValidationPreview = state.logs.length;
+    const rulesBeforeValidationPreview = JSON.stringify(state.tables.ReglasResponsables);
+    const auditBeforeValidationPreview = JSON.stringify(state.tables.Auditoria);
     const validationPreview = previsualizarReparacionValidacionContinuidadFase2HV19();
-    assert(validationPreview.solo_lectura && !validationPreview.validacion_actual.correcta && state.writes === writesBeforeValidationPreview,
-      'previsualización de reparación detecta la lista vieja y no escribe');
+    assert(validationPreview.solo_lectura && validationPreview.apta_para_reparar && !validationPreview.motor_activo &&
+      !validationPreview.validacion_actual.correcta && validationPreview.codigos_actualmente_admitidos.length === oldActionList.length &&
+      validationPreview.codigos_faltantes.length === 2 && validationPreview.codigos_que_conservara.length === oldActionList.length &&
+      validationPreview.codigos_que_admitira_despues.length === PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.length &&
+      validationPreview.cambios_propuestos.length === 1 && validationPreview.filas_afectadas === 1099 &&
+      state.writes === writesBeforeValidationPreview && JSON.stringify(state.tables.ReglasResponsables) === rulesBeforeValidationPreview &&
+      JSON.stringify(state.tables.Auditoria) === auditBeforeValidationPreview && state.logs.length === logsBeforeValidationPreview + 1 &&
+      state.logs[logsBeforeValidationPreview].length < 8000 && JSON.parse(state.logs[logsBeforeValidationPreview]).solo_lectura,
+      'previsualización informa códigos y cambio propuesto en un JSON compacto sin modificar datos ni auditoría');
+    state.admin = false;
+    let previewPermissionError = '';
+    try { previsualizarReparacionValidacionContinuidadFase2HV19(); } catch (error) { previewPermissionError = error.message; }
+    state.admin = true;
+    assert(previewPermissionError.includes('ADMIN global') && state.writes === writesBeforeValidationPreview,
+      'la previsualización conserva el requisito ADMIN global');
+    state.flag = true;
+    const writesBeforeActiveFlagPreview = state.writes;
+    const activeFlagPreview = previsualizarReparacionValidacionContinuidadFase2HV19();
+    state.flag = false;
+    assert(!activeFlagPreview.apta_para_reparar && activeFlagPreview.motor_activo && activeFlagPreview.errores.some(message => message.includes('PROCEDIMIENTOS_V19_ACTIVO')) &&
+      state.writes === writesBeforeActiveFlagPreview, 'el flag activo bloquea la reparación propuesta sin escrituras');
     const rulesBeforeValidationRepair = JSON.stringify(state.tables.ReglasResponsables);
     const milestonesBeforeValidationRepair = JSON.stringify(state.tables.ReglasHitos);
     const providersBeforeValidationRepair = JSON.stringify(state.tables.ReglasProveedor);
@@ -259,6 +281,8 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
     assert(!sparseRecovery.recuperacion_automatica_segura && sparseRecovery.bloqueos.some(reason => reason.includes('filas incompletas')) &&
       state.writes === sparseBeforeWrites,
       'la recuperación automática se bloquea por la fila parcial aunque existan 63 intenciones coincidentes');
+    assert(state.logs[state.logs.length - 1].length < 8000 && JSON.parse(state.logs[state.logs.length - 1]).solo_lectura,
+      'la previsualización de recuperación registra un resumen acotado');
     state.tables.ReglasResponsables.push(Object.assign({}, validF2HRule));
     const duplicateForensic = diagnosticarInterrupcionContinuidadFase2HV19();
     assert(duplicateForensic.duplicados === 1 && !duplicateForensic.recuperacion_automatica_segura,
@@ -275,6 +299,8 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
       cleanupPreview.filas_anomalas[0].fila === 1032 && cleanupPreview.filas_anomalas[0].candidatos_de_regla_por_campos_no_vacios.length === 7 &&
       cleanupPreview.filas_anomalas[0].atribucion_probada === false && cleanupPreview.comprobacion_manual_requerida.includes('respaldo'),
       'la fila 1032 no se atribuye automáticamente: hay siete acciones candidatas y se exige contrastar respaldo');
+    assert(state.logs[state.logs.length - 1].length < 8000 && JSON.parse(state.logs[state.logs.length - 1]).solo_lectura,
+      'la previsualización de limpieza registra un resumen acotado');
     const unrelatedPartial = { operacion_id: 'OPERACION_AJENA', accion: '', rol_responsable: 'IT', seleccion_manual: false,
       alcance_tipo: '', alcance_id: '', activo: false, hereda_de_accion: '' };
     state.tables.ReglasResponsables.push(unrelatedPartial);
