@@ -28,6 +28,7 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
       Permisos: ops.flatMap(op => ['RRHH','GERENCIA','IT'].map(rol => ({ rol, operacion_id: op.operacion_id }))),
       Movimientos: [{ tipo: 'OFFBOARDING', estado: 'EN_BAJA', operacion_id: 'SV-SS', jefatura_verificacion_estado: 'PENDIENTE_VINCULACION' }] } };
   const legacyBaseline = JSON.stringify(state.tables.ReglasResponsables);
+  const auditBaseline = JSON.stringify(state.tables.Auditoria);
   const hitoBaseline = JSON.stringify(state.tables.ReglasHitos);
   const providerBaseline = JSON.stringify(state.tables.ReglasProveedor);
   try {
@@ -61,7 +62,9 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
       return builder;
     };
     ctxCrearV18_ = () => ({ fixture: true, tables: state.tables });
-    ctxLeerTablaV18_ = (_ctx, name) => state.tables[name] || [];
+    ctxLeerTablaV18_ = (_ctx, name) => name === 'ReglasResponsables'
+      ? (state.tables[name] || []).filter(row => !procedimientosV19FilaResponsabilidadVacia_(row))
+      : (state.tables[name] || []);
     ctxPorIndiceV18_ = (_ctx, table, key, value) => {
       const matches = (state.tables[table] || []).filter(row => row[key] === value);
       if (matches.length > 1) throw new Error('duplicate ' + table + ' key');
@@ -178,6 +181,112 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
       'preflight bloquea fórmula preexistente antes de crear intención o configuración');
     state.formulaCell = null;
     state.tables.ReglasResponsables.pop();
+
+    const beforeSparseRules = state.tables.ReglasResponsables.slice();
+    const generalResponsibleRule = { operacion_id: '', accion: 'ASEGURAR_ACCESO_PERSONAL', rol_responsable: 'IT', seleccion_manual: false,
+      alcance_tipo: 'GENERAL', alcance_id: '', activo: true, hereda_de_accion: '' };
+    const inactiveResponsibleRule = { operacion_id: 'SV-SS', accion: 'ASEGURAR_ACCESO_PERSONAL', rol_responsable: 'IT', seleccion_manual: false,
+      alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', activo: false, hereda_de_accion: '' };
+    assert(procedimientosV19ValidarResponsabilidades_([generalResponsibleRule], ops, profiles).reglas === 1 &&
+      procedimientosV19ValidarResponsabilidades_([inactiveResponsibleRule], ops, profiles).reglas === 1,
+      'las reglas GENERAL sin operacion_id y explícitas inactivas siguen siendo configuraciones válidas');
+    const emptyCheckboxRow = { operacion_id: '', accion: '', rol_responsable: '', seleccion_manual: false,
+      alcance_tipo: '', alcance_id: '', activo: false, hereda_de_accion: '' };
+    const sparseMatrix = [DB.ReglasResponsables.slice()].concat(beforeSparseRules.map(rule => DB.ReglasResponsables.map(field => rule[field] == null ? '' : rule[field])));
+    while (sparseMatrix.length < 1078) sparseMatrix.push(DB.ReglasResponsables.map(field => emptyCheckboxRow[field]));
+    sparseMatrix.push(DB.ReglasResponsables.map(field => generalResponsibleRule[field] == null ? '' : generalResponsibleRule[field]));
+    sparseMatrix.push(DB.ReglasResponsables.map(field => ({ rol_responsable: 'IT', seleccion_manual: false, activo: false })[field] === undefined
+      ? '' : ({ rol_responsable: 'IT', seleccion_manual: false, activo: false })[field]));
+    const sparseSheet = ctxPruebaHojaDBV18_(sparseMatrix);
+    sparseSheet.getMaxRows = () => 1100;
+    const realDbReadContext = saved.ctxCrearV18_({ esquemas: { ReglasResponsables: DB.ReglasResponsables },
+      spreadsheetFactory: () => ({ getSheetByName: name => name === 'ReglasResponsables' ? sparseSheet : null }) });
+    const fixtureSheetResolver = ctxHojaV18_;
+    ctxHojaV18_ = saved.ctxHojaV18_;
+    const realDbRead = saved.ctxLeerTablaV18_(realDbReadContext, 'ReglasResponsables');
+    ctxHojaV18_ = fixtureSheetResolver;
+    assert(realDbRead.length === 74 && realDbRead.every(row => !procedimientosV19FilaResponsabilidadVacia_(row)) &&
+      realDbRead.some(row => row.alcance_tipo === 'GENERAL' && !row.operacion_id) && realDbRead.some(row => row.rol_responsable === 'IT' && !row.accion),
+      'el lector real del contexto DB omite 1000+ huecos false y conserva reglas generales y parciales sin columna A');
+    let realDbPartialError = '';
+    try { procedimientosV19ValidarResponsabilidades_(realDbRead, ops, profiles); } catch (error) { realDbPartialError = error.message; }
+    assert(realDbPartialError.includes('acción no admitida') && realDbPartialError.includes('(vacía)'),
+      'el lector no oculta la fila parcial sin clave A y el validador la rechaza');
+    while (state.tables.ReglasResponsables.length < 1029) state.tables.ReglasResponsables.push(Object.assign({}, emptyCheckboxRow));
+    const validF2HRule = { operacion_id: 'SV-SS', accion: 'ASEGURAR_ACCESO_PERSONAL', rol_responsable: 'IT', seleccion_manual: false,
+      alcance_tipo: 'OPERACION', alcance_id: 'SV-SS', activo: true, hereda_de_accion: '' };
+    state.tables.ReglasResponsables.push(validF2HRule); // Fila física 1031 en este fixture.
+    const partialIncidentRow = { operacion_id: 'SV-SS', accion: '', rol_responsable: '', seleccion_manual: false,
+      alcance_tipo: '', alcance_id: '', activo: false, hereda_de_accion: '' };
+    state.tables.ReglasResponsables.push(partialIncidentRow); // Fila física 1032; no se atribuye a una acción.
+    while (state.tables.ReglasResponsables.length < 1078) state.tables.ReglasResponsables.push(Object.assign({}, emptyCheckboxRow));
+    const sparseContextRules = ctxLeerTablaV18_({}, 'ReglasResponsables');
+    assert(sparseContextRules.length === 74 && procedimientosV19FilaResponsabilidadVacia_(emptyCheckboxRow) &&
+      !procedimientosV19EsLegacyResponsabilidad_(emptyCheckboxRow),
+      'huecos con checkboxes false se omiten como filas, pero la regla y parcial se conservan (' + sparseContextRules.length + ')');
+    assert(!procedimientosV19FilaResponsabilidadVacia_(partialIncidentRow) && !procedimientosV19EsLegacyResponsabilidad_(partialIncidentRow),
+      'una fila parcial con operacion_id se conserva como anomalía, no se filtra');
+    assert(!procedimientosV19FilaResponsabilidadVacia_(Object.assign({}, emptyCheckboxRow, { activo: true })),
+      'un booleano true aislado también es contenido relevante, no un hueco vacío');
+    let sparsePartialError = '';
+    try { procedimientosV19ValidarResponsabilidades_(ctxLeerTablaV18_({}, 'ReglasResponsables'), ops, profiles); }
+    catch (error) { sparsePartialError = error.message; }
+    assert(sparsePartialError.includes('acción no admitida') && sparsePartialError.includes('(vacía)'),
+      'una fila parcial real sigue bloqueando el resolutor');
+    state.tables.ReglasResponsables.splice(1030, 1);
+    assert(procedimientosV19ValidarResponsabilidades_(ctxLeerTablaV18_({}, 'ReglasResponsables'), ops, profiles).reglas === 73,
+      'el validador y resolutor ignoran huecos semánticamente vacíos en una hoja extensa');
+    state.tables.ReglasResponsables.splice(1030, 0, partialIncidentRow);
+    const sparseBeforeDiagnostic = JSON.stringify(state.tables.ReglasResponsables);
+    const sparseBeforeWrites = state.writes;
+    const intendedRules = configF2HEsperadasResponsabilidades_(ops);
+    const intendedMilestones = ops.flatMap(op => CONFIG_CONTINUIDAD_F2H_CONDICIONES_.map(condition => configContinuidadF2HReglaHito_(op.operacion_id, condition)));
+    const intendedEvents = configContinuidadF2HEventos_({ filas_responsabilidades_propuestas: intendedRules, filas_hitos_propuestas: intendedMilestones },
+      { email: 'admin@test.invalid' }, new Date(0));
+    state.tables.Auditoria = intendedEvents.map(event => Object.assign({}, event, { evento_id: 'CFG-F2H-INTENT-' + event.evento_id,
+      accion: 'INTENCION:' + event.accion, motivo: 'Intención previa; no evidencia escritura.' }));
+    const sparseForensic = diagnosticarInterrupcionContinuidadFase2HV19();
+    assert(sparseForensic.filas_logicas === 74 && sparseForensic.filas_semanticamente_vacias === 1004 &&
+      sparseForensic.reglas_validas === 73 && sparseForensic.filas_genuinamente_incompletas === 1 &&
+      sparseForensic.filas_con_accion_desconocida === 0 && sparseForensic.numeros_fila_anomalias[0] === 1032 &&
+      sparseForensic.reglas_fase2h_validas === 1 && sparseForensic.reglas_fase2h_pendientes === 48 &&
+      sparseForensic.reglas_originales_preservadas === 72 && sparseForensic.intenciones_identificadas === 63 &&
+      sparseForensic.intenciones_coincidentes_con_plan === 63 && sparseForensic.auditorias_completadas === 0 &&
+      sparseForensic.intenciones_no_equivalen_a_escrituras_completadas &&
+      JSON.stringify(state.tables.ReglasResponsables) === sparseBeforeDiagnostic && state.writes === sparseBeforeWrites,
+      'forense distingue 1004 huecos false de la anomalía, preserva 72 reglas base y es estrictamente de solo lectura');
+    const sparseRecovery = previsualizarRecuperacionContinuidadFase2HV19();
+    assert(!sparseRecovery.recuperacion_automatica_segura && sparseRecovery.bloqueos.some(reason => reason.includes('filas incompletas')) &&
+      state.writes === sparseBeforeWrites,
+      'la recuperación automática se bloquea por la fila parcial aunque existan 63 intenciones coincidentes');
+    state.tables.ReglasResponsables.push(Object.assign({}, validF2HRule));
+    const duplicateForensic = diagnosticarInterrupcionContinuidadFase2HV19();
+    assert(duplicateForensic.duplicados === 1 && !duplicateForensic.recuperacion_automatica_segura,
+      'el diagnóstico detecta un duplicado lógico sin convertirlo en regla pendiente o fila vacía');
+    state.tables.ReglasResponsables.pop();
+    const unknownAction = Object.assign({}, validF2HRule, { accion: 'ACCION_NO_CATALOGADA', alcance_id: 'SV-SS' });
+    state.tables.ReglasResponsables.push(unknownAction);
+    const unknownForensic = diagnosticarInterrupcionContinuidadFase2HV19();
+    assert(unknownForensic.filas_con_accion_desconocida === 1 && unknownForensic.filas_genuinamente_incompletas === 2,
+      'las acciones desconocidas se cuentan y muestran como anomalías distintas de huecos y duplicados');
+    state.tables.ReglasResponsables.pop();
+    const cleanupPreview = previsualizarLimpiezaResiduoContinuidadFase2HV19();
+    assert(!cleanupPreview.limpieza_automatica_segura && cleanupPreview.filas_anomalas_total === 1 &&
+      cleanupPreview.filas_anomalas[0].fila === 1032 && cleanupPreview.filas_anomalas[0].candidatos_de_regla_por_campos_no_vacios.length === 7 &&
+      cleanupPreview.filas_anomalas[0].atribucion_probada === false && cleanupPreview.comprobacion_manual_requerida.includes('respaldo'),
+      'la fila 1032 no se atribuye automáticamente: hay siete acciones candidatas y se exige contrastar respaldo');
+    const unrelatedPartial = { operacion_id: 'OPERACION_AJENA', accion: '', rol_responsable: 'IT', seleccion_manual: false,
+      alcance_tipo: '', alcance_id: '', activo: false, hereda_de_accion: '' };
+    state.tables.ReglasResponsables.push(unrelatedPartial);
+    const foreignPreviewBefore = JSON.stringify(state.tables.ReglasResponsables);
+    const foreignCleanupPreview = previsualizarLimpiezaResiduoContinuidadFase2HV19();
+    assert(!foreignCleanupPreview.limpieza_automatica_segura && foreignCleanupPreview.filas_anomalas_total === 2 &&
+      foreignCleanupPreview.filas_anomalas.some(row => row.candidatos_de_regla_por_campos_no_vacios.length === 0) &&
+      JSON.stringify(state.tables.ReglasResponsables) === foreignPreviewBefore,
+      'un residuo con operación ajena se preserva y la previsualización no escribe');
+    state.tables.ReglasResponsables.pop();
+    state.tables.Auditoria = JSON.parse(auditBaseline);
+    state.tables.ReglasResponsables = beforeSparseRules;
 
     state.tables.ReglasResponsables.push({ operacion_id: '', accion: '', rol_responsable: 'IT', seleccion_manual: '',
       alcance_tipo: '', alcance_id: '', activo: '', hereda_de_accion: '' });

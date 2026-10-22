@@ -378,10 +378,24 @@ function ctxLeerTablaInternaV18_(ctx, tabla) {
     // se conservan en el contexto sin relajar el requisito de clave de otras tablas.
     const scopeIndex = tabla === 'ReglasResponsables' ? columnas.indexOf('alcance_tipo') : -1;
     const actionIndex = tabla === 'ReglasResponsables' ? columnas.indexOf('accion') : -1;
+    const responsibilityHasContent = tabla === 'ReglasResponsables' &&
+      (['operacion_id', 'accion', 'rol_responsable', 'alcance_tipo', 'alcance_id', 'hereda_de_accion']
+        .some(nombre => String(fila[columnas.indexOf(nombre)] == null ? '' : fila[columnas.indexOf(nombre)]).trim() !== '') ||
+       fila[columnas.indexOf('seleccion_manual')] === true || fila[columnas.indexOf('activo')] === true);
+
+    // Los checkboxes de Sheets pueden devolver false en filas visualmente
+    // vacías. Para ReglasResponsables solo los campos de configuración o un
+    // booleano true hacen que la fila sea relevante. Así se omiten esos huecos
+    // sin ocultar una fila parcial que tenga cualquier campo de configuración,
+    // incluidos alcances GENERAL/PERFIL sin columna A.
+    if (tabla === 'ReglasResponsables' && !responsibilityHasContent) {
+      continue;
+    }
+
     const isScopedResponsibility = scopeIndex >= 0 && actionIndex >= 0 &&
       String(fila[scopeIndex] || '').trim() !== '' && String(fila[actionIndex] || '').trim() !== '';
 
-    if ((fila[0] === '' || fila[0] == null) && !isScopedResponsibility) {
+    if (tabla !== 'ReglasResponsables' && (fila[0] === '' || fila[0] == null) && !isScopedResponsibility) {
       continue;
     }
 

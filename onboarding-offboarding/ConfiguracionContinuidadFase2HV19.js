@@ -270,17 +270,24 @@ function configF2HLeerForenseReglas_(ss, ctx) {
   const operations = ctxLeerTablaV18_(ctx, 'Operaciones');
   const profiles = ctxLeerTablaV18_(ctx, 'PerfilesProceso');
   const rows = [], anomalies = [], keys = new Map();
-  let logical = 0, valid = 0, incomplete = 0, duplicateCount = 0;
+  let logical = 0, valid = 0, incomplete = 0, duplicateCount = 0, semanticEmpty = 0, unknownActions = 0;
   values.forEach((raw, index) => {
     const formulaRow = formulas[index] || [];
-    const hasAny = raw.some(value => value !== '' && value !== null) || formulaRow.some(value => !!value);
-    if (!hasAny) return;
+    const meaningfulColumns = ['operacion_id', 'accion', 'rol_responsable', 'alcance_tipo', 'alcance_id', 'hereda_de_accion']
+      .map(name => DB.ReglasResponsables.indexOf(name));
+    const hasConfigValue = meaningfulColumns.some(col => raw[col] !== '' && raw[col] !== null && raw[col] !== undefined);
+    const hasTrueCheckbox = raw[DB.ReglasResponsables.indexOf('seleccion_manual')] === true || raw[DB.ReglasResponsables.indexOf('activo')] === true;
+    const hasFormula = formulaRow.some(value => !!value);
+    if (!hasConfigValue && !hasTrueCheckbox && !hasFormula) { semanticEmpty++; return; }
     logical++;
     const object = Object.fromEntries(DB.ReglasResponsables.map((header, i) => [header, raw[i]]));
     const rowNumber = index + 2;
     const reasons = [];
     if (!String(object.accion || '').trim()) reasons.push('accion_vacia');
-    else if (!PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes(String(object.accion).trim().toUpperCase())) reasons.push('accion_no_admitida');
+    else if (!PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes(String(object.accion).trim().toUpperCase())) {
+      unknownActions++;
+      reasons.push('accion_no_admitida');
+    }
     try { procedimientosV19ValidarResponsabilidades_([object], operations, profiles); }
     catch (error) { reasons.push(String(error.message || error)); }
     const item = { fila: rowNumber, object, raw: raw.map(configF2HValorDiagnostico_), formulas: formulaRow.map((formula, i) => formula ? DB.ReglasResponsables[i] : '') };
@@ -297,7 +304,7 @@ function configF2HLeerForenseReglas_(ss, ctx) {
       } else keys.set(key, rowNumber);
     }
   });
-  return { sheet, headers, lastRow, values, formulas, rows, anomalies, logical, valid, incomplete, duplicateCount };
+  return { sheet, headers, lastRow, values, formulas, rows, anomalies, logical, valid, incomplete, duplicateCount, semanticEmpty, unknownActions };
 }
 
 function configF2HEsperadasResponsabilidades_(operations) {
@@ -326,10 +333,13 @@ function configF2HForenseInterno_(ss, ctx) {
   const actionsValidation = configF2HValidacionAccionResumen_(ctx);
   const operations = ctxLeerTablaV18_(ctx, 'Operaciones');
   const expected = configF2HEsperadasResponsabilidades_(operations);
+  const fase2hActions = new Set([...CONFIG_CONTINUIDAD_F2H_ACCIONES_IT_, ...CONFIG_CONTINUIDAD_F2H_ACCIONES_ADMIN_]);
   const matching = expected.map(rule => ({ rule, rows: physical.rows.filter(row => configF2HEsIgualFila_(row.object, rule)) }));
   const duplicated = matching.filter(item => item.rows.length > 1);
   const targetDuplicateExcess = duplicated.reduce((sum, item) => sum + item.rows.length - 1, 0);
   const completeTarget = matching.filter(item => item.rows.length === 1).length;
+  const baseRulesValid = physical.rows.filter(row => !physical.anomalies.some(anomaly => anomaly.fila === row.fila) &&
+    !fase2hActions.has(String(row.object.accion || '').trim().toUpperCase())).length;
   const targetedConflicts = expected.flatMap(rule => physical.rows.filter(row =>
     String(row.object.alcance_tipo || '').toUpperCase() === 'OPERACION' && String(row.object.alcance_id || '') === rule.operacion_id &&
     String(row.object.accion || '').toUpperCase() === rule.accion && !configF2HEsIgualFila_(row.object, rule))
@@ -413,10 +423,18 @@ function configF2HForenseInterno_(ss, ctx) {
   return { solo_lectura: true, esquema: String(configRows[0] && configRows[0].valor || ''), esquema_requerido: DB_VERSION,
     version_valida: versionValid, motor_activo: motorActive,
     filas_logicas: physical.logical, filas_fisicas_hasta_ultima_relevante: physical.lastRow > 1 ? physical.lastRow - 1 : 0,
-    reglas_validas: physical.valid, reglas_incompletas: physical.incomplete, reglas_fase2h_validas: completeTarget,
+    filas_semanticamente_vacias: physical.semanticEmpty, reglas_validas: physical.valid,
+    filas_genuinamente_incompletas: physical.incomplete, reglas_incompletas: physical.incomplete,
+    filas_con_accion_desconocida: physical.unknownActions,
+    numeros_fila_anomalias: physical.anomalies.slice(0, 30).map(row => row.fila),
+    numeros_fila_anomalias_omitidos: Math.max(0, physical.anomalies.length - 30),
+    reglas_fase2h_validas: completeTarget, reglas_fase2h_completadas_en_hoja: completeTarget,
     reglas_fase2h_pendientes: pending, reglas_fase2h_conflictivas: targetedConflicts.length, conflictos_muestra: targetedConflicts.slice(0, 8),
     duplicados: Math.max(physical.duplicateCount, targetDuplicateExcess),
     reglas_legacy_validas: physical.rows.filter(row => !physical.anomalies.some(a => a.fila === row.fila) && procedimientosV19EsLegacyResponsabilidad_(row.object)).length,
+    reglas_originales_preservadas: baseRulesValid,
+    reglas_originales_esperadas: 72,
+    reglas_originales_conteo_coincide: baseRulesValid === 72,
     configuracion_declarativa_valida: declarativeConfigValid, error_configuracion_declarativa: declarativeConfigError,
     filas_sospechosas: physical.anomalies.slice(0, 12).map(row => ({ fila: row.fila, valores_A_H: row.raw,
       formulas_presentes_en: row.formulas.filter(Boolean), razones: row.razones, duplicado_de_fila: row.duplicado_de_fila || null })),
@@ -427,6 +445,7 @@ function configF2HForenseInterno_(ss, ctx) {
     intenciones_fase2h_responsabilidades: intents.length, intenciones_coincidentes_con_plan: intentsMatch,
     intenciones_esperadas: expectedIntentIds.length, intenciones_identificadas: intentById.size,
     intenciones_duplicadas: expectedIntentDuplicates, auditorias_completadas: completions.length,
+    intenciones_no_equivalen_a_escrituras_completadas: true,
     intenciones_muestra: expectedIntentRows.filter(row => intentById.has(row.evento_id)).slice(0, 8).map(row => ({ evento_id: row.evento_id, accion: row.accion, entidad_id: row.entidad_id })),
     auditorias_completadas_inconsistentes: inconsistentCompletions,
     recuperacion_automatica_segura: safe, recuperacion_bloqueada_por: [
@@ -524,6 +543,45 @@ function previsualizarRecuperacionContinuidadFase2HV19() {
     reglas_completas_reconocidas: report.reglas_fase2h_validas, reglas_pendientes: report.reglas_fase2h_pendientes,
     filas_sospechosas: report.filas_sospechosas, bloqueos: report.recuperacion_bloqueada_por,
     accion_recomendada: report.recuperacion_automatica_segura ? 'Puede reintentarse la aplicación idempotente bajo lock.' : 'No reparar automáticamente; revisar filas y auditoría antes de autorizar una corrección puntual.' };
+}
+
+/**
+ * Previsualización de residuos sin limpiar datos. La intención auditada prueba
+ * el plan, pero no asigna una fila física a una regla. Si más de una acción
+ * puede corresponder a una fila parcial, la limpieza queda bloqueada.
+ */
+function previsualizarLimpiezaResiduoContinuidadFase2HV19() {
+  authExigirAdminGlobal_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('No existe un Spreadsheet activo.');
+  const ctx = ctxCrearV18_();
+  const forensic = configF2HForenseInterno_(ss, ctx);
+  const physical = configF2HLeerForenseReglas_(ss, ctx);
+  const operations = ctxLeerTablaV18_(ctx, 'Operaciones');
+  const expected = configF2HEsperadasResponsabilidades_(operations);
+  const anomalies = physical.anomalies.map(row => {
+    const values = row.raw;
+    const operationId = String(values[DB.ReglasResponsables.indexOf('operacion_id')] || '').trim();
+    const actionValue = String(values[DB.ReglasResponsables.indexOf('accion')] || '').trim();
+    const candidates = actionValue ? [] : expected.filter(rule => rule.operacion_id === operationId &&
+      values[DB.ReglasResponsables.indexOf('rol_responsable')] === '' &&
+      values[DB.ReglasResponsables.indexOf('alcance_tipo')] === '' &&
+      values[DB.ReglasResponsables.indexOf('alcance_id')] === '' &&
+      values[DB.ReglasResponsables.indexOf('hereda_de_accion')] === '' &&
+      values[DB.ReglasResponsables.indexOf('seleccion_manual')] === false);
+    return { fila: row.fila, valores_A_H: values, formulas: row.formulas.filter(Boolean),
+      candidatos_de_regla_por_campos_no_vacios: candidates.map(rule => rule.accion),
+      atribucion_probada: false, requiere_comparacion_con_respaldo: candidates.length !== 1 || !forensic.recuperacion_automatica_segura };
+  });
+  const ambiguousSample = anomalies.filter(row => row.requiere_comparacion_con_respaldo).slice(0, 8)
+    .map(row => row.fila + ' (' + row.candidatos_de_regla_por_campos_no_vacios.length + ' candidatas)');
+  return { solo_lectura: true, limpieza_automatica_segura: false, filas_anomalas: anomalies.slice(0, 12),
+    filas_anomalas_total: anomalies.length, filas_anomalas_omitidas: Math.max(0, anomalies.length - 12),
+    intenciones_identifican_plan_no_filas: true,
+    filas_ambiguas_muestra: ambiguousSample,
+    motivo_bloqueo: 'El ledger registra las reglas previstas, pero no contiene números de fila ni prueba qué celdas alcanzó setValues antes del rechazo. Ninguna fila se atribuye solo por posición o por acción vacía.',
+    comprobacion_manual_requerida: 'Comparar A:H y fórmulas de cada fila candidata contra una copia de seguridad anterior al intento, o contra un registro previo verificable de esa fila. Confirmar que estaba vacía y que ningún proceso/persona la editó después. Si no existe ese respaldo/evidencia, no limpiar automáticamente.',
+    modificaciones: 0 };
 }
 
 /** Recupera únicamente una aplicación auditada sin filas ambiguas; nunca borra ni completa una fila anómala. */

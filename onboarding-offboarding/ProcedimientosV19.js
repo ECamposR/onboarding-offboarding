@@ -405,7 +405,8 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
   const operationIds = new Set(operations.map(row => String(row.operacion_id || '')));
   const profileIds = new Set(profiles.map(row => String(row.perfil_proceso_id || '')));
   const keys = new Set();
-  (rows || []).forEach(row => {
+  const meaningfulRows = (rows || []).filter(row => !procedimientosV19FilaResponsabilidadVacia_(row));
+  meaningfulRows.forEach(row => {
     const operationId = String(row.operacion_id || '').trim();
     const action = String(row.accion || '').trim().toUpperCase();
     const role = String(row.rol_responsable || '').trim().toUpperCase();
@@ -465,7 +466,7 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
     keys.add(key);
   });
   const edges = new Map();
-  (rows || []).filter(row => !procedimientosV19EsLegacyResponsabilidad_(row) && row.activo === true && String(row.hereda_de_accion || '').trim())
+  meaningfulRows.filter(row => !procedimientosV19EsLegacyResponsabilidad_(row) && row.activo === true && String(row.hereda_de_accion || '').trim())
     .forEach(row => {
       const action = String(row.accion || '').trim().toUpperCase();
       if (!edges.has(action)) edges.set(action, new Set());
@@ -481,8 +482,16 @@ function procedimientosV19ValidarResponsabilidades_(rows, operations, profiles) 
     visited.add(action);
   };
   edges.forEach((_targets, action) => visit(action));
-  return { reglas: (rows || []).length, legacy: (rows || []).filter(procedimientosV19EsLegacyResponsabilidad_).length,
-    explicitas: (rows || []).filter(row => !procedimientosV19EsLegacyResponsabilidad_(row)).length };
+  return { reglas: meaningfulRows.length, legacy: meaningfulRows.filter(procedimientosV19EsLegacyResponsabilidad_).length,
+    explicitas: meaningfulRows.filter(row => !procedimientosV19EsLegacyResponsabilidad_(row)).length };
+}
+
+/** Una fila con solo checkboxes false no representa una regla configurada. */
+function procedimientosV19FilaResponsabilidadVacia_(row) {
+  if (!row || typeof row !== 'object') return false;
+  const fields = ['operacion_id', 'accion', 'rol_responsable', 'alcance_tipo', 'alcance_id', 'hereda_de_accion'];
+  if (fields.some(field => String(row[field] == null ? '' : row[field]).trim() !== '')) return false;
+  return row.seleccion_manual !== true && row.activo !== true;
 }
 
 function procedimientosV19EsLegacyResponsabilidad_(row) {
