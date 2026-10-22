@@ -477,6 +477,125 @@ function configF2HValidarEsquemaYMotor_(ctx) {
   if (procedimientosV19FlagActivo_(ctx)) throw new Error('PROCEDIMIENTOS_V19_ACTIVO debe permanecer en NO.');
 }
 
+/** Mide exactamente el límite físico que exige el preflight actual (sin expandir filas). */
+function configF2HMedirCapacidadHoja_(ss, ctx, table, needed, physicalRules) {
+  const sheet = ss.getSheetByName(table);
+  if (!sheet) throw new Error('No existe la hoja ' + table + '.');
+  const maxRows = sheet.getMaxRows();
+  const lastContentRow = sheet.getLastRow();
+  const bounds = ctxLimitesFilasV18_(ctx, table);
+  const firstWriteRow = Math.max(bounds.lastDataRow, lastContentRow) + 1;
+  const lastWriteRow = needed ? firstWriteRow + needed - 1 : firstWriteRow - 1;
+  const available = Math.max(0, maxRows - firstWriteRow + 1);
+  const rowsToInspect = Math.max(0, lastContentRow - 1);
+  const values = rowsToInspect ? sheet.getRange(2, 1, rowsToInspect, DB[table].length).getValues() : [];
+  const formulas = rowsToInspect ? sheet.getRange(2, 1, rowsToInspect, DB[table].length).getFormulas() : [];
+  const booleanColumns = table === 'ReglasResponsables' ? ['seleccion_manual', 'activo'] : ['aprobacion_requerida', 'activo'];
+  const booleanIndexes = booleanColumns.map(name => DB[table].indexOf(name)).filter(index => index >= 0);
+  const isSemanticallyEmpty = (row, formulaRow) => {
+    if ((formulaRow || []).some(Boolean)) return false;
+    return (row || []).every((value, index) => value === '' || value === null || value === undefined ||
+      (booleanIndexes.includes(index) && value === false));
+  };
+  let semanticEmpty = 0;
+  values.forEach((row, index) => { if (isSemanticallyEmpty(row, formulas[index])) semanticEmpty++; });
+
+  let lastValidConfigRow = 1;
+  if (table === 'ReglasResponsables') {
+    const physical = physicalRules || configF2HLeerForenseReglas_(ss, ctx);
+    const invalidIncompleteRows = new Set(physical.anomalies.filter(item => item.razones.some(reason => reason !== 'duplicado_logico')).map(item => item.fila));
+    physical.rows.forEach(item => {
+      if (!invalidIncompleteRows.has(item.fila) && !item.formulas.some(Boolean)) {
+        lastValidConfigRow = Math.max(lastValidConfigRow, item.fila);
+      }
+    });
+  } else {
+    const input = { operaciones: ctxLeerTablaV18_(ctx, 'Operaciones'), perfiles: ctxLeerTablaV18_(ctx, 'PerfilesProceso'),
+      ajustes: ctxLeerTablaV18_(ctx, 'AjustesPlantillas'), reglas_responsables: ctxLeerTablaV18_(ctx, 'ReglasResponsables'),
+      sistemas: ctxLeerTablaV18_(ctx, 'Sistemas'), hitos: [] };
+    values.forEach((row, index) => {
+      const formulaRow = formulas[index] || [];
+      if (isSemanticallyEmpty(row, formulaRow)) return;
+      const candidate = Object.fromEntries(DB[table].map((header, column) => [header, row[column]]));
+      try {
+        procedimientosV19ValidarReglas_(Object.assign({}, input, { hitos: [candidate] }));
+        if (!formulaRow.some(Boolean)) {
+          const rowNumber = index + 2;
+          lastValidConfigRow = Math.max(lastValidConfigRow, rowNumber);
+        }
+      } catch (_) { /* No clasificar una fila inválida como configuración válida. */ }
+    });
+  }
+
+  const inspectEnd = Math.min(lastWriteRow, maxRows);
+  const inspectCount = Math.max(0, inspectEnd - firstWriteRow + 1);
+  let targetOccupiedCells = 0, targetFormulaCells = 0, targetValidationGaps = 0, targetValidationConflicts = 0;
+  const targetRowsWithContent = [];
+  if (inspectCount) {
+    const targetRange = sheet.getRange(firstWriteRow, 1, inspectCount, DB[table].length);
+    const targetValues = targetRange.getValues();
+    const targetFormulas = targetRange.getFormulas();
+    targetValues.forEach((row, offset) => {
+      let occupied = false;
+      row.forEach((value, column) => {
+        const formula = targetFormulas[offset] && targetFormulas[offset][column];
+        if (formula) { targetFormulaCells++; occupied = true; }
+        else if (value !== '' && value !== null && value !== undefined &&
+          !(booleanIndexes.includes(column) && value === false)) { targetOccupiedCells++; occupied = true; }
+      });
+      if (occupied && targetRowsWithContent.length < 8) targetRowsWithContent.push(firstWriteRow + offset);
+    });
+    if (table === 'ReglasResponsables') {
+      const validations = sheet.getRange(firstWriteRow, DB[table].indexOf('accion') + 1, inspectCount, 1).getDataValidations();
+      const allowed = PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_;
+      validations.forEach(line => {
+        const rule = line && line[0];
+        if (!rule) { targetValidationGaps++; return; }
+        let type = '', codes = [], permitsInvalid = true;
+        try { type = String(rule.getCriteriaType()); } catch (_) {}
+        try { const criteria = rule.getCriteriaValues() || []; codes = Array.isArray(criteria[0]) ? criteria[0].map(String) : []; } catch (_) {}
+        try { permitsInvalid = rule.getAllowInvalid() === true; } catch (_) {}
+        if (type !== 'VALUE_IN_LIST' || permitsInvalid || codes.length !== allowed.length || allowed.some(code => !codes.includes(code))) {
+          targetValidationConflicts++;
+        }
+      });
+    }
+  }
+  const sufficient = needed <= available;
+  return { hoja: table, filas_fisicas: maxRows, ultima_fila_con_contenido: lastContentRow,
+    ultima_fila_configuracion_valida: lastValidConfigRow, filas_semanticamente_vacias: semanticEmpty,
+    fila_inicial_escritura: firstWriteRow, fila_final_escritura: lastWriteRow,
+    reglas_pendientes: needed, capacidad_disponible_algoritmo_actual: available,
+    filas_adicionales_necesarias: Math.max(0, needed - available), capacidad_fisica_suficiente: sufficient,
+    condicion_preflight_bloqueante: sufficient ? '' : 'getLastRow() + pendientes > getMaxRows() (equivale a capacidad disponible < pendientes).',
+    riesgo_rango_objetivo: { filas_existentes_inspeccionadas: inspectCount, celdas_con_datos: targetOccupiedCells,
+      celdas_con_formulas: targetFormulaCells, filas_con_contenido_muestra: targetRowsWithContent,
+      celdas_sin_validacion_en_columna_accion: targetValidationGaps,
+      celdas_con_validacion_incompatible_en_columna_accion: targetValidationConflicts } };
+}
+
+/** ADMIN, solo lectura: desglosa la capacidad que exige el preflight de recuperación. */
+function diagnosticarCapacidadRecuperacionContinuidadFase2HV19() {
+  authExigirAdminGlobal_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('No existe un Spreadsheet activo.');
+  const ctx = ctxCrearV18_();
+  const plan = configContinuidadF2HPlanificar_(ctx);
+  const rulesSheet = ss.getSheetByName('ReglasResponsables');
+  if (!rulesSheet) throw new Error('No existe la hoja ReglasResponsables.');
+  const physicalRules = configF2HLeerForenseReglas_(ss, ctx);
+  const result = { solo_lectura: true, reglas_responsables: configF2HMedirCapacidadHoja_(ss, ctx, 'ReglasResponsables',
+    plan.filas_responsabilidades_propuestas.length, physicalRules), reglas_hitos: configF2HMedirCapacidadHoja_(ss, ctx, 'ReglasHitos',
+    plan.filas_hitos_propuestas.length), integridad_logica_segura: plan.errores_total === 0 && plan.conflictos_total === 0 &&
+      physicalRules.incomplete === 0 && physicalRules.duplicateCount === 0, motor_activo: plan.motor_activo,
+    errores_plan: plan.errores, conflictos_plan: plan.conflictos,
+    bloqueo_preflight: (plan.filas_responsabilidades_propuestas.length > Math.max(0, rulesSheet.getMaxRows() - rulesSheet.getLastRow())) ||
+      plan.filas_hitos_propuestas.length > Math.max(0, ss.getSheetByName('ReglasHitos').getMaxRows() - ss.getSheetByName('ReglasHitos').getLastRow()),
+    nota_capacidad: 'El preflight exige filas físicas ya existentes; las casillas FALSE pueden elevar getLastRow() aunque la fila sea semánticamente vacía. La recuperación no llega al helper de inserción/expansión cuando esta condición falla.' };
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
 function configF2HValidarPreflightEscritura_(ctx, plan) {
   configF2HValidarEsquemaYMotor_(ctx);
   if (!configF2HValidacionAccionResumen_(ctx).correcta) throw new Error('Preflight: la validación física de ReglasResponsables.accion no admite todas las acciones; no se escribió nada.');
@@ -492,7 +611,8 @@ function configF2HValidarPreflightEscritura_(ctx, plan) {
   if (physicalRules.incomplete || physicalRules.duplicateCount) throw new Error('Preflight: ReglasResponsables tiene filas incompletas, fórmulas o duplicados; no se escribió nada.');
   const neededRules = plan.filas_responsabilidades_propuestas.length;
   const neededMilestones = plan.filas_hitos_propuestas.length;
-  if (rulesSheet.getLastRow() + neededRules > rulesSheet.getMaxRows() || hitosSheet.getLastRow() + neededMilestones > hitosSheet.getMaxRows()) {
+  if (neededRules > Math.max(0, rulesSheet.getMaxRows() - rulesSheet.getLastRow()) ||
+      neededMilestones > Math.max(0, hitosSheet.getMaxRows() - hitosSheet.getLastRow())) {
     throw new Error('Preflight: capacidad física insuficiente en ReglasResponsables o ReglasHitos; no se escribió nada.');
   }
   const allowed = new Set(PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_);
@@ -568,12 +688,33 @@ function previsualizarRecuperacionContinuidadFase2HV19() {
   authExigirAdminGlobal_();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) throw new Error('No existe un Spreadsheet activo.');
-  const report = configF2HForenseInterno_(ss, ctxCrearV18_());
-  const result = { solo_lectura: true, recuperacion_automatica_segura: report.recuperacion_automatica_segura,
+  const ctx = ctxCrearV18_();
+  const report = configF2HForenseInterno_(ss, ctx);
+  const plan = configContinuidadF2HPlanificar_(ctx);
+  const capacityRules = configF2HMedirCapacidadHoja_(ss, ctx, 'ReglasResponsables', plan.filas_responsabilidades_propuestas.length);
+  const capacityMilestones = configF2HMedirCapacidadHoja_(ss, ctx, 'ReglasHitos', plan.filas_hitos_propuestas.length);
+  const physicalCapacity = capacityRules.capacidad_fisica_suficiente && capacityMilestones.capacidad_fisica_suficiente;
+  const capacityBlocks = [capacityRules, capacityMilestones].filter(item => !item.capacidad_fisica_suficiente)
+    .map(item => item.hoja + ': requiere ' + item.reglas_pendientes + ', disponibles ' + item.capacidad_disponible_algoritmo_actual +
+      '; faltan ' + item.filas_adicionales_necesarias + ' filas físicas.');
+  const logicalIntegrity = report.recuperacion_automatica_segura && plan.errores_total === 0 && plan.conflictos_total === 0;
+  const safe = logicalIntegrity && physicalCapacity;
+  const result = { solo_lectura: true, integridad_logica_segura: logicalIntegrity, capacidad_fisica_suficiente: physicalCapacity,
+    capacidad: { reglas_responsables: capacityRules, reglas_hitos: capacityMilestones }, recuperacion_automatica_segura: safe,
     reglas_completas_reconocidas: report.reglas_fase2h_validas, reglas_pendientes: report.reglas_fase2h_pendientes,
-    filas_sospechosas: report.filas_sospechosas, bloqueos: report.recuperacion_bloqueada_por,
-    accion_recomendada: report.recuperacion_automatica_segura ? 'Puede reintentarse la aplicación idempotente bajo lock.' : 'No reparar automáticamente; revisar filas y auditoría antes de autorizar una corrección puntual.' };
+    filas_sospechosas: report.filas_sospechosas, bloqueos: report.recuperacion_bloqueada_por.concat(capacityBlocks, plan.errores, plan.conflictos),
+    nota_capacidad: 'La capacidad se mide desde la fila de append que determina ctxLimitesFilasV18_ y exige que el rango ya exista; FALSE puede elevar getLastRow() aunque el registro sea semánticamente vacío.',
+    accion_recomendada: safe ? 'Puede reintentarse la aplicación idempotente bajo lock.' : 'No reintentar: revisar integridad lógica y capacidad física por separado.' };
   Logger.log(JSON.stringify({ solo_lectura: result.solo_lectura, recuperacion_automatica_segura: result.recuperacion_automatica_segura,
+    integridad_logica_segura: result.integridad_logica_segura, capacidad_fisica_suficiente: result.capacidad_fisica_suficiente,
+    capacidad: Object.fromEntries(Object.entries(result.capacidad).map(([key, item]) => [key, { filas_fisicas: item.filas_fisicas,
+      ultima_fila_con_contenido: item.ultima_fila_con_contenido, ultima_fila_configuracion_valida: item.ultima_fila_configuracion_valida,
+      filas_semanticamente_vacias: item.filas_semanticamente_vacias, fila_inicial_escritura: item.fila_inicial_escritura,
+      fila_final_escritura: item.fila_final_escritura, reglas_pendientes: item.reglas_pendientes,
+      capacidad_disponible_algoritmo_actual: item.capacidad_disponible_algoritmo_actual,
+      filas_adicionales_necesarias: item.filas_adicionales_necesarias, capacidad_fisica_suficiente: item.capacidad_fisica_suficiente,
+      riesgo_rango_objetivo: item.riesgo_rango_objetivo, condicion_preflight_bloqueante: item.condicion_preflight_bloqueante }])),
+    nota_capacidad: result.nota_capacidad,
     reglas_completas_reconocidas: result.reglas_completas_reconocidas, reglas_pendientes: result.reglas_pendientes,
     filas_sospechosas: result.filas_sospechosas.length, bloqueos: result.bloqueos.slice(0, 6),
     bloqueos_omitidos: Math.max(0, result.bloqueos.length - 6), accion_recomendada: result.accion_recomendada }));

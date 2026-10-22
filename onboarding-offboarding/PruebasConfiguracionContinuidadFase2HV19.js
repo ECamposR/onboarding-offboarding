@@ -1,6 +1,6 @@
 function pruebaConfiguracionContinuidadFase2HV19Pura() {
   const assert = (ok, message) => { if (!ok) throw new Error('Configuración continuidad 2H: ' + message); };
-  const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxCabecerasV18_', 'ctxInsertarFilasV18_', 'ctxHojaV18_', 'authExigirAdminGlobal_',
+  const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxCabecerasV18_', 'ctxLimitesFilasV18_', 'ctxInsertarFilasV18_', 'ctxHojaV18_', 'authExigirAdminGlobal_',
     'authPerfilContextoV18_', 'procedimientosV19FlagActivo_'];
   const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
   const oldLock = LockService.getScriptLock, oldLog = Logger.log;
@@ -19,7 +19,7 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
   const hitosInitial = ops.map(op => configFase2FReglaJefe_(op.operacion_id));
   const systems = ['CORREO','PROKEY','PROCLOUD','ACADEMIA','SALESFORCE'].map(sistema_id => ({ sistema_id, nombre: sistema_id, activo: true }));
   const state = { admin: true, writes: 0, logs: [], flag: false, lock: true, failMilestoneBatchOnce: false, snapshotRules: null,
-    failCellClearBeforeOnce: false, failCellClearAfterOnce: false,
+    failCellClearBeforeOnce: false, failCellClearAfterOnce: false, physicalOverrides: {},
     validationActions: PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.slice(), formulaCell: null,
     tables: { Operaciones: ops, PerfilesProceso: profiles, Sistemas: systems, ReglasResponsables: legacy.concat(normalized, relations),
       ReglasHitos: hitosInitial, ReglasProveedor: ops.map(op => ({ regla_proveedor_id: 'P-' + op.operacion_id, alcance_tipo: 'OPERACION', alcance_id: op.operacion_id,
@@ -35,14 +35,16 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
   try {
     const validationRule = actions => ({ getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [actions, true], getAllowInvalid: () => false });
     const physicalSheet = table => ({
-      getMaxRows: () => 1100,
-      getLastRow: () => (state.tables[table] || []).length + 1,
+      getMaxRows: () => state.physicalOverrides[table] && state.physicalOverrides[table].maxRows || 1100,
+      getLastRow: () => state.physicalOverrides[table] && state.physicalOverrides[table].lastRow || (state.tables[table] || []).length + 1,
       getRange: (row, col, numRows, numCols) => ({
         getValues: () => {
           if (row === 1) return [DB[table].slice(col - 1, col - 1 + numCols)];
           const source = state.tables[table] || [];
           return Array.from({ length: numRows }, (_, offset) => {
-            const item = source[row + offset - 2] || {};
+            const absoluteRow = row + offset;
+            const override = state.physicalOverrides[table] && state.physicalOverrides[table].valuesByRow && state.physicalOverrides[table].valuesByRow[absoluteRow];
+            const item = override || source[row + offset - 2] || {};
             return DB[table].slice(col - 1, col - 1 + numCols).map(key => item[key] === undefined ? '' : item[key]);
           });
         },
@@ -80,6 +82,19 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
       return matches[0] || null;
     };
     ctxCabecerasV18_ = (_ctx, name) => DB[name].slice();
+    ctxLimitesFilasV18_ = (_ctx, name) => {
+      const sheet = physicalSheet(name), lastContentRow = sheet.getLastRow();
+      const source = (state.tables[name] || []).filter(row => name !== 'ReglasResponsables' || !procedimientosV19FilaResponsabilidadVacia_(row));
+      let lastDataRow = 1;
+      source.forEach((row, index) => {
+        const hasData = DB[name].some(field => !['activo','seleccion_manual','aprobacion_requerida'].includes(field) && row[field] !== '' && row[field] != null) ||
+          ['activo','seleccion_manual','aprobacion_requerida'].some(field => row[field] === true);
+        if (hasData) lastDataRow = index + 2;
+      });
+      lastDataRow = Math.min(lastDataRow, lastContentRow);
+      return { physicalRows: sheet.getMaxRows(), lastContentRow, lastDataRow,
+        firstAvailableRow: Math.max(lastContentRow, lastDataRow) + 1 };
+    };
     ctxInsertarFilasV18_ = (_ctx, name, rows) => {
       state.writes++;
       if (name === 'ReglasHitos' && state.failMilestoneBatchOnce) {
@@ -120,6 +135,54 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
     assert(state.logs[0].length < 8000, 'resumen compacto no se trunca en Logger (' + state.logs[0].length + ' chars)');
     assert(state.writes === 0 && JSON.stringify(state.tables.ReglasResponsables) === legacyBaseline && JSON.stringify(state.tables.ReglasHitos) === hitoBaseline &&
       JSON.stringify(state.tables.ReglasProveedor) === providerBaseline && state.logs.length === 1, 'el resumen es de solo lectura y emite un único JSON compacto');
+
+    const capacitySnapshot = JSON.stringify(state.tables);
+    state.physicalOverrides.ReglasResponsables = { maxRows: 100, lastRow: 52, valuesByRow: {
+      51: { seleccion_manual: false, activo: false }, 52: { seleccion_manual: false, activo: false }
+    } };
+    state.physicalOverrides.ReglasHitos = { maxRows: 100, lastRow: 86, valuesByRow: {
+      85: { activo: false, aprobacion_requerida: false }, 86: { activo: false, aprobacion_requerida: false }
+    } };
+    const fakeSs = { getSheetByName: name => name === 'ReglasResponsables' ? rulesPhysical : milestonesPhysical };
+    const exactRulesCapacity = configF2HMedirCapacidadHoja_(fakeSs, ctxCrearV18_(), 'ReglasResponsables', 48, { rows: [], anomalies: [] });
+    const exactMilestoneCapacity = configF2HMedirCapacidadHoja_(fakeSs, ctxCrearV18_(), 'ReglasHitos', 14);
+    assert(exactRulesCapacity.capacidad_fisica_suficiente && exactRulesCapacity.capacidad_disponible_algoritmo_actual === 48 &&
+      exactRulesCapacity.fila_inicial_escritura === 53 && exactRulesCapacity.fila_final_escritura === 100 &&
+      exactRulesCapacity.filas_semanticamente_vacias >= 2, 'capacidad exacta cuenta FALSE como vacío semántico pero mantiene el límite físico del algoritmo');
+    assert(exactMilestoneCapacity.capacidad_fisica_suficiente && exactMilestoneCapacity.capacidad_disponible_algoritmo_actual === 14 &&
+      exactMilestoneCapacity.fila_inicial_escritura === 87 && exactMilestoneCapacity.fila_final_escritura === 100 &&
+      exactMilestoneCapacity.filas_semanticamente_vacias >= 2, 'capacidad exacta de hitos trata FALSE como vacío semántico sin ampliar filas');
+    state.physicalOverrides.ReglasResponsables.maxRows = 99;
+    state.physicalOverrides.ReglasHitos.maxRows = 99;
+    const lowRulesCapacity = configF2HMedirCapacidadHoja_(fakeSs, ctxCrearV18_(), 'ReglasResponsables', 48, { rows: [], anomalies: [] });
+    const lowMilestoneCapacity = configF2HMedirCapacidadHoja_(fakeSs, ctxCrearV18_(), 'ReglasHitos', 14);
+    assert(!lowRulesCapacity.capacidad_fisica_suficiente && lowRulesCapacity.filas_adicionales_necesarias === 1 &&
+      lowRulesCapacity.condicion_preflight_bloqueante.includes('getLastRow() + pendientes') &&
+      !lowMilestoneCapacity.capacidad_fisica_suficiente && lowMilestoneCapacity.filas_adicionales_necesarias === 1,
+      'capacidad insuficiente informa la condición preflight y filas faltantes por hoja');
+    assert(JSON.stringify(state.tables) === capacitySnapshot && state.writes === 0, 'la medición de capacidad no escribe ni altera tablas');
+    state.physicalOverrides = {};
+
+    const preflightPlan = configContinuidadF2HPlanificar_(ctxCrearV18_());
+    state.physicalOverrides.ReglasResponsables = { maxRows: 122, lastRow: state.tables.ReglasResponsables.length + 1 };
+    state.physicalOverrides.ReglasHitos = { maxRows: 22, lastRow: state.tables.ReglasHitos.length + 1 };
+    configF2HValidarPreflightEscritura_(ctxCrearV18_(), preflightPlan);
+    state.physicalOverrides.ReglasResponsables.maxRows--;
+    let capacityPreflightError = '';
+    const writesBeforeCapacityPreflight = state.writes;
+    try { configF2HValidarPreflightEscritura_(ctxCrearV18_(), preflightPlan); } catch (error) { capacityPreflightError = error.message; }
+    assert(capacityPreflightError.includes('capacidad física insuficiente') && state.writes === writesBeforeCapacityPreflight,
+      'preflight admite capacidad exacta y bloquea una fila menos sin escribir');
+    state.physicalOverrides = {};
+
+    const capacityPreview = previsualizarRecuperacionContinuidadFase2HV19();
+    assert(!capacityPreview.integridad_logica_segura && capacityPreview.capacidad_fisica_suficiente && !capacityPreview.recuperacion_automatica_segura &&
+      capacityPreview.bloqueos.some(message => message.includes('intenciones')),
+      'la previsualización distingue bloqueo lógico de capacidad física');
+    const capacityDiagnostic = diagnosticarCapacidadRecuperacionContinuidadFase2HV19();
+    assert(capacityDiagnostic.solo_lectura && capacityDiagnostic.reglas_responsables.reglas_pendientes === 49 &&
+      capacityDiagnostic.reglas_hitos.reglas_pendientes === 14 && state.logs[state.logs.length - 1].length < 8000 && state.writes === 0,
+      'el diagnóstico ADMIN informa pendientes por hoja sin escrituras');
     assert(PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes('EJECUTAR_CAMBIO_CUSTODIO_CONTINUIDAD') &&
       PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_.includes('EJECUTAR_LIBERACION_CONTINUIDAD'),
       'el catálogo canónico incluye las dos acciones técnicas y alimenta la validación del instalador');
@@ -496,6 +559,12 @@ function pruebaConfiguracionContinuidadFase2HV19Pura() {
     const recoveryPreview = previsualizarRecuperacionContinuidadFase2HV19();
     assert(recoveryPreview.recuperacion_automatica_segura && recoveryPreview.reglas_completas_reconocidas === 49,
       'forense reconoce reglas completas auditadas y permite reintento de las faltantes: ' + JSON.stringify(recoveryPreview));
+    state.physicalOverrides.ReglasHitos = { maxRows: 20, lastRow: state.tables.ReglasHitos.length + 1 };
+    const insufficientRecoveryPreview = previsualizarRecuperacionContinuidadFase2HV19();
+    assert(insufficientRecoveryPreview.integridad_logica_segura && !insufficientRecoveryPreview.capacidad_fisica_suficiente &&
+      !insufficientRecoveryPreview.recuperacion_automatica_segura && insufficientRecoveryPreview.bloqueos.some(message => message.includes('ReglasHitos')),
+      'la previsualización rechaza capacidad insuficiente aun con integridad lógica correcta');
+    state.physicalOverrides = {};
     const intentToTamper = state.tables.Auditoria.find(row => String(row.evento_id || '').includes('INTENT-CFG-F2H-RESP-'));
     const priorIntentValue = intentToTamper.valor_nuevo;
     intentToTamper.valor_nuevo = '{"corrupto":true}';
