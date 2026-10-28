@@ -3,7 +3,7 @@ function pruebaJefaturasV19Pura() {
   const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxFilasPorIndiceV18_', 'ctxCabecerasV18_', 'ctxEscribirRangoV18_', 'ctxInsertarFilasV18_',
     'authPerfilContextoV18_', 'authTienePermisoContextoV18_', 'authConstruirPerfilContextoV18_', 'authExigirAdminGlobal_', 'movEstadoTerminalV18_', 'continuidadV19Guardar_',
     'continuidadV19RecuperarAuditoriasPendientes_', 'dbNuevoId_', 'jefaturaV19AsignarActual_', 'jefaturaV19ConfirmarReasignacion_', 'jefaturaV19PrevisualizarReasignacion_',
-    'jefaturaV19CapturarSnapshotMovimiento_', 'jefaturaV19DiscrepanciaMovimiento_', 'jefaturaV19ExigirAutorizador_', 'jefaturaV19RecuperarAuditoriaMovimiento_', 'diagnosticarJefaturasV19',
+    'jefaturaV19CapturarSnapshotMovimiento_', 'jefaturaV19DiscrepanciaMovimiento_', 'jefaturaV19MovimientosConIdentidadPendienteF2H_', 'diagnosticarIdentidadesJefesContinuidadV19', 'jefaturaV19ExigirAutorizador_', 'jefaturaV19RecuperarAuditoriaMovimiento_', 'diagnosticarJefaturasV19',
     'procedimientosV19FlagActivo_', 'procedimientosV19ValidarInstaladorPreflight_', 'jefaturaV19DatosAdministracion_', 'jefaturaV19PrevisualizarAsignacionActual_',
     'jefaturaV19PrevisualizarVinculacionInicial_', 'jefaturaV19ConfirmarVinculacionInicial_', 'jefaturaV19RecuperarAuditoriaVinculacion_'];
   const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
@@ -290,6 +290,41 @@ function pruebaJefaturasV19Pura() {
     assert(diagnostic.solo_lectura && diagnostic.escrituras === 0 && diagnostic.motor_activo === false && JSON.stringify(state.tables) === beforeDiagnostic,
       'diagnóstico autorizado es solo lectura y respeta flag apagado');
     assert(state.tables.ContinuidadAccesos.find(row => row.continuidad_id === 'C-APPROVED').decidida_por === 'jefe1@demo.invalid', 'la auditoría histórica conserva al aprobador original');
+
+    const diagnosticPeople = [
+      { persona_id: 'P-DIAG-MISSING', jefe_inmediato_usuario_id: '' },
+      { persona_id: 'P-DIAG-INACTIVE', jefe_inmediato_usuario_id: 'U-X' },
+      { persona_id: 'P-DIAG-UNKNOWN', jefe_inmediato_usuario_id: 'U-MISSING' },
+      { persona_id: 'P-DIAG-SCOPE', jefe_inmediato_usuario_id: 'U-NONE' }
+    ];
+    state.tables.Personas.push(...diagnosticPeople);
+    const diagnosticStates = [
+      ['', 'PENDIENTE_VINCULACION'], ['U-X', 'VERIFICADA'], ['U-MISSING', 'VERIFICADA'], ['U-NONE', 'VERIFICADA']
+    ];
+    state.tables.Personas[0].jefe_inmediato_usuario_id = state.tables.Movimientos[0].jefatura_autorizador_actual_usuario_id;
+    diagnosticStates.forEach(([assignedId, verification], index) => state.tables.Movimientos.push({
+      movimiento_id: 'OFF-DIAG-' + index, codigo: 'OFF-DIAG-' + index, persona_id: diagnosticPeople[index].persona_id,
+      operacion_id: 'SV-SS', tipo: 'OFFBOARDING', estado: 'EN_BAJA',
+      jefe_inmediato_usuario_id_snapshot: assignedId, jefatura_autorizador_actual_usuario_id: assignedId,
+      jefatura_verificacion_estado: verification
+    }));
+    const beforeIdentityDiagnostic = JSON.stringify(state.tables);
+    const identityDiagnostic = diagnosticarIdentidadesJefesContinuidadV19();
+    assert(identityDiagnostic.solo_lectura && identityDiagnostic.escrituras === 0 && identityDiagnostic.movimientos_offboarding_abiertos_examinados === 5 &&
+      identityDiagnostic.identidades_jefe_pendientes_segun_resumen_fase2h === 1 && JSON.stringify(state.tables) === beforeIdentityDiagnostic,
+      'diagnóstico de identidades coincide con el contador Fase 2H y no escribe');
+    assert(identityDiagnostic.autoridades_no_validables === 4 && identityDiagnostic.movimientos_afectados.some(row => row.motivo_tecnico === 'SIN_IDENTIDAD_NOMINATIVA') &&
+      identityDiagnostic.movimientos_afectados.some(row => row.motivo_tecnico === 'IDENTIDAD_INACTIVA') &&
+      identityDiagnostic.movimientos_afectados.some(row => row.motivo_tecnico === 'IDENTIDAD_INEXISTENTE_O_AMBIGUA') &&
+      identityDiagnostic.movimientos_afectados.some(row => row.motivo_tecnico === 'SIN_PERMISO_O_ALCANCE'),
+      'diagnóstico distingue falta de identidad, identidad inactiva/inexistente y permisos insuficientes: ' + JSON.stringify(identityDiagnostic));
+    state.actor = 'rrhh@demo.invalid';
+    let identityDiagnosticRejected = false;
+    try { diagnosticarIdentidadesJefesContinuidadV19(); } catch (error) { identityDiagnosticRejected = /ADMIN global/.test(error.message); }
+    assert(identityDiagnosticRejected && JSON.stringify(state.tables) === beforeIdentityDiagnostic, 'diagnóstico nominativo exige ADMIN global');
+    state.actor = 'admin@demo.invalid';
+    state.tables.Personas.splice(state.tables.Personas.length - diagnosticPeople.length, diagnosticPeople.length);
+    state.tables.Movimientos.splice(state.tables.Movimientos.length - diagnosticStates.length, diagnosticStates.length);
 
     // Exercise the additive migration from the installed 1.4.0 Users schema,
     // including a safely retryable partial append before the identifier value.

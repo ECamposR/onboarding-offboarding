@@ -224,6 +224,62 @@ function jefaturaV19DiscrepanciaMovimiento_(ctx, movement) {
     estado: String(movement.jefatura_verificacion_estado || 'PENDIENTE_VINCULACION') };
 }
 
+/** Mismo criterio de conteo que el resumen Fase 2H, extraído para evitar divergencias. */
+function jefaturaV19MovimientosConIdentidadPendienteF2H_(ctx) {
+  return ctxLeerTablaV18_(ctx, 'Movimientos').filter(movement => movement.tipo === 'OFFBOARDING' &&
+    !movEstadoTerminalV18_(movement.estado) &&
+    (!['VERIFICADA', 'REASIGNADA'].includes(String(movement.jefatura_verificacion_estado || '')) ||
+      !String(movement.jefatura_autorizador_actual_usuario_id || movement.jefe_inmediato_usuario_id_snapshot || '')));
+}
+
+/** Diagnóstico nominativo ADMIN; reutiliza la misma validación que crea aprobaciones reales. */
+function diagnosticarIdentidadesJefesContinuidadV19() {
+  authExigirAdminGlobal_();
+  const ctx = ctxCrearV18_();
+  const allOpen = ctxLeerTablaV18_(ctx, 'Movimientos').filter(movement => movement.tipo === 'OFFBOARDING' &&
+    !movEstadoTerminalV18_(movement.estado));
+  const summaryPending = new Set(jefaturaV19MovimientosConIdentidadPendienteF2H_(ctx).map(row => String(row.movimiento_id || '')));
+  const affected = [];
+  allOpen.forEach(movement => {
+    let error = '';
+    try {
+      continuidadV19AprobadorEsperado_(ctx, movement, { approvalRequired: true, role: 'JEFE_INMEDIATO' });
+    } catch (cause) {
+      error = String(cause && cause.message || cause);
+    }
+    if (!error && !summaryPending.has(String(movement.movimiento_id || ''))) return;
+    const state = String(movement.jefatura_verificacion_estado || 'PENDIENTE_VINCULACION');
+    const assignedId = String(movement.jefatura_autorizador_actual_usuario_id || movement.jefe_inmediato_usuario_id_snapshot || '');
+    const hasAssigned = !!assignedId;
+    let assignedUser = null;
+    if (assignedId) {
+      try { assignedUser = jefaturaV19UsuarioPorId_(ctx, assignedId); } catch (_) {}
+    }
+    let motivo;
+    if (!hasAssigned) motivo = 'SIN_IDENTIDAD_NOMINATIVA';
+    else if (!['VERIFICADA', 'REASIGNADA'].includes(state)) motivo = 'VINCULACION_NO_VERIFICADA';
+    else if (error.includes('difiere') || error.includes('cambió')) motivo = 'DISCREPANCIA_JEFATURA';
+    else if (!assignedUser) motivo = 'IDENTIDAD_INEXISTENTE_O_AMBIGUA';
+    else if (assignedUser.activo !== true) motivo = 'IDENTIDAD_INACTIVA';
+    else if (error.includes('permisos') || error.includes('alcance')) motivo = 'SIN_PERMISO_O_ALCANCE';
+    else motivo = 'AUTORIDAD_NO_VALIDABLE';
+    let intervencion = 'Revisar la vinculación nominativa en Administración > Jefaturas; no usar el correo histórico como identidad.';
+    if (motivo === 'DISCREPANCIA_JEFATURA') intervencion = 'RR. HH. debe revisar y confirmar expresamente la reasignación de autoridad pendiente.';
+    else if (motivo === 'IDENTIDAD_INACTIVA' || motivo === 'IDENTIDAD_INEXISTENTE_O_AMBIGUA' || motivo === 'SIN_PERMISO_O_ALCANCE') intervencion = 'Verificar que exista una única identidad nominativa activa y conserve permisos vigentes con alcance en la operación.';
+    else if (motivo === 'VINCULACION_NO_VERIFICADA') intervencion = 'Completar la vinculación o verificación nominativa expresa del snapshot.';
+    affected.push({ movimiento_id: String(movement.movimiento_id || ''), codigo: String(movement.codigo || ''),
+      operacion_id: String(movement.operacion_id || ''), tipo: String(movement.tipo || ''), estado_movimiento: String(movement.estado || ''),
+      estado_jefatura: state, motivo_tecnico: motivo, detalle: error || 'La autoridad no supera las precondiciones nominativas.',
+      contado_como_pendiente_en_resumen_fase2h: summaryPending.has(String(movement.movimiento_id || '')), intervencion_sugerida: intervencion });
+  });
+  const result = { solo_lectura: true, motor_activo: procedimientosV19FlagActivo_(ctx),
+    movimientos_offboarding_abiertos_examinados: allOpen.length,
+    identidades_jefe_pendientes_segun_resumen_fase2h: summaryPending.size, autoridades_no_validables: affected.length,
+    movimientos_afectados: affected, escrituras: 0 };
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
 function jefaturaV19CapturarSnapshotMovimiento_(ctx, person, operationId, legacyEmail, now, createdBy, personIsNew) {
   let managerId = String(person && person.jefe_inmediato_usuario_id || '');
   let manager = null;

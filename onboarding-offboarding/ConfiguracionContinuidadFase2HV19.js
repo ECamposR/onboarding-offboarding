@@ -167,9 +167,7 @@ function configContinuidadF2HPlanificar_(ctx) {
     if (!permissions.some(row => row.rol === role && (row.operacion_id === operationId || row.operacion_id === '*'))) permissionGaps.push({ operacion_id: operationId, rol: role });
   }));
   if (permissionGaps.length) warnings.push('Las reglas no conceden permisos. Faltan asignaciones de rol/operación en Permisos para ' + permissionGaps.length + ' combinaciones; sus actuaciones seguirán bloqueadas hasta habilitar identidades conforme a la política vigente.');
-  const movements = ctxLeerTablaV18_(ctx, 'Movimientos').filter(row => row.tipo === 'OFFBOARDING' && !movEstadoTerminalV18_(row.estado));
-  const identityPending = movements.filter(row => !['VERIFICADA', 'REASIGNADA'].includes(String(row.jefatura_verificacion_estado || '')) ||
-    !String(row.jefatura_autorizador_actual_usuario_id || row.jefe_inmediato_usuario_id_snapshot || '')).length;
+  const identityPending = jefaturaV19MovimientosConIdentidadPendienteF2H_(ctx).length;
   if (identityPending) warnings.push(identityPending + ' movimientos abiertos no tienen jefe nominativo verificado; sus aprobaciones quedan bloqueadas hasta vinculación/revisión explícita.');
   warnings.push('México usa provisionalmente JEFE_INMEDIATO para autorizar continuidad; la regla instalada no reasigna ni cambia decisiones históricas.');
   warnings.push('La fecha de salida no confirma la salida: la notificación prioritaria a IT requiere una acción/evento de salida efectiva pendiente de integración; esta fase no crea ni envía notificaciones.');
