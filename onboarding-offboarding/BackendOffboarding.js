@@ -1774,9 +1774,12 @@ function apiCrearOffboarding(
         datos.operacion_id
       );
 
-    const salidaYaEfectiva =
-      hoy >=
-      datos.fecha_salida_iso;
+    // El snapshot V1.9 identifica inequívocamente el flujo configurable. En
+    // ese flujo fecha_efectiva es prevista; la ruta V1.8 conserva su semántica.
+    const salidaYaEfectiva = salidaEfectivaV19TransicionLegacyPorFecha_({
+      tipo: 'OFFBOARDING', perfil_proceso_id: tareas.perfil_proceso_id,
+      procedimiento_snapshot_json: tareas.procedimiento_snapshot_json
+    }, hoy, datos.fecha_salida_iso);
 
     const jefaturaCtx = ctxCrearV18_();
     const personaSnapshot = datos.persona_id
@@ -3753,6 +3756,18 @@ function offRecalcularMovimientoSinLock_(
     offExigirOffboarding_(
       movimientoId
     );
+
+  // Los movimientos con snapshot declarativo V1.9 requieren confirmación
+  // explícita; el recálculo legacy conserva intactas las filas sin marcador.
+  if (salidaEfectivaV19EsMovimientoGestionado_(movimiento)) {
+    const tareasV19 = dbBuscar_('Tareas', { movimiento_id: movimientoId });
+    return {
+      movimiento_id: movimientoId,
+      estado: movimiento.estado,
+      estado_etiqueta: tareaEtiquetaMovimiento_(movimiento.estado),
+      resumen: tareaResumenEstados_(tareasV19)
+    };
+  }
 
   const tareas =
     dbBuscar_(

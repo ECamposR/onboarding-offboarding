@@ -1634,7 +1634,9 @@ function tareaPrepararRecalculoContextoV18_(ctx, movimiento, tareas, usuario, mo
       }
     }
   } else if (movimiento.tipo === 'OFFBOARDING') {
-    if (fechaMovimiento && hoy >= fechaMovimiento) {
+    const flujoSalidaV19 = typeof salidaEfectivaV19EsMovimientoGestionado_ === 'function' &&
+      salidaEfectivaV19EsMovimientoGestionado_(movimiento);
+    if (!flujoSalidaV19 && fechaMovimiento && hoy >= fechaMovimiento) {
       const personaCoincidencias = ctxFilasPorIndiceV18_(
         ctx,
         'Personas',
@@ -1662,18 +1664,24 @@ function tareaPrepararRecalculoContextoV18_(ctx, movimiento, tareas, usuario, mo
       }
     }
 
-    movimientoActualizado.estado = 'EN_BAJA';
-    if (movimiento.estado === 'CANCELACION_EN_PROCESO') {
-      movimientoActualizado.estado = 'CANCELACION_EN_PROCESO';
-    } else if (movimiento.estado === 'CANCELADO') {
-      movimientoActualizado.estado = 'CANCELADO';
-    } else if (
+    // Para V1.9, los recálculos de tareas no completan el offboarding. Una
+    // futura acción administrativa explícita resolverá estado y cierre.
+    if (flujoSalidaV19) {
+      movimientoActualizado.estado = movimiento.estado;
+    } else {
+      movimientoActualizado.estado = 'EN_BAJA';
+      if (movimiento.estado === 'CANCELACION_EN_PROCESO') {
+        movimientoActualizado.estado = 'CANCELACION_EN_PROCESO';
+      } else if (movimiento.estado === 'CANCELADO') {
+        movimientoActualizado.estado = 'CANCELADO';
+      } else if (
       resumen.obligatorias > 0 &&
       resumen.pendientes_obligatorias === 0 &&
       fechaMovimiento &&
       hoy >= fechaMovimiento
-    ) {
-      movimientoActualizado.estado = 'COMPLETADO';
+      ) {
+        movimientoActualizado.estado = 'COMPLETADO';
+      }
     }
   }
 

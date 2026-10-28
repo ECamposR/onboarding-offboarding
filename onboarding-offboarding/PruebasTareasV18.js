@@ -250,6 +250,23 @@ function pruebaCambioTareaV18Pura() {
   tareaPruebaAfirmarV18_(recalcOffboarding.personaActualizada.estado_laboral === 'INACTIVO', 'desactivación por fecha de salida');
   tareaPruebaAfirmarV18_(recalcOffboarding.eventos.length === 2, 'auditorías agrupables de offboarding');
 
+  const snapshotV19 = JSON.stringify({ schema: 1, perfil_proceso_id: 'PP-OP-1', operacion_id: 'OP-1', tipo_movimiento: 'OFFBOARDING' });
+  const offboardingV19 = { ...offboarding, perfil_proceso_id: 'PP-OP-1', procedimiento_snapshot_json: snapshotV19 };
+  const ctxOffboardingV19 = tareaContextoPuroV18_({
+    Operaciones: [{ operacion_id: 'OP-1', activa: true, zona_horaria: 'America/El_Salvador' }],
+    Movimientos: [offboardingV19], Tareas: [],
+    Personas: [{ ...persona, estado_laboral: 'ACTIVO' }]
+  });
+  const recalcOffboardingV19 = tareaPrepararRecalculoContextoV18_(
+    ctxOffboardingV19, offboardingV19, [tareaFixtureTareaV18_({ estado: 'COMPLETADA' })], usuario.email, ''
+  );
+  tareaPruebaAfirmarV18_(recalcOffboardingV19.movimiento.estado === 'EN_BAJA' && !recalcOffboardingV19.movimientoActualizado,
+    'V1.9: fecha prevista y tareas completas no cierran el offboarding');
+  tareaPruebaAfirmarV18_(recalcOffboardingV19.personaActualizada === null && recalcOffboardingV19.eventos.length === 0,
+    'V1.9: recálculo no cambia estado laboral ni genera auditoría de salida efectiva');
+  tareaPruebaAfirmarV18_(ctxOffboardingV19.tables.Personas[0].estado_laboral === 'ACTIVO',
+    'V1.9: el snapshot mantiene intacto el estado histórico de la persona');
+
   const resumenLegacy = tareaResumenEstados_([
     tareaFixtureTareaV18_({ estado: 'COMPLETADA' }),
     tareaFixtureTareaV18_({ tarea_id: 'T-2', estado: 'PENDIENTE', critica_preingreso: true })
@@ -277,6 +294,7 @@ function pruebaCambioTareaV18Pura() {
       'tarea/movimiento ausentes, autorización y conflicto',
       'recálculo sin cambio y con cambio',
       'activación de persona por fecha',
+      'offboarding legacy por fecha y bloqueo de transiciones V1.9 por snapshot',
       'resumen del delta equivalente al detalle'
     ]
   };
