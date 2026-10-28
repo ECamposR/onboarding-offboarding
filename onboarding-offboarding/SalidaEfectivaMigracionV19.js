@@ -237,7 +237,7 @@ function salidaEfectivaV19ReglasResponsablePlan_(ss, ctx) {
   SALIDA_EFECTIVA_V19_OPERACIONES_.forEach(operationId => {
     const role = operationId === 'SV-SA' || operationId === 'SV-SM' ? 'GERENCIA' : 'RRHH';
     try {
-      const resolved = procedimientosV19ResolverResponsable_({ operaciones, perfiles: ctxLeerTablaV18_(ctx, 'PerfilesProceso'), reglas_responsables: simulated }, operationId, SALIDA_EFECTIVA_V19_ACTION_);
+      const resolved = procedimientosV19ResolverResponsable_({ operaciones: operations, perfiles: ctxLeerTablaV18_(ctx, 'PerfilesProceso'), reglas_responsables: simulated }, operationId, SALIDA_EFECTIVA_V19_ACTION_);
       const ok = resolved.rol === role && resolved.seleccion_manual === false && resolved.origen === 'OPERACION';
       matrix.push({ operacion_id: operationId, rol_actual: alreadyTargeted.find(row => row.operacion_id === operationId)?.rol_responsable || '',
         rol_propuesto: role, rol_simulado: resolved.rol, origen: resolved.origen, coincide: ok });
