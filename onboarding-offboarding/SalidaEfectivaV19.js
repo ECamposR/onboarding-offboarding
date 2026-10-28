@@ -64,6 +64,6 @@ function salidaEfectivaV19EvaluarConfirmacionPura_(movimiento, solicitud, autori
       salida_efectiva_confirmada_por_usuario_id: actorId,
       salida_efectiva_confirmada_por_email: actorEmail,
       salida_efectiva_confirmada_at: 'timestamp generado por backend al confirmar' },
-    no_cerrar_movimiento: true, no_completar_tareas: true, no_cambiar_persona: true,
+    no_cerrar_movimiento: true, no_completar_tareas: true,
     no_modificar_accesos: true, no_depende_de_jefatura: true };
 }

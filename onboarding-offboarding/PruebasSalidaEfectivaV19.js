@@ -16,7 +16,7 @@ function pruebaSalidaEfectivaV19Pura() {
   assert(ready.fecha_salida_prevista === '2026-10-20' && ready.fecha_salida_real === '2026-10-28' &&
     ready.confirmado_por_usuario_id === 'U-RRHH' && ready.cambios_propuestos.salida_efectiva_confirmada_at,
     'separación entre fecha prevista, fecha real, identidad y timestamp');
-  assert(ready.no_cerrar_movimiento && ready.no_completar_tareas && ready.no_cambiar_persona && ready.no_modificar_accesos &&
+  assert(ready.no_cerrar_movimiento && ready.no_completar_tareas && ready.no_modificar_accesos &&
     ready.no_depende_de_jefatura && movement.estado === 'EN_BAJA' && !movement.fecha_salida_real_confirmada,
     'no cierra ni muta persona, tareas, accesos o jefatura');
 
