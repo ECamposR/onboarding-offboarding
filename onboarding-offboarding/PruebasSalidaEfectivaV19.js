@@ -283,8 +283,8 @@ function pruebaSalidaEfectivaV19ServicioContextoPura() {
   try {
     let eventGate = false;
     try { salidaEfectivaV19ConfirmarInterno_('M-SE', '2026-10-28'); }
-    catch (error) { eventGate = /outbox idempotente/.test(error.message); }
-    assert(eventGate && writes === 0, 'flag activo no habilita el servicio mientras falta el productor de evento IT');
+    catch (error) { eventGate = /despacho prioritario a IT/.test(error.message); }
+    assert(eventGate && writes === 0, 'flag activo no habilita confirmación hasta validar el circuito prioritario IT');
   } finally { ctxCrearV18_ = originalCtxFactory; LockService.getScriptLock = originalLockFactory; ctxEscribirRangoV18_ = originalWriterForGate; }
   let contextReads = 0;
   ctxCrearV18_ = () => { contextReads++; return fixture.ctx; };

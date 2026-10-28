@@ -73,12 +73,159 @@ function pruebaNotificacionesV19Pura() {
   const diag = diagnosticarNotificacionesV19_(ctx);
   afirmar(diag.configuracion.activas === false && diag.configuracion.modo === 'PRUEBA' && diag.reglas.invalidas >= 1 && diag.miembros.invalidos === 1, 'diagnóstico');
   pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid);
+  pruebaOutboxSalidaEfectivaV19_(afirmar, invalid);
   pruebaFilasLogicasNotificacionesV19_(afirmar);
   pruebaVerificacionInstalacionV19_(afirmar);
   pruebaInstaladorNotificacionesV19_(afirmar);
   pruebaMigracionSchemaNotificacionesV19_(afirmar);
   pruebaOrquestacionNotificacionesV19_(afirmar);
   return { ok: true };
+}
+
+function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
+  const baseContextFactory = ctxCrearV18_;
+  const actorEmail = 'rrhh@example.test';
+  const movement = {
+    movimiento_id: 'M-OUTBOX', persona_id: 'P-OUTBOX', codigo: 'OFF-OUTBOX', tipo: 'OFFBOARDING',
+    operacion_id: 'SV-SS', estado: 'COMPLETADO', perfil_proceso_id: 'PP-SV-SS',
+    procedimiento_snapshot_json: JSON.stringify({ schema: 1, perfil_proceso_id: 'PP-SV-SS', operacion_id: 'SV-SS', tipo_movimiento: 'OFFBOARDING' }),
+    fecha_salida_real_confirmada: '2026-10-28', salida_efectiva_confirmada_por_usuario_id: 'U-RRHH',
+    salida_efectiva_confirmada_por_email: actorEmail, salida_efectiva_confirmada_at: '2026-10-28T18:00:00Z'
+  };
+  const audit = { evento_id: 'SEV19:CONFIRMADA:M-OUTBOX', fecha_hora: new Date('2026-10-28T18:00:00Z'),
+    usuario: actorEmail, entidad: 'MOVIMIENTO', entidad_id: 'M-OUTBOX', accion: 'CONFIRMAR_SALIDA_EFECTIVA',
+    valor_anterior: '{}', valor_nuevo: JSON.stringify({ fecha_salida_real: '2026-10-28', usuario_id: 'U-RRHH',
+      email: actorEmail, confirmado_at: '2026-10-28T18:00:00Z', persona_id: 'P-OUTBOX',
+      estado_laboral_persona_antes: 'ACTIVO', estado_laboral_persona_despues: 'INACTIVO' }), motivo: 'Fixture' };
+  const makeCtx = (opts) => {
+    const o = opts || {};
+    const records = {
+      EventosNotificacion: o.events || [], Movimientos: [o.movement || movement], Operaciones: [{ operacion_id: 'SV-SS', activa: true }],
+      Auditoria: o.audits || [audit], Personas: [{ persona_id: 'P-OUTBOX', estado_laboral: o.personState || 'INACTIVO' }],
+      ContinuidadAccesos: o.continuity || [], Notificaciones: o.deliveries || [],
+      Configuracion: [{ clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: o.flag || 'NO' }, { clave: 'VERSION_DB', valor: '1.7.0' },
+        { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: 'SI' }, { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRUEBA' },
+        { clave: 'NOTIFICACIONES_V19_EMAIL_PRUEBA', valor: 'qa@example.test' }, { clave: 'NOTIFICACIONES_V19_DESDE', valor: '2000-01-01T00:00:00Z' }]
+    };
+    const schemas = Object.fromEntries(Object.keys(records).map(name => [name, DB[name]]));
+    const sheets = {};
+    Object.keys(records).forEach(name => {
+      const matrix = [DB[name], ...records[name].map(record => DB[name].map(column => record[column] == null ? '' : record[column]))];
+      sheets[name] = ctxPruebaHojaDBV18_(matrix);
+    });
+    const eventSheet = sheets.EventosNotificacion;
+    const originalGetRange = eventSheet.getRange;
+    eventSheet.getRange = (row, column, height, width) => {
+      const range = originalGetRange(row, column, height, width);
+      range.getFormulas = () => Array.from({ length: height }, () => Array.from({ length: width }, () => ''));
+      range.getDataValidation = () => o.validation === false ? null : ({
+        getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [o.allowedCodes || NOTIFICACION_V19_EVENTOS.slice()]
+      });
+      return range;
+    };
+    return baseContextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+  };
+  const ctx = makeCtx({});
+  const originalMail = typeof MailApp === 'undefined' ? null : MailApp.sendEmail;
+  let mails = 0;
+  if (typeof MailApp !== 'undefined') MailApp.sendEmail = () => { mails++; };
+  try {
+    const first = notificacionV19EncolarSalidaEfectivaSeguro_(ctx, { movimiento_id: 'M-OUTBOX' });
+    const second = notificacionV19EncolarSalidaEfectivaSeguro_(ctx, { movimiento_id: 'M-OUTBOX' });
+    const events = ctxLeerTablaV18_(ctx, 'EventosNotificacion');
+    afirmar(first.creado && !second.creado && events.length === 1 && events[0].estado === 'PENDIENTE' &&
+      events[0].evento_id === 'EV19:SALIDA_EFECTIVA:M-OUTBOX' && events[0].dedupe_key === 'NEGOCIO:SALIDA_EFECTIVA:M-OUTBOX',
+      'confirmación válida y dos reintentos idénticos producen un evento PENDIENTE estable único');
+    afirmar(JSON.parse(events[0].datos_json).fecha_salida_real === '2026-10-28' &&
+      JSON.parse(events[0].datos_json).confirmado_por_usuario_id === 'U-RRHH' &&
+      JSON.parse(events[0].datos_json).continuidad_estado_resumen === 'SIN_SOLICITUD',
+      'payload deriva solo de la confirmación auditada y contexto real de continuidad');
+    const confirmation = notificacionV19SalidaValidarConfirmacionPersistida_(ctx, ctxPorIndiceV18_(ctx, 'Movimientos', 'movimiento_id', 'M-OUTBOX'));
+    const expected = notificacionV19SalidaEventoEsperado_(ctx, confirmation);
+    invalid(() => notificacionV19CrearEvento_(ctx, expected));
+    afirmar(ctxLeerTablaV18_(ctx, 'EventosNotificacion').length === 1,
+      'el creador genérico no puede fabricar eventos de salida sin la ruta de confirmación verificada');
+    afirmar(mails === 0, 'productor y reconciliación no envían correos');
+
+    const readOnly = notificacionV19DiagnosticarSalidaEfectiva_(ctx);
+    afirmar(readOnly.solo_lectura && readOnly.outbox_correcto === 1 && readOnly.outbox_ausente === 0 &&
+      !JSON.stringify(readOnly).includes(actorEmail), 'diagnóstico compactado es de solo lectura y excluye email/nombre');
+    const oldWriter = ctxEscribirRangoV18_;
+    ctxEscribirRangoV18_ = () => { throw new Error('diagnóstico intentó escribir'); };
+    try { notificacionV19DiagnosticarSalidaEfectiva_(ctx); }
+    finally { ctxEscribirRangoV18_ = oldWriter; }
+
+    const noConfirmation = makeCtx({ movement: { ...movement, fecha_salida_real_confirmada: '',
+      salida_efectiva_confirmada_por_usuario_id: '', salida_efectiva_confirmada_por_email: '', salida_efectiva_confirmada_at: '' }, audits: [] });
+    invalid(() => notificacionV19EncolarSalidaEfectivaBajoLock_(noConfirmation, 'M-OUTBOX'));
+    const partial = makeCtx({ movement: { ...movement, salida_efectiva_confirmada_por_email: '' } });
+    invalid(() => notificacionV19EncolarSalidaEfectivaBajoLock_(partial, 'M-OUTBOX'));
+    const contradictory = makeCtx({ events: [{ ...events[0], operacion_id: 'SV-SA' }] });
+    invalid(() => notificacionV19EncolarSalidaEfectivaBajoLock_(contradictory, 'M-OUTBOX'));
+    const duplicate = makeCtx({ events: [events[0], { ...events[0], evento_id: 'EV-DUP' }] });
+    invalid(() => notificacionV19EncolarSalidaEfectivaBajoLock_(duplicate, 'M-OUTBOX'));
+    const badValidation = makeCtx({ allowedCodes: NOTIFICACION_V19_EVENTOS.filter(code => code !== NOTIFICACION_V19_SALIDA_EVENTO_) });
+    invalid(() => notificacionV19EncolarSalidaEfectivaBajoLock_(badValidation, 'M-OUTBOX'));
+
+    // La llamada puede fallar después de que Sheets haya aceptado el setValues.
+    const interrupted = makeCtx({});
+    const sheet = ctxHojaV18_(interrupted, 'EventosNotificacion');
+    const getRange = sheet.getRange;
+    let failAfterWrite = true;
+    sheet.getRange = (row, column, height, width) => {
+      const range = getRange(row, column, height, width);
+      const write = range.setValues;
+      range.setValues = values => { write(values); if (failAfterWrite) { failAfterWrite = false; throw new Error('interruption after write'); } };
+      return range;
+    };
+    invalid(() => notificacionV19EncolarSalidaEfectivaBajoLock_(interrupted, 'M-OUTBOX'));
+    const recovered = notificacionV19EncolarSalidaEfectivaBajoLock_(interrupted, 'M-OUTBOX');
+    afirmar(!recovered.creado && ctxLeerTablaV18_(interrupted, 'EventosNotificacion').length === 1,
+      'reintento tras interrupción posterior al setValues reconoce evento persistido sin duplicar');
+
+    const unresolved = makeCtx({ continuity: [{ continuidad_id: 'C-OUTBOX', movimiento_baja_id: 'M-OUTBOX', estado_continuidad: 'SOLICITADA', estado_autorizacion: 'PENDIENTE' }] });
+    const unresolvedResult = notificacionV19EncolarSalidaEfectivaBajoLock_(unresolved, 'M-OUTBOX');
+    afirmar(unresolvedResult.creado && JSON.parse(ctxLeerTablaV18_(unresolved, 'EventosNotificacion')[0].datos_json).continuidad_estado_resumen === 'SOLICITADA/PENDIENTE',
+      'continuidad pendiente queda como contexto y no bloquea la notificación');
+    const laborPending = notificacionV19DiagnosticarSalidaEfectiva_(makeCtx({ personState: 'ACTIVO' }));
+    afirmar(laborPending.transicion_laboral_pendiente === 1, 'diagnóstico distingue transición laboral pendiente');
+    const gateEvent = { evento_id: 'GATE', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PENDIENTE', origen: 'NEGOCIO' };
+    const gate = notificacionV19MaterializarEvento_(makeCtx({ events: [gateEvent] }), gateEvent);
+    afirmar(gate.bloqueado === true && gate.error === 'despacho_prioritario_IT_pendiente' && mails === 0,
+      'pipeline deja el nuevo evento pendiente sin materializar ni enviar hasta habilitar el circuito IT');
+    const lockFactory = LockService.getScriptLock;
+    LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
+    try {
+      const preexistingDelivery = { notificacion_id: 'N-GATE', evento_id: 'GATE', movimiento_id: 'M-OUTBOX',
+        evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, destinatario: 'it@example.test', canal: 'EMAIL',
+        modo: 'PRUEBA', estado: 'PENDIENTE', intentos: 0, clave_deduplicacion: 'GATE|EMAIL|PRUEBA|it@example.test' };
+      const closedWorkerCtx = makeCtx({ events: [{ ...gateEvent, estado: 'PROCESADO' }], deliveries: [preexistingDelivery] });
+      afirmar(notificacionV19ReservarEntrega_(closedWorkerCtx, new Date(), 'PRUEBA', true) === null && mails === 0,
+        'el worker tampoco reserva entregas preexistentes para el evento mientras el circuito IT siga cerrado');
+    } finally { LockService.getScriptLock = lockFactory; }
+
+    const originals = { admin: authExigirAdminGlobal_, ctx: ctxCrearV18_, lock: LockService.getScriptLock };
+    let adminCalls = 0;
+    authExigirAdminGlobal_ = () => { adminCalls++; return { email: 'admin@example.test' }; };
+    ctxCrearV18_ = () => makeCtx({});
+    LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
+    try {
+      const reconciled = notificacionV19ReconciliarOutboxSalidaEfectivaInterno_();
+      afirmar(adminCalls === 1 && reconciled.creados === 1 && reconciled.bloqueados === 0,
+        'reconciliación interna requiere ADMIN, obtiene lock y solo crea outbox pendiente');
+      const deniedAuth = authExigirAdminGlobal_;
+      authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
+      try {
+        invalid(() => diagnosticarOutboxSalidaEfectivaV19());
+        invalid(() => notificacionV19ReconciliarOutboxSalidaEfectivaInterno_());
+      } finally { authExigirAdminGlobal_ = deniedAuth; }
+      ctxCrearV18_ = () => makeCtx({ flag: 'SI' });
+      invalid(() => notificacionV19ReconciliarOutboxSalidaEfectivaInterno_());
+    } finally { authExigirAdminGlobal_ = originals.admin; ctxCrearV18_ = originals.ctx; LockService.getScriptLock = originals.lock; }
+    return { ok: true, escenarios: 12, eventos_creados_en_fixtures: true, envios: 0 };
+  } finally {
+    if (typeof MailApp !== 'undefined' && originalMail) MailApp.sendEmail = originalMail;
+  }
 }
 
 function pruebaOrquestacionNotificacionesV19_(afirmar) {

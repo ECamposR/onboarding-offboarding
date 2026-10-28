@@ -107,6 +107,10 @@ function salidaEfectivaV19FechaPuedeAplicarTransicionLegacy_(movimiento) {
   return !salidaEfectivaV19EsMovimientoGestionado_(movimiento);
 }
 
+// 2I-B2C solo prepara el outbox. Mantener el servicio sin operación hasta que
+// la audiencia IT, la prioridad de despacho y el circuito completo se validen.
+const SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ = false;
+
 function salidaEfectivaV19TransicionLegacyPorFecha_(movimiento, hoyLocal, fechaPrevista) {
   return salidaEfectivaV19FechaPuedeAplicarTransicionLegacy_(movimiento) &&
     !!String(fechaPrevista || '').trim() && String(hoyLocal || '') >= String(fechaPrevista || '');
@@ -449,6 +453,9 @@ function salidaEfectivaV19ConfirmarInterno_(movimientoId, fechaSalidaReal) {
     const ctx = ctxCrearV18_();
     salidaEfectivaV19ExigirEsquema17_(ctx);
     if (!procedimientosV19FlagActivo_(ctx)) throw new Error('PROCEDIMIENTOS_V19_ACTIVO=NO; no se admiten confirmaciones operativas.');
+    if (SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== true) {
+      throw new Error('La confirmación permanece cerrada hasta completar y validar el despacho prioritario a IT.');
+    }
     if (typeof NOTIFICACION_V19_EVENTOS === 'undefined' || !NOTIFICACION_V19_EVENTOS.includes('SALIDA_EFECTIVA_CONFIRMADA') ||
         typeof notificacionV19EncolarSalidaEfectivaSeguro_ !== 'function') {
       throw new Error('La confirmación permanece cerrada hasta implementar el outbox idempotente de IT en Fase 2I-B2C.');
