@@ -9,6 +9,7 @@ const CONFIG_CONTINUIDAD_F2H_ACCIONES_IT_ = Object.freeze([
 const CONFIG_CONTINUIDAD_F2H_CONDICIONES_ = Object.freeze(['CAMBIO_CUSTODIO_SOLICITADO', 'LIBERACION_CONTINUIDAD_SOLICITADA']);
 const CONFIG_CONTINUIDAD_F2H_MARCADOR_ = 'CONFIG_CONTINUIDAD_FASE2H_V1';
 const CONFIG_CONTINUIDAD_F2H_AUDIT_PREFIX_ = 'CFG-F2H-';
+const CONFIG_CONTINUIDAD_F2H_ESQUEMAS_COMPATIBLES_ = Object.freeze(['1.6.0', '1.7.0']);
 
 function configContinuidadF2HRolAdmin_(operationId) {
   if (operationId === 'SV-SS' || operationId.startsWith('MX-')) return 'RRHH';
@@ -64,7 +65,7 @@ function configContinuidadF2HPlanificar_(ctx) {
   const errors = [], warnings = [], conflicts = [];
   const configRows = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => String(row.clave || '') === 'VERSION_DB');
   const version = configRows.length === 1 ? String(configRows[0].valor || '').trim() : '';
-  if (configRows.length !== 1 || version !== DB_VERSION) errors.push('La configuración requiere VERSION_DB=' + DB_VERSION + ' y una única fila VERSION_DB.');
+  if (configRows.length !== 1 || !CONFIG_CONTINUIDAD_F2H_ESQUEMAS_COMPATIBLES_.includes(version)) errors.push('La configuración requiere VERSION_DB 1.6.0 o 1.7.0 y una única fila VERSION_DB.');
   if (JSON.stringify(ctxCabecerasV18_(ctx, 'ReglasResponsables')) !== JSON.stringify(DB.ReglasResponsables) ||
       JSON.stringify(ctxCabecerasV18_(ctx, 'ReglasHitos')) !== JSON.stringify(DB.ReglasHitos)) errors.push('Los encabezados físicos de ReglasResponsables o ReglasHitos no coinciden con el esquema ' + DB_VERSION + '.');
   let motorActivo = false;
@@ -409,7 +410,7 @@ function configF2HForenseInterno_(ss, ctx) {
   const allUnique = duplicated.length === 0 && physical.duplicateCount === 0;
   let motorActive = null, motorError = '';
   try { motorActive = procedimientosV19FlagActivo_(ctx); } catch (error) { motorError = String(error.message || error); }
-  const versionValid = configRows.length === 1 && String(configRows[0].valor || '') === DB_VERSION;
+  const versionValid = configRows.length === 1 && CONFIG_CONTINUIDAD_F2H_ESQUEMAS_COMPATIBLES_.includes(String(configRows[0].valor || ''));
   const safe = declarativeConfigValid && physical.incomplete === 0 && allUnique && targetedConflicts.length === 0 && actionsValidation.correcta && expectedIntentIds.length === intentsMatch && !expectedIntentDuplicates && !inconsistentCompletions &&
     versionValid && motorActive === false && !motorError;
   const incidentWindow = [];
@@ -470,15 +471,20 @@ function diagnosticarInterrupcionContinuidadFase2HV19() {
 
 function configF2HValidarEsquemaYMotor_(ctx) {
   const versions = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => String(row.clave || '') === 'VERSION_DB');
-  if (versions.length !== 1 || String(versions[0].valor || '').trim() !== DB_VERSION) throw new Error('Se requiere exactamente VERSION_DB=' + DB_VERSION + '.');
+  if (versions.length !== 1 || !CONFIG_CONTINUIDAD_F2H_ESQUEMAS_COMPATIBLES_.includes(String(versions[0].valor || '').trim())) throw new Error('Se requiere VERSION_DB 1.6.0 o 1.7.0.');
   if (JSON.stringify(ctxCabecerasV18_(ctx, 'ReglasResponsables')) !== JSON.stringify(DB.ReglasResponsables)) throw new Error('Encabezados de ReglasResponsables incorrectos.');
   if (procedimientosV19FlagActivo_(ctx)) throw new Error('PROCEDIMIENTOS_V19_ACTIVO debe permanecer en NO.');
 }
 
 /** Identifica espacios de cola verdaderamente vacíos y calcula el rango que se escribirá. */
-function configF2HMedirCapacidadHoja_(ss, ctx, table, needed, physicalRules) {
+function configF2HMedirCapacidadHoja_(ss, ctx, table, needed, physicalRules, options) {
   const sheet = ss.getSheetByName(table);
   if (!sheet) throw new Error('No existe la hoja ' + table + '.');
+  const allowedActionCodes = PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_;
+  const acceptedValidationLists = [allowedActionCodes];
+  if (options && options.aceptarValidacionAnteriorSalidaEfectiva === true) {
+    acceptedValidationLists.push(allowedActionCodes.filter(code => code !== 'CONFIRMAR_SALIDA_EFECTIVA'));
+  }
   const maxRows = sheet.getMaxRows();
   const lastContentRow = sheet.getLastRow();
   const rowsToInspect = Math.max(0, maxRows - 1);
@@ -540,7 +546,7 @@ function configF2HMedirCapacidadHoja_(ss, ctx, table, needed, physicalRules) {
   });
   if (table === 'ReglasResponsables' && inspectCount) {
     const validations = sheet.getRange(firstWriteRow, DB[table].indexOf('accion') + 1, inspectCount, 1).getDataValidations();
-    const allowed = PROCEDIMIENTOS_V19_ACCIONES_RESPONSABLE_VALIDAS_;
+    const allowed = allowedActionCodes;
     validations.forEach((line, offset) => {
       const rule = line && line[0];
       if (!rule) { targetValidationGaps++; incompatibleRows.push(firstWriteRow + offset); return; }
@@ -548,7 +554,8 @@ function configF2HMedirCapacidadHoja_(ss, ctx, table, needed, physicalRules) {
       try { type = String(rule.getCriteriaType()); } catch (_) {}
       try { const criteria = rule.getCriteriaValues() || []; codes = Array.isArray(criteria[0]) ? criteria[0].map(String) : []; } catch (_) {}
       try { permitsInvalid = rule.getAllowInvalid() === true; } catch (_) {}
-      if (type !== 'VALUE_IN_LIST' || permitsInvalid || codes.length !== allowed.length || allowed.some(code => !codes.includes(code))) {
+      const matchesKnownList = acceptedValidationLists.some(candidate => candidate.length === codes.length && candidate.every(code => codes.includes(code)));
+      if (type !== 'VALUE_IN_LIST' || permitsInvalid || !matchesKnownList) {
         targetValidationConflicts++;
         incompatibleRows.push(firstWriteRow + offset);
       }
@@ -570,7 +577,16 @@ function configF2HMedirCapacidadHoja_(ss, ctx, table, needed, physicalRules) {
   const configurationIntegritySafe = integrityProblems.length === 0;
   const selectedValidations = table === 'ReglasResponsables' && selectedCount
     ? sheet.getRange(firstWriteRow, DB[table].indexOf('accion') + 1, selectedCount, 1).getDataValidations() : [];
-  const selectedValidationsSafe = table !== 'ReglasResponsables' || selectedValidations.length === selectedCount;
+  const selectedValidationCodesSafe = table !== 'ReglasResponsables' || selectedValidations.every(line => {
+    const rule = line && line[0];
+    if (!rule) return false;
+    let type = '', codes = [], allowInvalid = true;
+    try { type = String(rule.getCriteriaType()); } catch (_) {}
+    try { const criteria = rule.getCriteriaValues() || []; codes = Array.isArray(criteria[0]) ? criteria[0].map(String) : []; } catch (_) {}
+    try { allowInvalid = rule.getAllowInvalid() === true; } catch (_) {}
+    return !allowInvalid && type === 'VALUE_IN_LIST' && acceptedValidationLists.some(candidate => candidate.length === codes.length && candidate.every(code => codes.includes(code)));
+  });
+  const selectedValidationsSafe = table !== 'ReglasResponsables' || (selectedValidations.length === selectedCount && selectedValidationCodesSafe);
   return { hoja: table, filas_fisicas: maxRows, ultima_fila_con_contenido: lastContentRow,
     ultima_fila_configuracion_valida: lastValidConfigRow, filas_semanticamente_vacias: semanticEmpty,
     integridad_configuracion_segura: configurationIntegritySafe,
@@ -579,6 +595,7 @@ function configF2HMedirCapacidadHoja_(ss, ctx, table, needed, physicalRules) {
     fila_inicial_escritura: firstWriteRow, fila_final_escritura: lastWriteRow,
     filas_destino: Array.from({ length: selectedCount }, (_, index) => firstWriteRow + index),
     reglas_pendientes: needed, capacidad_disponible_algoritmo_actual: available,
+    validacion_destino_admite_accion_salida_efectiva: table !== 'ReglasResponsables' || selectedValidationCodesSafe,
     filas_adicionales_necesarias: Math.max(0, needed - available), capacidad_fisica_suficiente: sufficient && selectedValidationsSafe,
     condicion_preflight_bloqueante: sufficient && selectedValidationsSafe && configurationIntegritySafe ? '' : (integrityProblems.length ? integrityProblems[0] : (!selectedValidationsSafe ? 'validación relevante incompatible en el rango seleccionado.' :
       (uniqueIncompatible.length ? 'el rango de cola contiene datos, fórmulas o validaciones incompatibles antes de completar las filas requeridas.' :
@@ -685,7 +702,7 @@ function previsualizarReparacionValidacionContinuidadFase2HV19() {
   const errors = [], warnings = [];
   const configRows = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => String(row.clave || '') === 'VERSION_DB');
   const version = configRows.length === 1 ? String(configRows[0].valor || '').trim() : '';
-  if (configRows.length !== 1 || version !== DB_VERSION) errors.push('Se requiere exactamente VERSION_DB=' + DB_VERSION + '.');
+  if (configRows.length !== 1 || !CONFIG_CONTINUIDAD_F2H_ESQUEMAS_COMPATIBLES_.includes(version)) errors.push('Se requiere VERSION_DB 1.6.0 o 1.7.0.');
   const headersCorrect = JSON.stringify(ctxCabecerasV18_(ctx, 'ReglasResponsables')) === JSON.stringify(DB.ReglasResponsables);
   if (!headersCorrect) errors.push('Encabezados de ReglasResponsables incorrectos.');
   let motorActivo = null;

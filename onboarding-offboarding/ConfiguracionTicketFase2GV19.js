@@ -1,5 +1,8 @@
 /** Previsualización y aplicación administrativa de responsabilidades del ticket 2G. */
 const CONFIG_TICKET_F2G_OPERACIONES_ = Object.freeze(['SV-SS', 'SV-SA', 'SV-SM', 'MX-AGS', 'MX-GPE', 'MX-01', 'MX-02']);
+// ReglasResponsables conserva el esquema 1.6 en la versión 1.7; la nueva
+// versión solo amplía Movimientos. No bloquear esta configuración por ello.
+const CONFIG_TICKET_F2G_VERSIONES_COMPATIBLES_ = Object.freeze(['1.6.0', '1.7.0']);
 const CONFIG_TICKET_F2G_ACCIONES_HEREDADAS_ = Object.freeze([
   ['PREPARAR_BAJA_CONJUNTA', 'SOLICITAR_BAJA_EXTERNA'],
   ['REGISTRAR_TICKET_BAJA_CONJUNTA', 'SOLICITAR_BAJA_EXTERNA'],
@@ -191,7 +194,7 @@ function resumenResponsabilidadesTicketFase2GV19() {
   const esquema = configTicketF2GPrepararLecturaDiagnostica_(ctx);
   const plan = configTicketF2GPlanificar_(ctx);
   const version = ctxLeerTablaV18_(ctx, 'Configuracion').find(row => row.clave === 'VERSION_DB');
-  const schemaReady = esquema.esquema_fisico === DB_VERSION;
+  const schemaReady = configTicketF2GEsquemaListo_(ctx);
   const matrix = CONFIG_TICKET_F2G_OPERACIONES_.map(operationId => {
     const sourceRows = plan.matriz_actual.filter(row => row.operacion_id === operationId);
     const targetRows = plan.matriz_propuesta.filter(row => row.operacion_id === operationId);
@@ -207,8 +210,8 @@ function resumenResponsabilidadesTicketFase2GV19() {
   })).filter(item => item.operaciones_bloqueadas);
   const versionInstalada = version ? String(version.valor || '') : 'NO_DISPONIBLE';
   const propuestaValida = plan.aplicacion_segura;
-  const result = { solo_lectura: true, esquema_instalado: versionInstalada, esquema_objetivo: DB_VERSION,
-    esquema_actual: versionInstalada, migracion_pendiente: versionInstalada !== DB_VERSION,
+  const result = { solo_lectura: true, esquema_instalado: versionInstalada, esquema_objetivo: '1.6.0',
+    esquema_actual: versionInstalada, migracion_pendiente: !CONFIG_TICKET_F2G_VERSIONES_COMPATIBLES_.includes(versionInstalada),
     configuracion_propuesta_valida: propuestaValida, esquema_listo_para_aplicar: schemaReady,
     operaciones: plan.operaciones, operaciones_objetivo: plan.operaciones_objetivo, operaciones_adicionales: plan.operaciones_adicionales,
     motor_activo: plan.motor_activo, reglas_responsables: plan.reglas_responsables_actuales,
@@ -226,7 +229,7 @@ function resumenResponsabilidadesTicketFase2GV19() {
     cambio_mx_ags_a_gerencia_propaga_a: ['PREPARAR_BAJA_CONJUNTA', 'REGISTRAR_TICKET_BAJA_CONJUNTA', 'SEGUIR_TICKET_BAJA_CONJUNTA'],
     aplicacion_administrativa_segura: propuestaValida && schemaReady,
     esquema_reglas_responsables_leido: esquema.esquema_fisico,
-    bloqueo_de_esquema: schemaReady ? '' : 'Instale y verifique primero el esquema 1.6.0; la aplicación no escribirá con el esquema actual.',
+    bloqueo_de_esquema: schemaReady ? '' : 'Se requiere VERSION_DB 1.6.0 o 1.7.0 y los ocho encabezados correctos de ReglasResponsables; la aplicación no escribirá con el esquema actual.',
     nota: 'La relación solo asigna responsable de registrar una actuación; no ejecuta el ticket ni confirma la baja técnica.' };
   Logger.log(JSON.stringify(result));
   return result;
@@ -248,9 +251,10 @@ function configTicketF2GPrepararLecturaDiagnostica_(ctx) {
   const physicalHeaders = instaladorLeerEncabezados_(sheet);
   const legacyHeaders = INSTALADOR_REGLAS_RESPONSABLES_V19_5_;
   const isLegacy = version === '1.5.0' && JSON.stringify(physicalHeaders) === JSON.stringify(legacyHeaders);
-  const isCurrent = version === DB_VERSION && JSON.stringify(physicalHeaders) === JSON.stringify(DB.ReglasResponsables);
+  const isCurrent = CONFIG_TICKET_F2G_VERSIONES_COMPATIBLES_.includes(version) &&
+    JSON.stringify(physicalHeaders) === JSON.stringify(DB.ReglasResponsables);
   if (!isLegacy && !isCurrent) {
-    throw new Error('Esquema incompatible para el diagnóstico: VERSION_DB=' + version + '; encabezados físicos de ReglasResponsables=' + physicalHeaders.join(',') + '. Se admite únicamente 1.5.0 válido o ' + DB_VERSION + ' válido.');
+    throw new Error('Esquema incompatible para el diagnóstico: VERSION_DB=' + version + '; encabezados físicos de ReglasResponsables=' + physicalHeaders.join(',') + '. Se admite 1.5.0 válido para diagnóstico o 1.6.0/1.7.0 con ocho encabezados válidos.');
   }
 
   if (isLegacy) {
@@ -279,7 +283,7 @@ function configTicketF2GPrepararLecturaDiagnostica_(ctx) {
 
 function configTicketF2GEsquemaListo_(ctx) {
   const version = ctxLeerTablaV18_(ctx, 'Configuracion').find(row => row.clave === 'VERSION_DB');
-  if (!version || String(version.valor || '') !== DB_VERSION) return false;
+  if (!version || !CONFIG_TICKET_F2G_VERSIONES_COMPATIBLES_.includes(String(version.valor || '').trim())) return false;
   const sheet = ctxHojaV18_(ctx, 'ReglasResponsables');
   return !!sheet && JSON.stringify(instaladorLeerEncabezados_(sheet)) === JSON.stringify(DB.ReglasResponsables);
 }
@@ -287,10 +291,10 @@ function configTicketF2GEsquemaListo_(ctx) {
 function configTicketF2GValidarEsquemaAplicacion_(ctx) {
   if (!configTicketF2GEsquemaListo_(ctx)) {
     const version = ctxLeerTablaV18_(ctx, 'Configuracion').find(row => row.clave === 'VERSION_DB');
-    if (!version || String(version.valor || '') !== DB_VERSION) {
-      throw new Error('La configuración requiere el esquema ' + DB_VERSION + '; ejecute y verifique primero la migración aditiva antes de aplicar reglas.');
+    if (!version || !CONFIG_TICKET_F2G_VERSIONES_COMPATIBLES_.includes(String(version.valor || '').trim())) {
+      throw new Error('La configuración de responsabilidades requiere el esquema 1.6.0 o 1.7.0; ejecute y verifique primero la migración aditiva correspondiente antes de aplicar reglas.');
     }
-    throw new Error('Los encabezados físicos de ReglasResponsables no coinciden con el esquema ' + DB_VERSION + '; no se aplicaron reglas.');
+    throw new Error('Los encabezados físicos de ReglasResponsables no coinciden con el contrato de ocho columnas 1.6.0/1.7.0; no se aplicaron reglas.');
   }
 }
 

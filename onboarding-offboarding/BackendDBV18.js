@@ -34,6 +34,8 @@ function ctxCrearV18_(opciones) {
 
     headers: Object.create(null),
 
+    _physicalHeaders: Object.create(null),
+
     tables: Object.create(null),
 
     indexes: Object.create(null),
@@ -258,7 +260,12 @@ function ctxCabecerasV18_(ctx, tabla) {
 
   ctxContarV18_(ctx, 'columnBoundaryReads');
 
-  if (sh.getMaxColumns() < columnas.length) {
+  const maxColumns = sh.getMaxColumns();
+  const minimumWidth = tabla === 'Movimientos'
+    ? ctxMovimientosSchemaV16V19_(columnas).length
+    : columnas.length;
+
+  if (maxColumns < minimumWidth) {
 
     throw new Error(
       'Cantidad incorrecta de columnas en ' + tabla
@@ -268,11 +275,12 @@ function ctxCabecerasV18_(ctx, tabla) {
 
   ctxContarV18_(ctx, 'rangeReads');
 
+  const readWidth = Math.min(maxColumns, columnas.length);
   const actuales = sh.getRange(
     1,
     1,
     1,
-    columnas.length
+    readWidth
   ).getValues()[0];
 
   ctxValidarCabecerasV18_(ctx, tabla, columnas, actuales);
@@ -288,10 +296,12 @@ function ctxValidarCabecerasV18_(ctx, tabla, columnas, actuales) {
   // lecturas físicas de un rango. La carga de tabla valida desde su matriz.
   ctxContarV18_(ctx, 'headerReads');
 
-  if (
-    JSON.stringify(actuales) !==
-    JSON.stringify(columnas)
-  ) {
+  const normalized = (actuales || []).slice();
+  while (normalized.length && (normalized[normalized.length - 1] === '' || normalized[normalized.length - 1] == null)) normalized.pop();
+  const legacyMovimientos = tabla === 'Movimientos' ? ctxMovimientosSchemaV16V19_(columnas) : null;
+  const transitionalLegacy = legacyMovimientos && JSON.stringify(normalized) === JSON.stringify(legacyMovimientos);
+
+  if (JSON.stringify(normalized) !== JSON.stringify(columnas) && !transitionalLegacy) {
 
     throw new Error(
       'El esquema de ' + tabla +
@@ -300,10 +310,18 @@ function ctxValidarCabecerasV18_(ctx, tabla, columnas, actuales) {
 
   }
 
+  ctx._physicalHeaders = ctx._physicalHeaders || Object.create(null);
+  ctx._physicalHeaders[tabla] = transitionalLegacy ? legacyMovimientos.slice() : columnas.slice();
   ctx.headers[tabla] = columnas.slice();
 
   return ctx.headers[tabla];
 
+}
+
+/** Columnas 1.6.0 de Movimientos: solo se aceptan como prefijo íntegro durante la transición 1.7.0. */
+function ctxMovimientosSchemaV16V19_(columnas) {
+  const firstNewField = columnas.indexOf('fecha_salida_real_confirmada');
+  return firstNewField < 0 ? [] : columnas.slice(0, firstNewField);
 }
 
 
@@ -340,7 +358,12 @@ function ctxLeerTablaInternaV18_(ctx, tabla) {
 
   ctxContarV18_(ctx, 'columnBoundaryReads');
 
-  if (sh.getMaxColumns() < columnas.length) {
+  const minimumWidth = tabla === 'Movimientos'
+    ? ctxMovimientosSchemaV16V19_(columnas).length
+    : columnas.length;
+
+  const maxColumns = sh.getMaxColumns();
+  if (maxColumns < minimumWidth) {
 
     throw new Error(
       'Cantidad incorrecta de columnas en ' + tabla
@@ -360,18 +383,26 @@ function ctxLeerTablaInternaV18_(ctx, tabla) {
 
   ctxContarV18_(ctx, 'rangeReads');
 
+  const readWidth = Math.min(maxColumns, columnas.length);
   const valores = sh.getRange(
       1,
       1,
       filasALeer,
-      columnas.length
+      readWidth
   ).getValues();
 
   ctxValidarCabecerasV18_(ctx, tabla, columnas, valores[0]);
 
+  const physicalHeaders = (ctx._physicalHeaders && ctx._physicalHeaders[tabla]) || columnas;
+  const logicalIndexByPhysical = columnas.map(columnName => physicalHeaders.indexOf(columnName));
+
   for (let indice = 1; indice < valores.length; indice++) {
 
-    const fila = valores[indice];
+    const physicalRow = valores[indice];
+    const fila = columnas.map((_, logicalIndex) => {
+      const physicalIndex = logicalIndexByPhysical[logicalIndex];
+      return physicalIndex < 0 ? '' : physicalRow[physicalIndex];
+    });
 
     // ReglasResponsables admite filas GENERAL/PERFIL sin operacion_id.
     // En esas filas el alcance explícito y la acción forman una clave lógica;
@@ -604,6 +635,20 @@ function ctxEscribirRangoV18_(ctx, tabla, fila, columna, valores) {
   const sh = ctxHojaV18_(ctx, tabla);
 
   ctxCabecerasV18_(ctx, tabla);
+  let physicalValues = valores;
+  if (tabla === 'Movimientos') {
+    const physicalHeaders = (ctx._physicalHeaders && ctx._physicalHeaders[tabla]) || ctxColumnasV18_(ctx, tabla);
+    const availableWidth = physicalHeaders.length - columna + 1;
+    const overhangIndex = Math.max(0, availableWidth);
+    const unsupported = valores.some(row => row.slice(overhangIndex).some(value => value !== '' && value !== null && value !== undefined));
+    if (availableWidth < 0 || unsupported) {
+      throw new Error('La escritura requiere las columnas de Movimientos del esquema 1.7.0; la migración estructural está pendiente.');
+    }
+    if (availableWidth < valores[0].length) {
+      physicalValues = valores.map(row => row.slice(0, availableWidth));
+      if (!physicalValues[0].length) return;
+    }
+  }
 
   ctxContarV18_(ctx, 'rangeWrites');
 
@@ -614,9 +659,9 @@ function ctxEscribirRangoV18_(ctx, tabla, fila, columna, valores) {
   sh.getRange(
     fila,
     columna,
-    valores.length,
-    valores[0].length
-  ).setValues(valores);
+    physicalValues.length,
+    physicalValues[0].length
+  ).setValues(physicalValues);
 
 }
 

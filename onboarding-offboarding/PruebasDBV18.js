@@ -389,6 +389,64 @@ function pruebaContextoDBV18Puro() {
 
 }
 
+/** Compatibilidad limitada del acceso legacy con Movimientos físico 1.6.0. */
+function pruebaCompatibilidadMovimientosV16V19Pura() {
+  const assert = (ok, message) => { if (!ok) throw new Error('Compatibilidad Movimientos 1.6/1.7: ' + message); };
+  const oldActive = SpreadsheetApp.getActiveSpreadsheet, oldFlush = SpreadsheetApp.flush, oldLock = LockService.getScriptLock;
+  const schema = DB.Movimientos, legacy = schema.slice(0, schema.indexOf('fecha_salida_real_confirmada'));
+  const values = [legacy.slice(), Array(legacy.length).fill('')];
+  values[1][legacy.indexOf('movimiento_id')] = 'M-LEGACY';
+  values[1][legacy.indexOf('codigo')] = 'OFF-LEGACY';
+  values[1][legacy.indexOf('tipo')] = 'OFFBOARDING';
+  values[1][legacy.indexOf('estado')] = 'EN_BAJA';
+  let writes = 0;
+  const sheet = {
+    getMaxColumns: () => legacy.length, getMaxRows: () => 20, getLastRow: () => 2,
+    getRange: (row, col, height, width) => ({
+      getValues: () => Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => values[row - 1 + r] && values[row - 1 + r][col - 1 + c] !== undefined ? values[row - 1 + r][col - 1 + c] : '')),
+      setValues: matrix => { writes++; matrix.forEach((line, r) => line.forEach((value, c) => { values[row - 1 + r][col - 1 + c] = value; })); }
+    }), insertRowsAfter: () => {}
+  };
+  try {
+    SpreadsheetApp.getActiveSpreadsheet = () => ({ getSheetByName: name => name === 'Movimientos' ? sheet : null });
+    SpreadsheetApp.flush = () => {};
+    LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
+    const loaded = dbLeer_('Movimientos');
+    assert(loaded.length === 1 && loaded[0].movimiento_id === 'M-LEGACY' && loaded[0].fecha_salida_real_confirmada === '' &&
+      loaded[0].salida_efectiva_confirmada_por_usuario_id === '', 'lectura 1.6 proyecta las cuatro columnas nuevas vacías');
+    const update = dbActualizar_('Movimientos', 'movimiento_id', 'M-LEGACY', { estado: 'EN_BAJA' });
+    assert(update.actual.estado === 'EN_BAJA' && writes === 1 && values[1].length === legacy.length, 'actualización legacy conserva el ancho y no toca columnas nuevas');
+    const newObject = { movimiento_id: 'M-NEW', codigo: 'OFF-NEW', tipo: 'OFFBOARDING', salida_efectiva_confirmada_at: new Date() };
+    let newFieldBlocked = false;
+    try { dbInsertar_('Movimientos', newObject, 'movimiento_id'); } catch (error) { newFieldBlocked = /migrar el esquema a 1\.7\.0/.test(error.message); }
+    assert(newFieldBlocked && writes === 1, 'escritura de un campo nuevo se rechaza antes de alterar la hoja 1.6');
+    let badHeaderBlocked = false;
+    const badHeaders = legacy.slice(); badHeaders[0] = 'cabecera_invalida';
+    const badSheet = Object.assign({}, sheet, { getRange: (row, col, height, width) => ({ getValues: () => row === 1 ? [badHeaders.slice(0, width)] : Array.from({ length: height }, () => Array(width).fill('')) }) });
+    try { dbColumnasFisicas_('Movimientos', badSheet, schema); } catch (_) { badHeaderBlocked = true; }
+    assert(badHeaderBlocked, 'no acepta encabezados distintos aunque el ancho sea legacy');
+    let ctxWrites = 0;
+    const ctxValues = [legacy.slice(), values[1].slice()];
+    const ctxSheet = {
+      getMaxColumns: () => legacy.length, getMaxRows: () => 20, getLastRow: () => 2,
+      getRange: (row, col, height, width) => ({
+        getValues: () => Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => ctxValues[row - 1 + r] && ctxValues[row - 1 + r][col - 1 + c] !== undefined ? ctxValues[row - 1 + r][col - 1 + c] : '')),
+        setValues: matrix => { ctxWrites++; matrix.forEach((line, r) => { while (!ctxValues[row - 1 + r]) ctxValues.push([]); line.forEach((value, c) => { ctxValues[row - 1 + r][col - 1 + c] = value; }); }); }
+      }), insertRowsAfter: () => {}
+    };
+    const ctx = ctxCrearV18_({ esquemas: { Movimientos: schema }, spreadsheetFactory: () => ({ getSheetByName: name => name === 'Movimientos' ? ctxSheet : null }) });
+    const ctxRead = ctxLeerTablaV18_(ctx, 'Movimientos');
+    assert(ctxRead.length === 1 && ctxRead[0].fecha_salida_real_confirmada === '', 'contexto V1.8 proyecta 1.6 a esquema lógico 1.7');
+    ctxInsertarFilasV18_(ctx, 'Movimientos', [{ movimiento_id: 'M-CTX', codigo: 'OFF-CTX', tipo: 'OFFBOARDING' }]);
+    assert(ctxWrites === 1 && ctxValues[2].length === legacy.length, 'contexto escribe campos legacy con ancho físico 1.6');
+    let ctxNewFieldBlocked = false;
+    try { ctxInsertarFilasV18_(ctx, 'Movimientos', [{ movimiento_id: 'M-CTX2', salida_efectiva_confirmada_at: '2026-10-28T12:00:00Z' }]); }
+    catch (error) { ctxNewFieldBlocked = /migraci[oó]n estructural est[aá] pendiente/.test(error.message); }
+    assert(ctxNewFieldBlocked && ctxWrites === 1, 'contexto rechaza escritura de confirmación antes de migrar');
+    return { ok: true, escenarios: 7, escrituras_mock: writes + ctxWrites };
+  } finally { SpreadsheetApp.getActiveSpreadsheet = oldActive; SpreadsheetApp.flush = oldFlush; LockService.getScriptLock = oldLock; }
+}
+
 
 function ctxPruebaHojaDBV18_(matriz) {
 

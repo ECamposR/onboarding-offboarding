@@ -3,7 +3,7 @@
  * ============================================================
  * ONBOARDING / OFFBOARDING
  * INSTALADOR DE BASE DE DATOS
- * Versión: 1.6.0
+ * Versión: 1.7.0
  * ============================================================
  *
  * Ejecutar desde Apps Script vinculado a un Spreadsheet vacío.
@@ -22,7 +22,7 @@
  * - No crea movimientos ni empleados ficticios.
  */
 
-const DB_VERSION = '1.6.0';
+const DB_VERSION = '1.7.0';
 
 const DB = {
 
@@ -107,7 +107,11 @@ const DB = {
     'jefatura_reasignacion_motivo',
     'jefatura_ultima_auditoria_id',
     'jefatura_ultima_auditoria_anterior_json',
-    'jefatura_ultima_auditoria_nuevo_json'
+    'jefatura_ultima_auditoria_nuevo_json',
+    'fecha_salida_real_confirmada',
+    'salida_efectiva_confirmada_por_usuario_id',
+    'salida_efectiva_confirmada_por_email',
+    'salida_efectiva_confirmada_at'
   ],
 
   Tareas: [
@@ -719,6 +723,9 @@ const INSTALADOR_SCHEMAS_V19_E_ = Object.freeze({
 const INSTALADOR_OPERACIONES_V19_D_ = ['operacion_id','pais','nombre','zona_horaria','activa'];
 const INSTALADOR_REGLAS_RESPONSABLES_LEGACY_V19_ = ['operacion_id','accion','rol_responsable','seleccion_manual'];
 const INSTALADOR_REGLAS_RESPONSABLES_V19_5_ = ['operacion_id','accion','rol_responsable','seleccion_manual','alcance_tipo','alcance_id','activo'];
+const INSTALADOR_MOVIMIENTOS_V19_16_ = Object.freeze(DB.Movimientos.slice(0, -4));
+const INSTALADOR_VERSION_HERENCIA_RESP_ORIGEN_V19_ = '1.5.0';
+const INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ = '1.6.0';
 const INSTALADOR_REGLAS_HITOS_V19_3_ = ['regla_hito_id','alcance_tipo','alcance_id','tipo_movimiento','hito_codigo','condicion_codigo','rol_aprobador','aprobacion_requerida','orden','activo','comentario'];
 const INSTALADOR_MOVIMIENTOS_V19_E_ = INSTALADOR_SCHEMAS_V19_E_.Movimientos;
 const INSTALADOR_MOVIMIENTOS_V19_E_ACTUAL_ = INSTALADOR_MOVIMIENTOS_V19_E_.concat(['estado_incorporacion','fecha_incorporacion_real','incorporacion_confirmada_por','incorporacion_confirmada_at','motivo_cancelacion','detalle_cancelacion','cancelacion_solicitada_por','cancelacion_solicitada_at']);
@@ -797,7 +804,7 @@ function migrarHerenciaResponsablesV19() {
     }
     if (plan.ya_migrada) {
       const repeated = { ok: true, ya_migrada: true, cambios_realizados: false,
-        version: DB_VERSION, reglas_preservadas: plan.registros_existentes };
+        version: INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_, reglas_preservadas: plan.registros_existentes };
       Logger.log(JSON.stringify(repeated));
       return repeated;
     }
@@ -818,13 +825,13 @@ function migrarHerenciaResponsablesV19() {
 
     const config = instaladorLeerConfiguracionMigracionV19_(ss);
     const versionRow = config.version_row;
-    instaladorEscribirVersionComoTexto_(config.sheet.getRange(versionRow, config.value_column, 1, 1));
+    instaladorEscribirVersionComoTexto_(config.sheet.getRange(versionRow, config.value_column, 1, 1), INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_);
     SpreadsheetApp.flush();
 
     const finalConfig = instaladorLeerConfiguracionMigracionV19_(ss);
     const finalHeaders = instaladorLeerEncabezados_(sheet);
     const finalRows = instaladorSnapshotReglasResponsablesV19_(sheet);
-    if (finalConfig.version !== DB_VERSION || finalConfig.version_is_text !== true || finalConfig.version_format !== '@' ||
+    if (finalConfig.version !== INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ || finalConfig.version_is_text !== true || finalConfig.version_format !== '@' ||
         JSON.stringify(finalHeaders) !== JSON.stringify(DB.ReglasResponsables) ||
         JSON.stringify(before) !== JSON.stringify(finalRows)) {
       throw new Error('La migración pudo persistirse parcialmente; no se revirtió. Ejecute la previsualización y repita solo si marca una recuperación segura.');
@@ -850,10 +857,10 @@ function instaladorEvaluarMigracionHerenciaResponsablesV19_(ss) {
     version = config.version;
     flag = config.procedimientos_flag;
     if (flag !== 'NO') errors.push('PROCEDIMIENTOS_V19_ACTIVO debe existir exactamente una vez y tener valor NO.');
-    if (!['1.5.0', DB_VERSION].includes(version)) errors.push('VERSION_DB debe ser 1.5.0 o ' + DB_VERSION + ' como texto literal.');
+    if (![INSTALADOR_VERSION_HERENCIA_RESP_ORIGEN_V19_, INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_].includes(version)) errors.push('VERSION_DB debe ser ' + INSTALADOR_VERSION_HERENCIA_RESP_ORIGEN_V19_ + ' o ' + INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ + ' como texto literal.');
     if (!config.version_is_literal) errors.push('VERSION_DB no es una cadena literal sin espacios externos.');
     if (config.version_has_formula) errors.push('VERSION_DB contiene una fórmula; no se sobrescribirá.');
-    if (version === DB_VERSION && config.version_format !== '@') errors.push('VERSION_DB 1.6.0 no tiene formato de texto literal @.');
+    if (version === INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ && config.version_format !== '@') errors.push('VERSION_DB ' + INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ + ' no tiene formato de texto literal @.');
   } catch (error) { errors.push(String(error && error.message || error)); }
 
   try {
@@ -866,8 +873,8 @@ function instaladorEvaluarMigracionHerenciaResponsablesV19_(ss) {
     const isV16 = JSON.stringify(headers) === JSON.stringify(DB.ReglasResponsables);
     if (version === '1.5.0' && isV15) state = 'LISTA';
     else if (version === '1.5.0' && isV16) state = 'RECUPERABLE_TRAS_ENCABEZADO';
-    else if (version === DB_VERSION && isV16) { state = 'YA_MIGRADA'; alreadyMigrated = true; }
-    else if (version === DB_VERSION && isV15) errors.push('VERSION_DB es 1.6.0 pero ReglasResponsables conserva siete encabezados.');
+    else if (version === INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ && isV16) { state = 'YA_MIGRADA'; alreadyMigrated = true; }
+    else if (version === INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ && isV15) errors.push('VERSION_DB es ' + INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ + ' pero ReglasResponsables conserva siete encabezados.');
     else errors.push('Versión y encabezados de ReglasResponsables no forman un estado migrable reconocido.');
 
     if (headers.length && (isV15 || isV16)) {
@@ -904,7 +911,7 @@ function instaladorEvaluarMigracionHerenciaResponsablesV19_(ss) {
   if (state === 'RECUPERABLE_TRAS_ENCABEZADO') warnings.push('Se detectó encabezado 1.6.0 con VERSION_DB 1.5.0; puede completarse actualizando VERSION_DB tras validar que H2:H no tiene valores ni fórmulas.');
   if (alreadyMigrated) warnings.push('El esquema ya está migrado; la repetición será de solo lectura y no modificará celdas.');
   const canApply = errors.length === 0;
-  return { solo_lectura: true, version_instalada: version || 'NO_DISPONIBLE', version_objetivo: DB_VERSION,
+  return { solo_lectura: true, version_instalada: version || 'NO_DISPONIBLE', version_objetivo: INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_,
     estado: state, ya_migrada: alreadyMigrated, migracion_parcial_recuperable: state === 'RECUPERABLE_TRAS_ENCABEZADO' && canApply,
     registros_existentes: recordCount, encabezados_actuales: headers, encabezados_objetivo: DB.ReglasResponsables,
     columna_h_disponible: maxColumns >= 8, requiere_insertar_columna: maxColumns < 8 && state === 'LISTA',
@@ -929,7 +936,7 @@ function instaladorLeerConfiguracionMigracionV19_(ss) {
   const versionFormat = versionCell.getNumberFormat();
   const versionFormula = versionCell.getFormulas()[0][0];
   return { sheet, version_row: versionRows[0].rowNumber, value_column: valueColumn,
-    version, version_is_text: typeof versionValue === 'string' && versionValue === DB_VERSION,
+    version, version_is_text: typeof versionValue === 'string' && versionValue === version && /^\d+\.\d+\.\d+$/.test(version),
     version_is_literal: typeof versionValue === 'string' && versionValue === version,
     version_has_formula: String(versionFormula || '') !== '',
     version_format: versionFormat,
@@ -1250,9 +1257,9 @@ function instaladorActualizarVersionDB_(ss) {
 }
 
 /** Fuerza VERSION_DB como texto aun si la celda arrastra formato de fecha. */
-function instaladorEscribirVersionComoTexto_(range) {
+function instaladorEscribirVersionComoTexto_(range, versionOverride) {
   range.setNumberFormat('@');
-  range.setValue(String(DB_VERSION));
+  range.setValue(String(versionOverride || DB_VERSION));
 }
 
 
@@ -2581,6 +2588,8 @@ function aplicarValidaciones_(ss) {
     ['Movimientos', 'fecha_incorporacion_real', false],
     ['Movimientos', 'incorporacion_confirmada_at', true],
     ['Movimientos', 'cancelacion_solicitada_at', true],
+    ['Movimientos', 'fecha_salida_real_confirmada', false],
+    ['Movimientos', 'salida_efectiva_confirmada_at', true],
 
     ['Tareas', 'fecha_limite', false],
 

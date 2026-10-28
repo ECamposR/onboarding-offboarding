@@ -94,10 +94,9 @@ function dbHoja_(tabla) {
 
   }
 
-  if (
-    sh.getMaxColumns() <
-    columnas.length
-  ) {
+  const columnasFisicas = dbColumnasFisicas_(tabla, sh, columnas);
+
+  if (sh.getMaxColumns() < columnasFisicas.length) {
 
     throw new Error(
       'Cantidad incorrecta de columnas en ' +
@@ -110,12 +109,12 @@ function dbHoja_(tabla) {
     1,
     1,
     1,
-    columnas.length
+    columnasFisicas.length
   ).getValues()[0];
 
   if (
     JSON.stringify(actuales) !==
-    JSON.stringify(columnas)
+    JSON.stringify(columnasFisicas)
   ) {
 
     throw new Error(
@@ -128,6 +127,38 @@ function dbHoja_(tabla) {
 
   return sh;
 
+}
+
+/**
+ * Durante la transición 1.6.0 → 1.7.0 solo Movimientos puede tener el
+ * prefijo 1.6 exacto. Las columnas nuevas se proyectan vacías hasta migrar;
+ * ningún otro encabezado parcial o distinto se acepta.
+ */
+function dbColumnasFisicas_(tabla, sh, logicalColumns) {
+  const firstNewIndex = tabla === 'Movimientos' ? logicalColumns.indexOf('fecha_salida_real_confirmada') : -1;
+  const legacyColumns = firstNewIndex >= 0 ? logicalColumns.slice(0, firstNewIndex) : logicalColumns;
+  const readWidth = Math.min(sh.getMaxColumns(), logicalColumns.length);
+  if (readWidth < legacyColumns.length) return logicalColumns;
+  const headers = sh.getRange(1, 1, 1, readWidth).getValues()[0];
+  while (headers.length && (headers[headers.length - 1] === '' || headers[headers.length - 1] == null)) headers.pop();
+  if (JSON.stringify(headers) === JSON.stringify(logicalColumns)) return logicalColumns;
+  if (firstNewIndex >= 0 && JSON.stringify(headers) === JSON.stringify(legacyColumns)) return legacyColumns;
+  throw new Error('El esquema de ' + tabla + ' no coincide con la base de datos instalada.');
+}
+
+function dbProyectarFilaLogica_(tabla, row, logicalColumns, physicalColumns) {
+  const physical = physicalColumns || logicalColumns;
+  return logicalColumns.map(column => {
+    const index = physical.indexOf(column);
+    return index < 0 ? '' : row[index];
+  });
+}
+
+function dbFilaParaEscrituraFisica_(tabla, logicalRow, physicalColumns) {
+  const physical = physicalColumns || dbColumnas_(tabla);
+  const unsupported = logicalRow.slice(physical.length).some(value => value !== '' && value !== null && value !== undefined);
+  if (unsupported) throw new Error('La escritura de campos nuevos de Movimientos requiere migrar el esquema a 1.7.0.');
+  return logicalRow.slice(0, physical.length);
 }
 
 
@@ -353,11 +384,13 @@ function dbLeerInternoV18_(tabla) {
   const columnas =
     dbColumnas_(tabla);
 
+  const columnasFisicas = dbColumnasFisicas_(tabla, sh, columnas);
+
   const datos = sh.getRange(
     2,
     1,
     ultimaFila - 1,
-    columnas.length
+    columnasFisicas.length
   ).getValues();
 
   return datos
@@ -370,10 +403,7 @@ function dbLeerInternoV18_(tabla) {
 
     .map(
       fila =>
-        dbFilaObjeto_(
-          tabla,
-          fila
-        )
+        dbFilaObjeto_(tabla, dbProyectarFilaLogica_(tabla, fila, columnas, columnasFisicas))
     );
 
 }
@@ -571,13 +601,14 @@ function dbInsertar_(
       siguiente
     );
 
+    const columnasFisicas = dbColumnasFisicas_(tabla, sh, columnas);
     sh.getRange(
       siguiente,
       1,
       1,
-      columnas.length
+      columnasFisicas.length
     ).setValues([
-      fila
+      dbFilaParaEscrituraFisica_(tabla, fila, columnasFisicas)
     ]);
 
     SpreadsheetApp.flush();
@@ -717,12 +748,14 @@ function dbActualizar_(
         campoId
       );
 
+    const columnasFisicas = dbColumnasFisicas_(tabla, sh, columnas);
+
     const datos =
       sh.getRange(
         2,
         1,
         ultimaFila - 1,
-        columnas.length
+        columnasFisicas.length
       ).getValues();
 
     const coincidencias = [];
@@ -741,7 +774,7 @@ function dbActualizar_(
               indice + 2,
 
             datos:
-              fila
+            dbProyectarFilaLogica_(tabla, fila, columnas, columnasFisicas)
 
           });
 
@@ -789,9 +822,9 @@ function dbActualizar_(
       actual.fila,
       1,
       1,
-      columnas.length
+      columnasFisicas.length
     ).setValues([
-      filaNueva
+      dbFilaParaEscrituraFisica_(tabla, filaNueva, columnasFisicas)
     ]);
 
     SpreadsheetApp.flush();

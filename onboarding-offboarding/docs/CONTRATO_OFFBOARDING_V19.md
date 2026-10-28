@@ -5,8 +5,23 @@ Este documento registra decisiones aprobadas para etapas posteriores. Describe r
 ## Baja laboral
 
 - El fin laboral requiere confirmación explícita de un responsable configurado.
-- El contrato futuro exige que la fecha prevista no cambie por sí sola el estado laboral; el comportamiento legacy actual no cumple aún esta regla y queda descrito en Fase 2I-B1.
+- La fecha prevista no confirma la salida. Una confirmación explícita futura habilitará la transición administrativa a `INACTIVO`; ni esa confirmación ni `INACTIVO` revocan accesos externos.
+- El cierre del movimiento requiere confirmación real y las condiciones administrativas correspondientes. El comportamiento legacy actual aún recalcula por fecha y queda identificado para la Fase 2I-B2B.
 - La responsabilidad podrá resolverse por la jerarquía GENERAL, PERFIL y OPERACIÓN, manteniendo la autorización backend del usuario.
+
+## Salida efectiva — preparación 2I-B2A
+
+El esquema propuesto es **1.7.0**, con cuatro columnas nuevas al final de `Movimientos`: `fecha_salida_real_confirmada`, `salida_efectiva_confirmada_por_usuario_id`, `salida_efectiva_confirmada_por_email` y `salida_efectiva_confirmada_at`. La primera registra la fecha real comunicada; las demás preservan la identidad nominativa autenticada y el momento de confirmación. No se infieren valores a partir de `fecha_efectiva`, estado laboral o cierre histórico.
+
+La acción declarativa `CONFIRMAR_SALIDA_EFECTIVA` se propone con siete reglas explícitas de operación: RRHH para SV-SS y las cuatro operaciones mexicanas; GERENCIA para SV-SA y SV-SM. La responsabilidad efectiva y el permiso/alcance vigente son acumulativos. Ser ADMIN o conocer el movimiento no sustituye la autorización. Esta propuesta no habilita endpoints ni la Web App.
+
+`previsualizarMigracionSalidaEfectivaV19()` y `previsualizarResponsabilidadSalidaEfectivaV19()` son diagnósticos ADMIN de solo lectura. `migrarEsquemaSalidaEfectivaV19()` e `instalarResponsabilidadesSalidaEfectivaV19()` son aplicadores separados, preparados pero no autorizados para ejecución. El segundo aplicador actualizaría la validación de `ReglasResponsables.accion` solo si el catálogo físico coincide exactamente con el catálogo previo conocido o con el nuevo, y luego agregaría solo las reglas faltantes. Requiere el esquema 1.7.0, motor apagado, validación completa y capacidad segura de filas semánticamente vacías. No modifica reglas previas. La migración preserva los campos anteriores y deja vacíos los cuatro campos nuevos en movimientos históricos.
+
+Para mantener disponible la aplicación legacy mientras el código 1.7.0 se sincroniza antes de la migración, los lectores comunes admiten únicamente el prefijo exacto 1.6.0 de `Movimientos`. Los campos nuevos se leen vacíos; toda escritura no vacía en ellos se rechaza hasta migrar. Las demás tablas y cualquier otro encabezado parcial o distinto siguen sujetos a validación estricta. Esta compatibilidad temporal no cambia las reglas de negocio V1.8.
+
+La política de salida real todavía no se ejecuta: el helper puro de 2I-B1 evalúa la confirmación, pero no persiste ni cambia estados. En 2I-B2B deberán separarse de la fecha prevista los efectos legacy de `apiCrearOffboarding()` y `offRecalcularMovimientoSinLock_()` en `BackendOffboarding.js`, además de `tareaRecalcularMovimientoSinLockInternoV18_()` en `BackendTareas.js` (incluidas sus rutas de recálculo manual y después de cambios de tareas). Esas rutas hoy pueden pasar la persona a `INACTIVO` por fecha y cerrar el movimiento al completarse tareas. No se modifican aquí.
+
+La instalación no toca `ReglasHitos`, `ReglasProveedor`, tareas, accesos, personas, auditorías históricas ni cierres. El motor V1.9 permanece en `NO`; notificaciones, endpoint de confirmación y cambios de estado esperan la siguiente subfase.
 
 ## Seguridad y continuidad de cuentas
 
@@ -117,7 +132,7 @@ El código legacy todavía utiliza `Movimientos.fecha_efectiva` del offboarding 
 
 Se añadió `SalidaEfectivaV19.js` con el helper puro `salidaEfectivaV19EvaluarConfirmacionPura_()`. Valida movimiento OFFBOARDING abierto en `EN_BAJA`, fecha real ISO no futura, identidad activa, responsabilidad ya resuelta por backend, autorización/alcance ya comprobados para la operación y repetición idempotente frente a una confirmación idéntica. Rechaza una confirmación contradictoria. Es una especificación ejecutable de reglas, no un endpoint: no autentica, no lee ni escribe Sheets, no crea auditoría, no encola eventos y no ejecuta cambios. El objeto de autorización debe ser creado en backend con la identidad de sesión; no es confiable si viene del cliente. La ausencia de jefatura no participa en esta autorización, y la continuidad solo se devuelve como contexto informativo.
 
-La confirmación persistente queda pendiente. `Movimientos` no contiene campos para fecha real de salida, usuario estable que confirmó y timestamp de confirmación. Propuesta para revisión posterior: agregar cuatro columnas aditivas para fecha real, `usuario_id` estable, email snapshot del usuario y timestamp; agregar una acción configurable `CONFIRMAR_SALIDA_EFECTIVA` en `ReglasResponsables` con la matriz aprobada (RRHH en SV-SS y México; GERENCIA en SV-SA/SV-SM). No se añadió la acción, no se cambiaron encabezados/versión y no se aplicó configuración. Hasta aprobar y probar esa migración no existe confirmación operativa.
+La confirmación persistente no está habilitada. Esta subfase prepara el esquema 1.7.0 y agrega `CONFIRMAR_SALIDA_EFECTIVA` al catálogo de reglas, pero no ha ejecutado la migración ni instalado responsabilidades. No existen confirmaciones operativas nuevas ni cambios en movimientos históricos. Hasta revisar la previsualización y autorizar por separado cada aplicación, no existe confirmación operativa.
 
 El evento futuro `SALIDA_EFECTIVA_CONFIRMADA` no se crea en esta fase. El diseño previsto usa `EventosNotificacion` con deduplicación determinista `NEGOCIO:SALIDA_EFECTIVA:<movimiento_id>`, movimiento, operación, autor y timestamp como contexto mínimo, y estados de outbox existentes. Requerirá ampliar los catálogos de eventos/datos permitidos y la validación física de Sheets; no requiere por sí mismo otra columna en la hoja de eventos porque el contexto cabe en `datos_json`. El alta de confirmación y la inserción del evento no son transacciones ACID; una reconciliación debe poder descubrir una confirmación persistida sin evento y reintentar por la misma clave. El evento no prueba envío ni ejecución técnica. Fallos inciertos de correo permanecen separados del estado de entrega del evento; confirmación, aviso a IT, actuación técnica y cierre administrativo son acontecimientos distintos. No se definieron destinatarios ni reglas de notificación.
 
