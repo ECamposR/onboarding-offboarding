@@ -1172,6 +1172,186 @@ function diagnosticarOutboxSalidaEfectivaV19() {
   return result;
 }
 
+/** Inspección física de solo lectura de filas incompletas de ReglasNotificacion. */
+function diagnosticarRegistrosIncompletosReglasNotificacionV19() {
+  authExigirAdminGlobal_();
+  const result = notificacionV19DiagnosticarFilasReglasNotificacion_(ctxCrearV18_());
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+function notificacionV19DiagnosticarFilasReglasNotificacion_(ctx) {
+  const result = { solo_lectura: true, esquema_requerido: '1.7.0', esquema_instalado: '',
+    encabezados_correctos: false, filas_fisicas: 0, filas_datos_fisicas: 0, filas_vacias: 0, reglas_validas: 0,
+    filas_incompletas: [], duplicados_regla_id: [], tablas_referencia_inspeccionadas: [],
+    columnas_de_relacion_declaradas: [], errores_esquema: [], referencias_no_verificables: [] };
+  const columns = DB.ReglasNotificacion;
+  const sheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
+  const headers = ctxCabecerasV18_(ctx, 'ReglasNotificacion');
+  const rawHeaders = sheet.getRange(1, 1, 1, columns.length).getValues()[0];
+  result.encabezados_correctos = JSON.stringify(headers) === JSON.stringify(columns) &&
+    JSON.stringify(ctx._physicalHeaders.ReglasNotificacion || []) === JSON.stringify(columns) &&
+    JSON.stringify(rawHeaders) === JSON.stringify(columns);
+  if (!result.encabezados_correctos) throw new Error('Encabezados físicos de ReglasNotificacion incompatibles con esquema 1.7.0.');
+  const config = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => row.clave === 'VERSION_DB');
+  if (config.length !== 1) throw new Error('VERSION_DB ausente o duplicada; no se puede validar esquema 1.7.0.');
+  result.esquema_instalado = String(config[0].valor == null ? '' : config[0].valor).trim();
+  if (result.esquema_instalado !== '1.7.0') throw new Error('Se requiere esquema 1.7.0; instalado: ' + (result.esquema_instalado || 'vacío') + '.');
+
+  const maxRows = Number(sheet.getMaxRows());
+  const maxColumns = Number(sheet.getMaxColumns());
+  if (!Number.isInteger(maxRows) || maxRows < 1 || maxColumns < columns.length) throw new Error('Dimensiones físicas incompatibles en ReglasNotificacion.');
+  result.filas_fisicas = maxRows;
+  result.filas_datos_fisicas = Math.max(0, maxRows - 1);
+  const rows = result.filas_datos_fisicas;
+  if (!rows) return result;
+  const range = sheet.getRange(2, 1, rows, columns.length);
+  const values = range.getValues();
+  const formulas = range.getFormulas();
+  const byId = Object.create(null);
+  const validRowsById = Object.create(null);
+  const issues = [];
+  const index = Object.fromEntries(columns.map((name, i) => [name, i]));
+  const required = ['regla_id', 'evento_codigo', 'destinatario_tipo', 'canal', 'activo'];
+  const isEmptyValue = v => v === '' || v === null || v === undefined;
+
+  values.forEach((row, offset) => {
+    const formulaRow = formulas[offset] || [];
+    const formulaFields = columns.filter((_, i) => String(formulaRow[i] || '') !== '');
+    const id = notificacionV19Texto_(row[index.regla_id]);
+    const configFields = columns;
+    const present = configFields.filter(name => {
+      const value = row[index[name]];
+      return !isEmptyValue(value) && !(name === 'activo' && value === false);
+    });
+    const semanticallyEmpty = present.length === 0 && formulaFields.length === 0;
+    if (semanticallyEmpty) { result.filas_vacias++; return; }
+    if (id) (byId[id] || (byId[id] = [])).push(offset + 2);
+
+    const missing = required.filter(name => isEmptyValue(row[index[name]]));
+    if (String(row[index.destinatario_tipo] || '').trim().toUpperCase() === 'AUDIENCIA' && isEmptyValue(row[index.destinatario_ref])) missing.push('destinatario_ref');
+    const reasons = [];
+    if (!id) reasons.push('regla_id ausente');
+    if (missing.length) reasons.push('campos obligatorios vacíos: ' + [...new Set(missing)].join(', '));
+    if (formulaFields.length) reasons.push('fórmula presente en campos de configuración: ' + formulaFields.join(', '));
+    let valida = false;
+    if (!reasons.length) {
+      try { notificacionV19ValidarRegla_(ctx, Object.fromEntries(columns.map((name, i) => [name, row[i]]))); valida = true; }
+      catch (error) { reasons.push('regla inválida: ' + notificacionV19SanitizarError_(error)); }
+    }
+    if (valida) {
+      result.reglas_validas++;
+      (validRowsById[id] || (validRowsById[id] = [])).push(offset + 2);
+      return;
+    }
+    const missingFields = [...new Set(missing.concat(id ? [] : ['regla_id']))];
+    issues.push({ fila: offset + 2, regla_id: id || null,
+      campos_presentes: present,
+      campos_faltantes: missingFields,
+      valores_configuracion: { evento_codigo: row[index.evento_codigo] || '', destinatario_tipo: row[index.destinatario_tipo] || '',
+        destinatario_ref: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(row[index.destinatario_ref] || '')) ? '[REDACTADO]' : (row[index.destinatario_ref] || ''),
+        operacion_id: row[index.operacion_id] || '', canal: row[index.canal] || '' },
+      activo: row[index.activo] === false ? false : row[index.activo] === true ? true : 'NO_DETERMINADO',
+      formulas: formulaFields, motivo_invalidez: reasons,
+      referencias: { estado: 'PENDIENTE_DE_VERIFICACION' } });
+  });
+  result.duplicados_regla_id = Object.keys(byId).filter(id => byId[id].length > 1).map(id => ({ regla_id: id, filas: byId[id] }));
+  result.reglas_validas -= Object.keys(validRowsById).reduce((total, id) => total + (byId[id] && byId[id].length > 1 ? validRowsById[id].length : 0), 0);
+
+  const explicitRefs = Object.keys(DB).filter(table => Array.isArray(DB[table]) && DB[table].some(h => /(?:^|_)(?:regla|regla_notificacion|notificacion_regla)_id$/i.test(String(h))))
+    .map(table => ({ tabla: table, campos: DB[table].filter(h => /(?:^|_)(?:regla|regla_notificacion|notificacion_regla)_id$/i.test(String(h))) }));
+  result.columnas_de_relacion_declaradas = explicitRefs.filter(item => item.tabla !== 'ReglasNotificacion');
+  explicitRefs.filter(item => item.tabla !== 'ReglasNotificacion').forEach(item => {
+    const table = item.tabla;
+    try {
+      const records = ctxLeerTablaV18_(ctx, table);
+      result.tablas_referencia_inspeccionadas.push(table);
+      const refFields = item.campos;
+      issues.forEach(issue => {
+        const matches = records.filter(record => refFields.some(field => String(record[field] || '') === issue.regla_id));
+        if (matches.length) issue.referencias = { estado: 'REFERENCIAS_EXPLICITAS_ENCONTRADAS', tablas: [table], cantidad: matches.length };
+      });
+    } catch (_) { result.referencias_no_verificables.push(table); }
+  });
+  try {
+    const audits = ctxLeerTablaV18_(ctx, 'Auditoria');
+    result.tablas_referencia_inspeccionadas.push('Auditoria');
+    issues.forEach(issue => {
+      if (!issue.regla_id) { issue.referencias = { estado: 'NO_VERIFICABLE_SIN_ID' }; return; }
+      const matches = [];
+      audits.forEach((audit, i) => {
+        const fields = ['entidad_id', 'valor_anterior', 'valor_nuevo', 'motivo'];
+        fields.forEach(field => {
+          const value = String(audit[field] == null ? '' : audit[field]);
+          let exact = value === issue.regla_id;
+          let archivedRule = null;
+          if (!exact && (field === 'valor_anterior' || field === 'valor_nuevo')) {
+            try {
+              const parsed = JSON.parse(value);
+              archivedRule = notificacionV19BuscarReglaAuditada_(parsed, issue.regla_id);
+              if (archivedRule) {
+                try { notificacionV19ValidarRegla_(ctx, archivedRule); } catch (_) { archivedRule = null; }
+              }
+              exact = !!archivedRule || notificacionV19ContieneValorExacto_(parsed, issue.regla_id);
+            } catch (_) {}
+          }
+          if (exact) matches.push({ fila: i + 2, campo: field,
+            tipo: archivedRule ? 'CONFIGURACION_COMPLETA_COTEJABLE' : 'COINCIDENCIA_EXACTA_EN_AUDITORIA_NO_PRUEBA_ORIGEN',
+            configuracion_completa: !!archivedRule });
+        });
+      });
+      const prior = issue.referencias && issue.referencias.estado === 'REFERENCIAS_EXPLICITAS_ENCONTRADAS' ? issue.referencias : null;
+      if (matches.length) issue.referencias = { estado: matches.some(match => match.configuracion_completa) ? 'CONFIGURACION_HISTORICA_COMPLETA_VERIFICADA' :
+        (prior ? 'REFERENCIAS_EXPLICITAS_E_HISTORICAS_ENCONTRADAS' : 'REFERENCIAS_HISTORICAS_ENCONTRADAS'),
+        ...(prior ? { relaciones_explicitas: prior } : {}), evidencia: matches.slice(0, 10), omitidas: Math.max(0, matches.length - 10) };
+      else if (!prior) issue.referencias = { estado: result.referencias_no_verificables.length ? 'REFERENCIAS_PARCIALMENTE_NO_VERIFICABLES' : 'SIN_REFERENCIAS_EN_TABLAS_INSPECCIONADAS' };
+    });
+  } catch (_) {
+    result.referencias_no_verificables.push('Auditoria');
+    issues.forEach(issue => { if (!issue.referencias || issue.referencias.estado === 'PENDIENTE_DE_VERIFICACION') issue.referencias = { estado: 'NO_VERIFICABLE' }; });
+  }
+  issues.forEach(issue => {
+    const recoverable = issue.referencias && issue.referencias.estado === 'CONFIGURACION_HISTORICA_COMPLETA_VERIFICADA';
+    const idOnly = !!issue.regla_id && issue.campos_presentes.length === 1 && issue.campos_presentes[0] === 'regla_id' && !issue.formulas.length;
+    if (recoverable) {
+      issue.clasificacion = 'REGLA_HISTORICA_RECUPERABLE';
+      issue.evidencia_clasificacion = 'Auditoría contiene una configuración completa asociada al mismo ID y validada contra catálogos actuales; requiere cotejo administrativo antes de recuperación.';
+    } else if (idOnly && issue.referencias.estado === 'SIN_REFERENCIAS_EN_TABLAS_INSPECCIONADAS') {
+      issue.clasificacion = 'RESIDUO_SIN_USO_APARENTE';
+      issue.evidencia_clasificacion = 'Solo hay regla_id y no se hallaron referencias en las tablas inspeccionadas; el origen sigue sin determinarse.';
+    } else {
+      issue.clasificacion = 'INCONSISTENCIA_REQUIERE_INVESTIGACION';
+      issue.evidencia_clasificacion = 'La fila contiene configuración incompleta, fórmula, referencia o incertidumbre que no permite atribuirle origen.';
+    }
+    issue.origen = 'origen_no_determinado';
+    issue.intervencion_recomendada = issue.clasificacion === 'REGLA_HISTORICA_RECUPERABLE' ?
+      'Contrastar la auditoría y respaldos; recuperar solo con evidencia independiente.' :
+      issue.clasificacion === 'RESIDUO_SIN_USO_APARENTE' ? 'Comparar con historial de versiones y respaldos; no limpiar hasta confirmar origen y ausencia de uso.' :
+      'Investigar historial de versiones, auditoría y referencias antes de editar.';
+  });
+  result.filas_incompletas = issues;
+  result.referencias_no_verificables = [...new Set(result.referencias_no_verificables)];
+  return result;
+}
+
+function notificacionV19ContieneValorExacto_(value, target) {
+  if (value === target) return true;
+  if (!value || typeof value !== 'object') return false;
+  return (Array.isArray(value) ? value : Object.keys(value).map(key => value[key])).some(item => notificacionV19ContieneValorExacto_(item, target));
+}
+
+function notificacionV19BuscarReglaAuditada_(value, targetId) {
+  if (!value || typeof value !== 'object') return null;
+  if (!Array.isArray(value) && String(value.regla_id || value.regla_notificacion_id || '') === targetId &&
+      typeof value.activo === 'boolean' && value.evento_codigo && value.destinatario_tipo && value.canal) return value;
+  const children = Array.isArray(value) ? value : Object.keys(value).map(key => value[key]);
+  for (let i = 0; i < children.length; i++) {
+    const match = notificacionV19BuscarReglaAuditada_(children[i], targetId);
+    if (match) return match;
+  }
+  return null;
+}
+
 /** Reconciliación interna para administración: crea solo eventos PENDIENTE, nunca los despacha. */
 function notificacionV19ReconciliarOutboxSalidaEfectivaInterno_() {
   const admin = authExigirAdminGlobal_();

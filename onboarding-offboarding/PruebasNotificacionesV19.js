@@ -651,6 +651,104 @@ function pruebaPlanColaReglasNotificacionITV19_(afirmar) {
   } finally { ctxCrearV18_ = originalFactory; }
 }
 
+/** Regresión focalizada para el diagnóstico físico de reglas incompletas; no usa Sheets real. */
+function pruebaDiagnosticoRegistrosIncompletosReglasNotificacionV19Pura() {
+  const originals = { auth: authExigirAdminGlobal_, context: ctxCrearV18_, logger: Logger.log };
+  const assert = (condition, message) => { if (!condition) throw new Error('Diagnóstico ReglasNotificacion: ' + message); };
+  let writes = 0, logs = 0;
+  const makeContext = ({ audits = [], formula = null, version = '1.7.0', badHeader = false, includeContinuity = true } = {}) => {
+    const records = {
+      Configuracion: [{ clave: 'VERSION_DB', valor: version, descripcion: '' }],
+      Operaciones: [{ operacion_id: 'SV-SS', pais: 'SV', nombre: 'SV-SS', zona_horaria: 'UTC', activa: true }],
+      Audiencias: [{ audiencia_id: 'AUD-1', codigo: 'IT', nombre: 'IT', descripcion: '', activo: true, creado_en: '', actualizado_en: '' }],
+      ContinuidadAccesos: [],
+      Auditoria: audits,
+      ReglasNotificacion: [
+        { regla_id: 'UUID-ONLY', evento_codigo: '', destinatario_tipo: '', destinatario_ref: '', operacion_id: '', canal: '', activo: false, comentario: '', creado_en: '', actualizado_en: '' },
+        { regla_id: '', evento_codigo: '', destinatario_tipo: '', destinatario_ref: '', operacion_id: '', canal: '', activo: false, comentario: '', creado_en: '', actualizado_en: '' },
+        { regla_id: 'R-INACTIVE', evento_codigo: 'ALTA_CREADA', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'AUD-1', operacion_id: '', canal: 'EMAIL', activo: false, comentario: '', creado_en: '', actualizado_en: '' },
+        { regla_id: 'R-DUP', evento_codigo: 'ALTA_CREADA', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'AUD-1', operacion_id: '', canal: 'EMAIL', activo: true, comentario: '', creado_en: '', actualizado_en: '' },
+        { regla_id: 'R-PARTIAL', evento_codigo: 'ALTA_CREADA', destinatario_tipo: '', destinatario_ref: '', operacion_id: '', canal: '', activo: false, comentario: '', creado_en: '', actualizado_en: '' },
+        { regla_id: 'R-DUP', evento_codigo: 'ALTA_CREADA', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'AUD-1', operacion_id: '', canal: 'EMAIL', activo: true, comentario: '', creado_en: '', actualizado_en: '' },
+        { regla_id: 'R-ACTIVE', evento_codigo: 'ALTA_CREADA', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'AUD-1', operacion_id: '', canal: 'EMAIL', activo: true, comentario: '', creado_en: '', actualizado_en: '' }
+      ]
+    };
+    if (!includeContinuity) delete records.ContinuidadAccesos;
+    const schemas = Object.fromEntries(Object.keys(records).map(name => [name, DB[name]]));
+    const sheets = {};
+    Object.keys(records).forEach(name => {
+      const matrix = [DB[name].slice(), ...records[name].map(record => DB[name].map(field => record[field] == null ? '' : record[field]))];
+      if (name === 'ReglasNotificacion' && badHeader) matrix[0][1] = 'evento_incorrecto';
+      const sheet = ctxPruebaHojaDBV18_(matrix);
+      const getRange = sheet.getRange;
+      sheet.getRange = (row, col, height, width) => {
+        const range = getRange(row, col, height, width);
+        const getValues = range.getValues;
+        range.getValues = () => getValues();
+        range.getFormulas = () => Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) =>
+          formula && formula.row === row + y && formula.column === col + x ? '=IF(1=1,"","")' : ''));
+        const setValues = range.setValues;
+        range.setValues = (...args) => { writes++; return setValues(...args); };
+        return range;
+      };
+      sheets[name] = sheet;
+    });
+    return originals.context({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+  };
+  try {
+    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', usuario_id: 'U-ADMIN' });
+    Logger.log = () => { logs++; };
+    const fixtureCheck = makeContext();
+    assert(ctxHojaV18_(fixtureCheck, 'ReglasNotificacion').getRange(4, 2, 1, 1).getValues()[0][0] === 'ALTA_CREADA', 'fixture conserva valores de columnas no clave');
+    ctxCrearV18_ = () => makeContext({ audits: [{ evento_id: 'AUD-E1', fecha_hora: '', usuario: '', entidad: 'CONFIGURACION', entidad_id: '', accion: 'OLD', valor_anterior: '{}', valor_nuevo: '{"regla_id":"UUID-ONLY"}', motivo: '' }] });
+    const found = diagnosticarRegistrosIncompletosReglasNotificacionV19();
+    assert(found.solo_lectura && found.esquema_instalado === '1.7.0', 'valida versión y permanece de solo lectura');
+    assert(found.filas_vacias === 5 && !found.filas_incompletas.some(row => row.fila === 3), 'filas físicas vacías y checkbox FALSE no cuentan como registros');
+    assert(found.reglas_validas === 2, 'cuenta reglas válidas activas e inactivas, pero excluye IDs duplicados del total lógico');
+    assert(found.filas_incompletas.some(row => row.regla_id === 'UUID-ONLY' && row.clasificacion === 'INCONSISTENCIA_REQUIERE_INVESTIGACION'), 'distingue fila ID-only y no atribuye origen');
+    assert(found.filas_incompletas.some(row => row.regla_id === 'R-PARTIAL' && row.campos_faltantes.includes('destinatario_tipo')), 'informa regla parcialmente configurada');
+    assert(found.duplicados_regla_id.some(row => row.regla_id === 'R-DUP' && row.filas.length === 2) && found.reglas_validas === 2,
+      'identifica duplicado incluso si ambas filas son estructuralmente válidas');
+    assert(found.filas_incompletas.find(row => row.regla_id === 'UUID-ONLY').referencias.estado === 'REFERENCIAS_HISTORICAS_ENCONTRADAS', 'distingue referencia auditada exacta sin inferir origen');
+    ctxCrearV18_ = () => makeContext();
+    const absent = diagnosticarRegistrosIncompletosReglasNotificacionV19();
+    assert(absent.filas_incompletas.find(row => row.regla_id === 'UUID-ONLY').referencias.estado === 'SIN_REFERENCIAS_EN_TABLAS_INSPECCIONADAS',
+      'distingue ausencia comprobada en tablas inspeccionadas: ' + JSON.stringify(absent.filas_incompletas.find(row => row.regla_id === 'UUID-ONLY').referencias) + ' no_verificables=' + JSON.stringify(absent.referencias_no_verificables));
+    ctxCrearV18_ = () => makeContext({ includeContinuity: false });
+    const unverifiable = diagnosticarRegistrosIncompletosReglasNotificacionV19();
+    assert(unverifiable.filas_incompletas.find(row => row.regla_id === 'UUID-ONLY').referencias.estado === 'REFERENCIAS_PARCIALMENTE_NO_VERIFICABLES',
+      'no afirma ausencia de referencias si no puede leer una tabla declarada');
+    ctxCrearV18_ = () => makeContext({ audits: [{ evento_id: 'AUD-E2', fecha_hora: '', usuario: '', entidad: 'CONFIGURACION', entidad_id: '', accion: 'OLD', valor_anterior: '{}',
+      valor_nuevo: JSON.stringify({ regla_id: 'UUID-ONLY', evento_codigo: 'ALTA_CREADA', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'AUD-1', operacion_id: '', canal: 'EMAIL', activo: false }), motivo: '' }] });
+    const archived = diagnosticarRegistrosIncompletosReglasNotificacionV19();
+    assert(archived.filas_incompletas.find(row => row.regla_id === 'UUID-ONLY').clasificacion === 'REGLA_HISTORICA_RECUPERABLE',
+      'solo considera recuperable cuando auditoría conserva configuración completa validable');
+    ctxCrearV18_ = () => makeContext({ formula: { row: 3, column: 8 } });
+    const formula = diagnosticarRegistrosIncompletosReglasNotificacionV19();
+    assert(formula.filas_incompletas.some(row => row.fila === 3 && row.formulas.includes('comentario')) && formula.filas_vacias === 4,
+      'una fórmula que devuelve vacío no se confunde con una fila vacía y su contenido no se expone');
+    for (const bad of [{ version: '1.6.0' }, { badHeader: true }]) {
+      const badCtx = makeContext(bad);
+      if (bad.badHeader) {
+        const physicalHeader = ctxHojaV18_(badCtx, 'ReglasNotificacion').getRange(1, 1, 1, DB.ReglasNotificacion.length).getValues()[0][1];
+        assert(physicalHeader === 'evento_incorrecto', 'fixture construye encabezado incorrecto');
+      }
+      ctxCrearV18_ = () => makeContext(bad);
+      let schemaRejected = false, schemaResult = null;
+      try { schemaResult = bad.badHeader ? notificacionV19DiagnosticarFilasReglasNotificacion_(badCtx) : diagnosticarRegistrosIncompletosReglasNotificacionV19(); }
+      catch (_) { schemaRejected = true; }
+      assert(schemaRejected, 'rechaza versión o encabezados incompatibles ' + JSON.stringify(bad) + ' resultado=' + JSON.stringify(schemaResult));
+    }
+    const originalAuth = authExigirAdminGlobal_;
+    authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
+    let denied = false; try { diagnosticarRegistrosIncompletosReglasNotificacionV19(); } catch (error) { denied = /ADMIN global/.test(error.message); }
+    authExigirAdminGlobal_ = originalAuth;
+    assert(denied, 'requiere ADMIN global');
+    assert(writes === 0 && logs === 5, 'no escribe y solo emite una salida por diagnóstico válido');
+    return { ok: true, escrituras: writes, logs };
+  } finally { authExigirAdminGlobal_ = originals.auth; ctxCrearV18_ = originals.context; Logger.log = originals.logger; }
+}
+
 function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {
   const contextFactory = ctxCrearV18_;
   const oldList = NOTIFICACION_V19_EVENTOS.filter(code => code !== NOTIFICACION_V19_SALIDA_EVENTO_);
