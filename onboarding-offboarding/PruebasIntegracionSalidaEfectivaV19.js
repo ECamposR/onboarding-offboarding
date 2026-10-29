@@ -68,8 +68,8 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
   const profile = { usuario_id: 'U-ACTOR', email: 'actor@example.test', roles: ['RRHH'],
     permisos: [{ rol: 'RRHH', operacion_id: 'SV-SS' }] };
   const saved = { gate: notificacionV19SalidaDespachoHabilitado_, ids: dbNuevoId_, auth: authExigirAdminGlobal_,
-    createContext: ctxCrearV18_, insert: notificacionV19InsertarFilasLogicas_ };
-  let generatedId = 0, mockMailCalls = 0;
+    createContext: ctxCrearV18_, insert: notificacionV19InsertarFilasLogicas_, worker: procesarNotificacionesPendientesV19_ };
+  let generatedId = 0;
   try {
     dbNuevoId_ = () => 'INT-DELIVERY-' + (++generatedId);
     // Test-local override only. Production constant and flags are never changed.
@@ -108,10 +108,14 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
       }
       return written;
     };
-    const partial = notificacionV19MaterializarEvento_(ctx, event.evento_id);
+    let mockMailCalls = 0;
+    procesarNotificacionesPendientesV19_ = options => saved.worker({ ...options,
+      enviarEmail: (delivery, content) => { mockMailCalls++; assert(delivery.destinatario === 'it@example.test' &&
+        content.textBody.includes('no confirma que los accesos hayan sido bloqueados'), 'mensaje simulado a IT mantiene el alcance'); } });
+    const partialCycle = procesarCicloNotificacionesV19({ ctx });
     notificacionV19InsertarFilasLogicas_ = saved.insert;
-    assert(!partial.ok && ctxPorIndiceV18_(ctx, 'EventosNotificacion', 'evento_id', event.evento_id).estado === 'ERROR' &&
-      ctxLeerTablaV18_(ctx, 'Notificaciones').length === 1, 'fallo parcial deja entregas deduplicables y evento ERROR');
+    assert(partialCycle.errores === 1 && ctxPorIndiceV18_(ctx, 'EventosNotificacion', 'evento_id', event.evento_id).estado === 'ERROR' &&
+      ctxLeerTablaV18_(ctx, 'Notificaciones').length === 1, 'ciclo real selecciona y materializa; el fallo parcial deja entrega deduplicable y evento ERROR');
     notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'PROCEDIMIENTOS_V19_ACTIVO', { valor: 'NO' });
     notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'NO' });
     const recovered = notificacionV19RecuperarEventoErrorSalidaInterno_(event.evento_id);
@@ -123,21 +127,15 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
 
     notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'PROCEDIMIENTOS_V19_ACTIVO', { valor: 'SI' });
     notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'SI' });
-    const materialized = notificacionV19MaterializarEvento_(ctx, event.evento_id);
-    const repeatedMaterialization = notificacionV19MaterializarEvento_(ctx, event.evento_id);
-    assert(materialized.ok && materialized.ya_materializado && repeatedMaterialization.ya_materializado &&
-      ctxLeerTablaV18_(ctx, 'Notificaciones').length === 1, 'materialización crea una entrega deduplicada');
+    const cycle = procesarCicloNotificacionesV19({ ctx });
+    assert(cycle.materializados === 0 && cycle.entregas.enviados === 1 && mockMailCalls === 1 &&
+      ctxLeerTablaV18_(ctx, 'Notificaciones').length === 1, 'ciclo real recuperado despacha una entrega deduplicada tras recuperación ERROR');
     assert(ctxPorIndiceV18_(ctx, 'EventosNotificacion', 'evento_id', event.evento_id).estado === 'PROCESADO',
       'PROCESADO representa materialización');
-
-    const worker = procesarNotificacionesPendientesV19_({ ctx, limite: 20,
-      enviarEmail: (delivery, content) => { mockMailCalls++; assert(delivery.destinatario === 'it@example.test' &&
-        content.textBody.includes('no confirma que los accesos hayan sido bloqueados'), 'mensaje simulado a IT mantiene el alcance'); } });
-    assert(worker.enviados === 1 && mockMailCalls === 1 &&
-      ctxPorIndiceV18_(ctx, 'Notificaciones', 'notificacion_id', ctxLeerTablaV18_(ctx, 'Notificaciones')[0].notificacion_id).estado === 'ENVIADA',
+    assert(ctxPorIndiceV18_(ctx, 'Notificaciones', 'notificacion_id', ctxLeerTablaV18_(ctx, 'Notificaciones')[0].notificacion_id).estado === 'ENVIADA',
       'worker real registra ENVIADA tras el retorno del mock de MailApp');
-    const secondCycle = procesarNotificacionesPendientesV19_({ ctx, enviarEmail: () => { mockMailCalls++; } });
-    assert(secondCycle.enviados === 0 && mockMailCalls === 1, 'segundo ciclo no duplica correo');
+    const secondCycle = procesarCicloNotificacionesV19({ ctx });
+    assert(secondCycle.entregas.enviados === 0 && mockMailCalls === 1, 'segundo ciclo no duplica correo');
 
     const resolvedCounts = ops.map(operationId => {
       const resolution = notificacionV19ResolverAudienciaITSalida_(ctx,
@@ -160,6 +158,7 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
 
     // Separate synthetic deliveries exercise known provider failure versus ambiguous transport result.
     const beforeMail = mockMailCalls;
+    procesarNotificacionesPendientesV19_ = saved.worker;
     const failures = [
       { known: true, error: Object.assign(new Error('quota exceeded'), { notificacionV19KnownFailure: true }), expected: 'ERROR' },
       { known: false, error: new Error('ambiguous transport result'), expected: 'INCIERTA' }
@@ -180,7 +179,7 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
       'errores conocidos y ambiguos mantienen su semántica sin MailApp real');
     assert(ctxLeerTablaV18_(ctx, 'Auditoria').filter(row => row.accion === 'CONFIRMAR_SALIDA_EFECTIVA').length === 1,
       'la integración deja una auditoría de confirmación');
-    return { ok: true, etapas: ['confirmación core', 'reconciliación outbox', 'materialización',
+    return { ok: true, etapas: ['confirmación core', 'reconciliación outbox', 'ciclo de notificaciones y materialización',
       'resolución IT 7 operaciones', 'prioridad', 'worker mock'], correos_mock: mockMailCalls,
       eventos_salida: ctxLeerTablaV18_(ctx, 'EventosNotificacion').filter(row => row.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_).length,
       entregas: ctxLeerTablaV18_(ctx, 'Notificaciones').length, recuperacion_error: 'integrada_con_servicio_interno' };
@@ -190,5 +189,6 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
     authExigirAdminGlobal_ = saved.auth;
     ctxCrearV18_ = saved.createContext;
     notificacionV19InsertarFilasLogicas_ = saved.insert;
+    procesarNotificacionesPendientesV19_ = saved.worker;
   }
 }

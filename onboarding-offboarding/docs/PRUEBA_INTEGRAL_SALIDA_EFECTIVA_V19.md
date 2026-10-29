@@ -25,7 +25,7 @@ La reconciliación `notificacionV19ReconciliarOutboxSalidaEfectivaInterno_()` cu
 
 ## Implementación probada y barreras
 
-La prueba integrada nueva, `pruebaIntegracionCircuitoSalidaEfectivaV19Pura()` en `PruebasIntegracionSalidaEfectivaV19.js`, ejecuta el core de confirmación sobre tablas en memoria; comprueba la ausencia inicial de evento; reconcilia el outbox dos veces; simula una interrupción después de escribir entregas; recupera el evento ERROR con el servicio interno real y vuelve a intentarlo; resuelve la audiencia IT para las siete operaciones; materializa; ejecuta el worker con callback de correo simulado; y confirma que el segundo ciclo no vuelve a enviar.
+La prueba integrada nueva, `pruebaIntegracionCircuitoSalidaEfectivaV19Pura()` en `PruebasIntegracionSalidaEfectivaV19.js`, ejecuta el core de confirmación sobre tablas en memoria; comprueba la ausencia inicial de evento; reconcilia el outbox dos veces; invoca `procesarCicloNotificacionesV19()` para seleccionar y materializar; simula una interrupción después de escribir entregas; recupera el evento ERROR con el servicio interno real y vuelve a ejecutar el ciclo; resuelve la audiencia IT para las siete operaciones; y confirma que el worker usa el callback de correo simulado y el ciclo siguiente no vuelve a enviar.
 
 La prueba cambia flags solo en su `Configuracion` sintética y sustituye `notificacionV19SalidaDespachoHabilitado_` dentro de un `try/finally`, restaurándolo al finalizar. La constante productiva `SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_` no se modifica. La recuperación se ejecuta con los flags sintéticos en `NO` y la barrera constante cerrada, igual que exige su contrato.
 
