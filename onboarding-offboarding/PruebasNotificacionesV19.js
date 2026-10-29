@@ -76,6 +76,7 @@ function pruebaNotificacionesV19Pura() {
   pruebaOutboxSalidaEfectivaV19_(afirmar, invalid);
   pruebaDestinatariosITSalidaV19_(afirmar);
   pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid);
+  pruebaPlanColaReglasNotificacionITV19_(afirmar);
   pruebaColaPrioritariaSalidaV19_(afirmar);
   pruebaValidacionEventoSalidaV19_(afirmar, invalid);
   pruebaFilasLogicasNotificacionesV19_(afirmar);
@@ -318,7 +319,7 @@ function pruebaColaPrioritariaSalidaV19_(afirmar) {
 
 function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
   const contextFactory = ctxCrearV18_;
-  const oldAuth = authExigirAdminGlobal_, oldContext = ctxCrearV18_, oldWrite = ctxEscribirRangoV18_;
+  const oldAuth = authExigirAdminGlobal_, oldContext = ctxCrearV18_, oldWrite = ctxEscribirRangoV18_, oldBuilder = SpreadsheetApp.newDataValidation;
   const targets = NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_;
   const tables = {
     Operaciones: [DB.Operaciones, ...targets.map(id => [id, 'XX', id, 'UTC', true, ''])],
@@ -370,17 +371,34 @@ function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
     afirmar(readyPreview.apta_para_instalar && readyPreview.reglas_propuestas.length === 7 && readyPreview.capacidad.fila_final <= readyPreview.capacidad.max_rows && writes === 0,
       'previsualización lista siete reglas únicamente con audiencia, permisos, validación y capacidad verificables');
 
-    const buildActualPreviewContext = overrides => {
+    let physicalValidationWrites = 0;
+    const buildActualPreviewContext = (overrides, options) => {
+      options = options || {};
       const actualTables = { ...validRuleData, ...overrides,
         Audiencias: overrides && overrides.Audiencias || [DB.Audiencias, ['A-IT-CENTRAL', 'IT', 'IT central', '', true, '', '']] };
       const actualSchemas = Object.fromEntries(Object.keys(actualTables).map(name => [name, DB[name]]));
       const actualSheets = Object.fromEntries(Object.entries(actualTables).map(([name, data]) => [name, ctxPruebaHojaDBV18_(data)]));
       const actualRuleSheet = actualSheets.ReglasNotificacion;
       const actualOriginalGetRange = actualRuleSheet.getRange;
+      const physicalRows = Math.max(0, actualRuleSheet.getMaxRows() - 1);
+      const defaultValidation = Object.prototype.hasOwnProperty.call(options, 'validation') ? options.validation : validRuleValidation;
+      const validationState = Array.from({ length: physicalRows }, () => defaultValidation);
       actualRuleSheet.getRange = (row, column, height, width) => {
         const range = actualOriginalGetRange(row, column, height, width);
-        range.getDataValidations = () => column === 2 ? Array.from({ length: height }, () => [validRuleValidation]) : Array.from({ length: height }, () => Array(width).fill(null));
-        range.getFormulas = () => Array.from({ length: height }, () => Array(width).fill(''));
+        const originalValues = range.getValues;
+        range.getValues = () => Array.from({ length: height }, (_, offset) => Array.from({ length: width }, (_, colOffset) =>
+          options.valueCell && options.valueCell.row === row + offset && options.valueCell.column === column + colOffset
+            ? options.valueCell.value : originalValues()[offset][colOffset]));
+        range.getDataValidations = () => column === 2 ? Array.from({ length: height }, (_, offset) => [validationState[row + offset - 2] || null]) : Array.from({ length: height }, () => Array(width).fill(null));
+        range.getFormulas = () => Array.from({ length: height }, (_, offset) => Array.from({ length: width }, (_, colOffset) =>
+          options.formulaCell && options.formulaCell.row === row + offset && options.formulaCell.column === column + colOffset ? '=1' : ''));
+        range.setDataValidations = matrix => {
+          if (column !== 2 || matrix.length !== height) throw new Error('rango de validación inesperado');
+          physicalValidationWrites++;
+          const partial = Number(options.failAfterValidationCells || 0);
+          matrix.forEach((item, offset) => { if (!partial || offset < partial) validationState[row + offset - 2] = item[0]; });
+          if (options.failAfterValidationCells) { options.failAfterValidationCells = 0; throw new Error('interrupción simulada de validación'); }
+        };
         return range;
       };
       return contextFactory({ esquemas: actualSchemas, spreadsheetFactory: () => ({ getSheetByName: name => actualSheets[name] || null }) });
@@ -435,6 +453,13 @@ function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
     afirmar(!priorConflictPreview.apta_para_instalar && priorConflictPreview.errores.some(error => /SV-SS: existe una regla exacta incompatible/.test(error)),
       'previsualización pública bloquea una regla previa incompatible');
 
+    const incompleteRuleCtx = buildActualPreviewContext({ ReglasNotificacion: [DB.ReglasNotificacion,
+      ['R-PARCIAL', '', '', '', '', '', false, '', '', '']] });
+    ctxCrearV18_ = () => incompleteRuleCtx;
+    const incompleteRulePreview = previsualizarInstalacionReglasITActualV19();
+    afirmar(!incompleteRulePreview.apta_para_instalar && incompleteRulePreview.errores.some(error => /regla\(s\) incompleta\(s\) o inválida\(s\)/.test(error)),
+      'previsualización bloquea reglas parciales preexistentes sin sobrescribirlas');
+
     const smallCapacityCtx = buildActualPreviewContext();
     ctxLeerTablaV18_(smallCapacityCtx, 'ReglasNotificacion');
     const smallRuleSheet = ctxHojaV18_(smallCapacityCtx, 'ReglasNotificacion');
@@ -442,11 +467,117 @@ function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
     ctxCrearV18_ = () => smallCapacityCtx;
     const smallCapacityPreview = previsualizarInstalacionReglasITActualV19();
     afirmar(!smallCapacityPreview.apta_para_instalar && !smallCapacityPreview.capacidad.suficiente_sin_expandir &&
-      smallCapacityPreview.errores.some(error => /capacidad física/.test(error)),
+      smallCapacityPreview.errores.some(error => /capacidad física/i.test(error)),
       'previsualización informa capacidad física insuficiente antes de cualquier escritura');
 
     authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
     invalid(() => previsualizarInstalacionReglasITActualV19());
+    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', usuario_id: 'U-ADMIN' });
+
+    const oldRuleCodes = NOTIFICACION_V19_EVENTOS.filter(code => code !== NOTIFICACION_V19_SALIDA_EVENTO_);
+    const oldRuleValidationForRepair = { getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [oldRuleCodes.slice()],
+      getShowDropdown: () => false, getAllowInvalid: () => false, getHelpText: () => 'Regla anterior' };
+    const repairCtx = buildActualPreviewContext(null, { validation: oldRuleValidationForRepair, failAfterValidationCells: 2,
+      valueCell: { row: 2, column: 2, value: 'ALTA_CREADA' } });
+    ctxCrearV18_ = () => repairCtx;
+    const repairPreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
+    afirmar(repairPreview.solo_lectura && repairPreview.apta_para_reparar && repairPreview.celdas_sin_codigo_nuevo === 11 &&
+      repairPreview.codigos_actuales.includes('ALTA_CREADA') && repairPreview.codigos_admitidos_despues.includes(NOTIFICACION_V19_SALIDA_EVENTO_) &&
+      physicalValidationWrites === 0 && writes === 0,
+      'previsualización de validación muestra cambios y códigos preservados sin escribir');
+    const installationOldValidationCtx = buildActualPreviewContext(null, { validation: oldRuleValidationForRepair });
+    ctxCrearV18_ = () => installationOldValidationCtx;
+    const installationBlockedByValidation = previsualizarInstalacionReglasITActualV19();
+    afirmar(!installationBlockedByValidation.apta_para_instalar && !installationBlockedByValidation.validacion_fisica.admite_codigo &&
+      installationBlockedByValidation.reglas_propuestas.length === 7 && installationBlockedByValidation.capacidad.fila_inicial === 2 &&
+      installationBlockedByValidation.rango_destino.inspeccion_completa && physicalValidationWrites === 0 && writes === 0,
+      'previsualización de instalación informa destino inspeccionado y bloquea por validación antigua: ' + JSON.stringify({
+        apta: installationBlockedByValidation.apta_para_instalar, validacion: installationBlockedByValidation.validacion_fisica,
+        propuesta: installationBlockedByValidation.reglas_propuestas.length, capacidad: installationBlockedByValidation.capacidad,
+        destino: installationBlockedByValidation.rango_destino, errores: installationBlockedByValidation.errores }));
+    const originalBuilder = SpreadsheetApp.newDataValidation;
+    SpreadsheetApp.newDataValidation = () => {
+      const next = { values: [], dropdown: true, allowInvalid: false, help: '', requireValueInList(values, dropdown) { this.values = values.slice(); this.dropdown = dropdown; return this; },
+        setAllowInvalid(value) { this.allowInvalid = value; return this; }, setHelpText(value) { this.help = value; return this; },
+        build() { return { getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [this.values.slice()],
+          getShowDropdown: () => this.dropdown, getAllowInvalid: () => this.allowInvalid, getHelpText: () => this.help }; } };
+      return next;
+    };
+    ctxCrearV18_ = () => repairCtx;
+    ctxEscribirRangoV18_ = oldWrite;
+    let interrupted = false;
+    let interruptionMessage = '';
+    try { repararValidacionReglasITSalidaEfectivaV19(); } catch (error) { interruptionMessage = error.message; interrupted = /interrupción simulada/.test(error.message); }
+    afirmar(interrupted && physicalValidationWrites === 1, 'reparación registra intención y tolera interrupción parcial para reintento seguro: ' + interruptionMessage);
+    const repaired = repararValidacionReglasITSalidaEfectivaV19();
+    const repairAudits = ctxLeerTablaV18_(repairCtx, 'Auditoria');
+    const repairIntentAudit = repairAudits.find(row => row.accion === 'REPARAR_VALIDACION_REGLAS_IT_SALIDA_V19_INTENCION');
+    const repairedRuleValidation = ctxHojaV18_(repairCtx, 'ReglasNotificacion').getRange(2, 2, 1, 1).getDataValidations()[0][0];
+    afirmar(repaired.estado === 'REPARADA' && physicalValidationWrites === 2 && repairIntentAudit &&
+      repairIntentAudit.usuario === 'admin@example.test' && repairIntentAudit.motivo.includes('U-ADMIN') &&
+      JSON.parse(repairIntentAudit.valor_nuevo).codigos_antes.includes('ALTA_CREADA') &&
+      JSON.parse(repairIntentAudit.valor_nuevo).codigos_despues.includes(NOTIFICACION_V19_SALIDA_EVENTO_) &&
+      repairAudits.filter(row => row.accion === 'REPARAR_VALIDACION_REGLAS_IT_SALIDA_V19_INTENCION').length === 1 &&
+      repairAudits.filter(row => row.accion === 'REPARAR_VALIDACION_REGLAS_IT_SALIDA_V19_VERIFICADA').length === 1 &&
+      !repairedRuleValidation.getShowDropdown() && repairedRuleValidation.getHelpText() === 'Regla anterior' &&
+      ctxHojaV18_(repairCtx, 'ReglasNotificacion').getRange(2, 2, 1, 1).getValues()[0][0] === 'ALTA_CREADA',
+      'reintento completa validaciones y auditoría nominativa verificable');
+    const repeated = repararValidacionReglasITSalidaEfectivaV19();
+    afirmar(repeated.estado === 'YA_APLICADA' && physicalValidationWrites === 2,
+      'reparación repetida es idempotente y no reescribe validaciones');
+    const completeWriteInterruptedCtx = buildActualPreviewContext(null, { validation: oldRuleValidationForRepair, failAfterValidationCells: 11 });
+    ctxCrearV18_ = () => completeWriteInterruptedCtx;
+    let failedAfterCompleteWrite = false;
+    try { repararValidacionReglasITSalidaEfectivaV19(); } catch (_) { failedAfterCompleteWrite = true; }
+    const recoveredCompleteWrite = repararValidacionReglasITSalidaEfectivaV19();
+    afirmar(failedAfterCompleteWrite && recoveredCompleteWrite.estado === 'YA_APLICADA' &&
+      ctxLeerTablaV18_(completeWriteInterruptedCtx, 'Auditoria').some(row => row.evento_id === 'EV19:ADMIN:VALIDACION_REGLAS_IT_SALIDA:VERIFICADA'),
+      'reintento completa auditoría cuando la validación quedó escrita antes de la interrupción');
+    SpreadsheetApp.newDataValidation = originalBuilder;
+
+    const formulasCtx = buildActualPreviewContext(null, { validation: oldRuleValidationForRepair, formulaCell: { row: 2, column: 2 } });
+    ctxCrearV18_ = () => formulasCtx;
+    const formulasPreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
+    afirmar(!formulasPreview.apta_para_reparar && formulasPreview.formulas_en_columna === 1 && formulasPreview.errores.length > 0,
+      'previsualización bloquea fórmulas en la columna de configuración');
+    const missingValidationCtx = buildActualPreviewContext(null, { validation: null });
+    ctxCrearV18_ = () => missingValidationCtx;
+    const missingValidationPreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
+    afirmar(missingValidationPreview.celdas_sin_validacion === 11 && missingValidationPreview.apta_para_reparar,
+      'previsualización reconoce y propone reparar celdas sin validación');
+    const incompatibleValidation = { getCriteriaType: () => 'DATE_IS_VALID_DATE', getCriteriaValues: () => [[]] };
+    const incompatibleValidationCtx = buildActualPreviewContext(null, { validation: incompatibleValidation });
+    ctxCrearV18_ = () => incompatibleValidationCtx;
+    const incompatiblePreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
+    afirmar(!incompatiblePreview.apta_para_reparar && incompatiblePreview.validaciones_incompatibles > 0,
+      'previsualización bloquea validaciones físicas incompatibles');
+    const badHeaderCtx = buildActualPreviewContext({ ReglasNotificacion: [['regla_id', 'evento_incorrecto', ...DB.ReglasNotificacion.slice(2)]] },
+      { validation: oldRuleValidationForRepair });
+    ctxCrearV18_ = () => badHeaderCtx;
+    const badHeaderPreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
+    afirmar(!badHeaderPreview.apta_para_reparar && !badHeaderPreview.encabezados_correctos && badHeaderPreview.errores.length > 0,
+      'previsualización informa encabezados físicos incompatibles');
+    const unknownValidation = { getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [[...oldRuleCodes, 'EVENTO_NO_CATALOGADO']] };
+    const unknownValidationCtx = buildActualPreviewContext(null, { validation: unknownValidation });
+    ctxCrearV18_ = () => unknownValidationCtx;
+    const unknownPreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
+    afirmar(!unknownPreview.apta_para_reparar && unknownPreview.codigos_adicionales_no_catalogados.includes('EVENTO_NO_CATALOGADO'),
+      'previsualización bloquea opciones físicas fuera del catálogo');
+    const unknownValueCtx = buildActualPreviewContext(null, { validation: oldRuleValidationForRepair,
+      valueCell: { row: 2, column: 2, value: 'EVENTO_NO_CATALOGADO' } });
+    ctxCrearV18_ = () => unknownValueCtx;
+    const unknownValuePreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
+    afirmar(!unknownValuePreview.apta_para_reparar && unknownValuePreview.valores_no_catalogados_muestra.length === 1,
+      'previsualización bloquea datos existentes fuera del catálogo');
+    const activeFlagCtx = buildActualPreviewContext({ Configuracion: [DB.Configuracion, ['VERSION_DB', '1.7.0', ''],
+      ['PROCEDIMIENTOS_V19_ACTIVO', 'SI', ''], ['NOTIFICACIONES_V19_ACTIVAS', 'NO', '']] }, { validation: oldRuleValidationForRepair });
+    ctxCrearV18_ = () => activeFlagCtx;
+    const activeFlagPreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
+    afirmar(!activeFlagPreview.apta_para_reparar && activeFlagPreview.errores.some(error => /PROCEDIMIENTOS_V19_ACTIVO=NO/.test(error)),
+      'previsualización bloquea el motor de procedimientos activo');
+    authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
+    invalid(() => previsualizarReparacionValidacionReglasITSalidaEfectivaV19());
+    invalid(() => repararValidacionReglasITSalidaEfectivaV19());
     authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', usuario_id: 'U-ADMIN' });
 
     const noITTables = { ...tables, Permisos: [DB.Permisos, ['it@example.test', 'ADMIN', '*']] };
@@ -457,7 +588,67 @@ function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
       'ADMIN global no se considera permiso IT');
     authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
     invalid(() => diagnosticarAudienciasITSalidaEfectivaV19());
-  } finally { authExigirAdminGlobal_ = oldAuth; ctxCrearV18_ = oldContext; ctxEscribirRangoV18_ = oldWrite; }
+  } finally { SpreadsheetApp.newDataValidation = oldBuilder; authExigirAdminGlobal_ = oldAuth; ctxCrearV18_ = oldContext; ctxEscribirRangoV18_ = oldWrite; }
+}
+
+function pruebaPlanColaReglasNotificacionITV19_(afirmar) {
+  const originalFactory = ctxCrearV18_;
+  const makeContext = ({ maxRows = 1000, residue = null, formula = null, badHeader = false, gap = false } = {}) => {
+    const matrix = [DB.ReglasNotificacion.slice()];
+    for (let row = 2; row <= 33; row++) {
+      matrix[row - 1] = ['R-' + row, 'ALTA_CREADA', 'RESPONSABLE_MOVIMIENTO', '', 'SV-SS', 'EMAIL', true, '', '', ''];
+    }
+    if (gap) matrix[14] = ['', '', '', '', '', '', false, '', '', ''];
+    const sheet = ctxPruebaHojaDBV18_(matrix);
+    sheet.getMaxRows = () => maxRows;
+    sheet.getMaxColumns = () => DB.ReglasNotificacion.length;
+    for (let row = 34; row <= maxRows; row++) sheet.setValue(row, 7, false);
+    if (residue) sheet.setValue(residue.row, residue.column, residue.value);
+    if (badHeader) sheet.setValue(1, 2, 'evento_incorrecto');
+    const originalRange = sheet.getRange;
+    sheet.getRange = (row, column, height, width) => {
+      const range = originalRange(row, column, height, width);
+      range.getFormulas = () => Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) =>
+        formula && formula.row === row + y && formula.column === column + x ? '=IF(1=1,"", "x")' : ''));
+      return range;
+    };
+    const ctx = ctxCrearV18_({ esquemas: { ReglasNotificacion: DB.ReglasNotificacion }, spreadsheetFactory: () => ({ getSheetByName: () => sheet }) });
+    return { ctx, sheet };
+  };
+  try {
+    const roomy = makeContext();
+    const plan = notificacionV19PlanificarColaReglasIT_(roomy.ctx, 7);
+    afirmar(roomy.sheet.getLastRow() === roomy.sheet.getMaxRows() && plan.ultima_fila_logica === 33 &&
+      plan.fila_inicial === 34 && plan.fila_final === 40 && plan.capacidad_suficiente &&
+      plan.filas_semanticamente_vacias_contiguas === 967 && plan.filas_incompatibles.length === 0,
+      'la cola usa filas semánticamente vacías aunque getLastRow coincida con getMaxRows y excluye FALSE de activo');
+    const exact = makeContext({ maxRows: 40 });
+    afirmar(notificacionV19PlanificarColaReglasIT_(exact.ctx, 7).capacidad_suficiente,
+      'la capacidad física exacta admite las siete filas contiguas sin expansión');
+    const insufficient = makeContext({ maxRows: 39 });
+    const insufficientPlan = notificacionV19PlanificarColaReglasIT_(insufficient.ctx, 7);
+    afirmar(!insufficientPlan.capacidad_suficiente && insufficientPlan.filas_faltantes === 1,
+      'la capacidad física insuficiente se calcula con filas semánticas, no con getLastRow');
+    const residue = makeContext({ residue: { row: 37, column: 2, value: 'RESIDUO' } });
+    const residuePlan = notificacionV19PlanificarColaReglasIT_(residue.ctx, 7);
+    afirmar(!residuePlan.capacidad_suficiente && residuePlan.filas_incompatibles.some(row => row.fila === 37),
+      'un dato inesperado en la cola bloquea destinos y no se sobrescribe');
+    const formula = makeContext({ formula: { row: 38, column: 2 } });
+    const formulaPlan = notificacionV19PlanificarColaReglasIT_(formula.ctx, 7);
+    afirmar(!formulaPlan.capacidad_suficiente && formulaPlan.filas_incompatibles.some(row => row.fila === 38 && row.formula),
+      'una fórmula en una fila candidata bloquea la cola');
+    const partial = makeContext({ residue: { row: 35, column: 1, value: 'R-PARCIAL' } });
+    const partialPlan = notificacionV19PlanificarColaReglasIT_(partial.ctx, 7);
+    afirmar(partialPlan.fila_inicial === 36 && !partialPlan.filas_incompatibles.some(row => row.fila === 35),
+      'la selección conserva la fila parcial como ocupada y empieza después, sin sobrescribirla');
+    const gapped = makeContext({ gap: true });
+    const gappedPlan = notificacionV19PlanificarColaReglasIT_(gapped.ctx, 7);
+    afirmar(gappedPlan.fila_inicial === 34, 'la selección no rellena huecos históricos anteriores a la última regla');
+    const badHeader = makeContext({ badHeader: true });
+    let rejected = false;
+    try { notificacionV19PlanificarColaReglasIT_(badHeader.ctx, 7); } catch (_) { rejected = true; }
+    afirmar(rejected, 'encabezados físicos incompatibles rechazan la planificación');
+  } finally { ctxCrearV18_ = originalFactory; }
 }
 
 function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {

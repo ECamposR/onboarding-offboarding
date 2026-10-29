@@ -778,6 +778,266 @@ function notificacionV19InspeccionarValidacionColumnaEvento_(ctx, table) {
     opciones_fuera_catalogo: unknownOptions, admite_codigo: headersCorrect && rows > 0 && missing === 0 && incompatible === 0 && unknownOptions === 0 };
 }
 
+/** Cuenta una cola contigua de filas semánticamente vacías sin confiar en getLastRow(). */
+function notificacionV19PlanificarColaReglasIT_(ctx, cantidad) {
+  const errors = [];
+  ctxLeerTablaV18_(ctx, 'ReglasNotificacion');
+  const bounds = ctx._rowBounds.ReglasNotificacion;
+  const sheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
+  const maxRows = Number(sheet.getMaxRows());
+  const lastLogical = Math.max(1, Number(bounds.lastDataRow || 1));
+  const firstRow = lastLogical + 1;
+  const rows = Math.max(0, maxRows - lastLogical);
+  if (!Number.isInteger(maxRows) || maxRows < lastLogical) errors.push('El rango físico de ReglasNotificacion es inválido o menor que su última regla lógica.');
+  const headers = ctxCabecerasV18_(ctx, 'ReglasNotificacion');
+  const physicalHeaders = (ctx._physicalHeaders && ctx._physicalHeaders.ReglasNotificacion) || [];
+  const headersCorrect = JSON.stringify(headers) === JSON.stringify(DB.ReglasNotificacion) &&
+    JSON.stringify(physicalHeaders) === JSON.stringify(DB.ReglasNotificacion);
+  if (!headersCorrect) errors.push('Encabezados de ReglasNotificacion incorrectos para seleccionar destinos.');
+  let values = [], formulas = [];
+  if (rows && firstRow <= maxRows) {
+    const range = sheet.getRange(firstRow, 1, rows, DB.ReglasNotificacion.length);
+    if (!range.getValues || !range.getFormulas) errors.push('No se pudieron inspeccionar valores y fórmulas de la cola física.');
+    else { values = range.getValues(); formulas = range.getFormulas(); }
+  }
+  if (rows && (values.length !== rows || formulas.length !== rows)) errors.push('La inspección de la cola física fue incompleta.');
+  const activeColumn = DB.ReglasNotificacion.indexOf('activo');
+  const incompatibleRows = [];
+  let reusableRows = 0;
+  let stopped = false;
+  for (let offset = 0; offset < rows; offset++) {
+    const rowNumber = firstRow + offset;
+    const valueRow = values[offset] || [];
+    const formulaRow = formulas[offset] || [];
+    if (valueRow.length !== DB.ReglasNotificacion.length || formulaRow.length !== DB.ReglasNotificacion.length) {
+      errors.push('La fila ' + rowNumber + ' no pudo leerse completa en el ancho del esquema.');
+    }
+    const hasFormula = formulaRow.some(formula => String(formula || '') !== '');
+    const hasUnexpectedValue = valueRow.some((value, column) => value !== '' && value != null &&
+      !(column === activeColumn && value === false));
+    if (hasFormula || hasUnexpectedValue) {
+      incompatibleRows.push({ fila: rowNumber, formula: hasFormula, dato: hasUnexpectedValue });
+      stopped = true;
+    }
+    if (!stopped) reusableRows++;
+  }
+  if (incompatibleRows.length) errors.push('La cola física posterior a la última regla lógica contiene fórmulas, residuos o datos inesperados.');
+  const proposedCount = Math.max(0, Number(cantidad) || 0);
+  const sufficient = !errors.length && proposedCount <= reusableRows && firstRow + proposedCount - 1 <= maxRows;
+  if (proposedCount && !sufficient && !errors.length) errors.push('Capacidad física insuficiente: la cola semánticamente vacía no tiene capacidad contigua suficiente.');
+  const selectedEnd = proposedCount && sufficient ? firstRow + proposedCount - 1 : null;
+  return { errores: errors, max_rows: maxRows, get_last_row: sheet.getLastRow(), ultima_fila_logica: lastLogical,
+    filas_fisicas_posteriores: rows, filas_semanticamente_vacias_contiguas: reusableRows,
+    filas_incompatibles: incompatibleRows.slice(0, 20), filas_incompatibles_omitidas: Math.max(0, incompatibleRows.length - 20),
+    cantidad_propuesta: proposedCount, fila_inicial: proposedCount ? firstRow : null, fila_final: selectedEnd,
+    capacidad_suficiente: sufficient, filas_faltantes: Math.max(0, proposedCount - reusableRows),
+    inspeccion_completa: values.length === rows && formulas.length === rows &&
+      values.every(row => row.length === DB.ReglasNotificacion.length) && formulas.every(row => row.length === DB.ReglasNotificacion.length) };
+}
+
+function notificacionV19HashValidacionReglas_(summary) {
+  const source = JSON.stringify(summary);
+  let hash = 2166136261;
+  for (let i = 0; i < source.length; i++) { hash ^= source.charCodeAt(i); hash = Math.imul(hash, 16777619); }
+  return (hash >>> 0).toString(16);
+}
+
+/** Preflight dedicado a ReglasNotificacion.evento_codigo; no modifica hojas ni auditoría. */
+function notificacionV19PrevisualizarValidacionReglasIT_(ctx) {
+  const errors = [], rowsSummary = new Map(), actualUnion = new Set(), unknownOptions = new Set(), unknownValues = [];
+  const version = notificacionV19FlagExacto_(ctx, 'VERSION_DB');
+  if (version !== '1.7.0') errors.push('VERSION_DB debe ser 1.7.0 textual.');
+  let headers = [];
+  try { headers = ctxCabecerasV18_(ctx, 'ReglasNotificacion'); } catch (_) { errors.push('No se pudieron leer los encabezados lógicos de ReglasNotificacion.'); }
+  const physicalHeaders = (ctx._physicalHeaders && ctx._physicalHeaders.ReglasNotificacion) || [];
+  const headersCorrect = JSON.stringify(headers) === JSON.stringify(DB.ReglasNotificacion) && JSON.stringify(physicalHeaders) === JSON.stringify(DB.ReglasNotificacion);
+  if (!headersCorrect) errors.push('Los encabezados físicos de ReglasNotificacion no coinciden con el esquema 1.7.0.');
+  const sheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
+  const rowCount = Math.max(0, Number(sheet.getMaxRows()) - 1);
+  const column = DB.ReglasNotificacion.indexOf('evento_codigo') + 1;
+  const range = rowCount ? sheet.getRange(2, column, rowCount, 1) : null;
+  const values = range && range.getValues ? range.getValues() : [];
+  const formulas = range && range.getFormulas ? range.getFormulas() : [];
+  const validations = range && range.getDataValidations ? range.getDataValidations() : [];
+  if (rowCount && (!range || !range.getValues || !range.getFormulas || !range.getDataValidations)) errors.push('No se pudieron leer valores, fórmulas y validaciones físicas completas.');
+  const allowed = NOTIFICACION_V19_EVENTOS.slice();
+  const allowedSet = new Set(allowed);
+  let missingValidation = 0, missingCode = 0, incompatible = 0, formulaCount = 0;
+  for (let offset = 0; offset < rowCount; offset++) {
+    const value = values[offset] && values[offset][0];
+    const formula = String(formulas[offset] && formulas[offset][0] || '');
+    if (formula) formulaCount++;
+    if (value !== '' && value != null && !allowedSet.has(String(value).trim()) && unknownValues.length < 20) {
+      unknownValues.push({ fila: offset + 2, valor: String(value).slice(0, 80), formula: !!formula });
+    }
+    const validation = validations[offset] && validations[offset][0];
+    let normalized;
+    if (!validation) {
+      missingValidation++;
+      normalized = { tipo: 'VALUE_IN_LIST', lista: allowed, dropdown: true, allowInvalid: false, help: '' };
+    } else if (typeof validation.getCriteriaType !== 'function' || String(validation.getCriteriaType()) !== 'VALUE_IN_LIST' ||
+        typeof validation.getCriteriaValues !== 'function') {
+      incompatible++;
+      errors.push('Hay validaciones físicas incompatibles en ReglasNotificacion.evento_codigo.');
+      normalized = { tipo: 'INCOMPATIBLE' };
+    } else {
+      const criteria = validation.getCriteriaValues() || [];
+      const list = Array.isArray(criteria[0]) ? criteria[0].map(String) : [];
+      if (!list.length || new Set(list).size !== list.length) {
+        incompatible++;
+        errors.push('Hay una lista física vacía o con códigos duplicados en evento_codigo.');
+      }
+      list.forEach(code => { actualUnion.add(code); if (!allowedSet.has(code)) unknownOptions.add(code); });
+      if (!list.includes(NOTIFICACION_V19_SALIDA_EVENTO_)) missingCode++;
+      normalized = { tipo: 'VALUE_IN_LIST', lista: list.filter(code => code !== NOTIFICACION_V19_SALIDA_EVENTO_),
+        dropdown: typeof validation.getShowDropdown === 'function' ? validation.getShowDropdown() : true,
+        allowInvalid: typeof validation.getAllowInvalid === 'function' ? validation.getAllowInvalid() : false,
+        help: typeof validation.getHelpText === 'function' ? String(validation.getHelpText() || '') : '' };
+    }
+    const key = JSON.stringify(normalized);
+    rowsSummary.set(key, (rowsSummary.get(key) || 0) + 1);
+  }
+  if (unknownOptions.size) errors.push('La validación física contiene códigos adicionales no catalogados.');
+  if (unknownValues.length) errors.push('La columna evento_codigo contiene valores no catalogados.');
+  if (formulaCount) errors.push('La columna evento_codigo contiene fórmulas; la reparación se bloquea para evitar cambiar reglas calculadas.');
+  const flag = notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO');
+  if (flag !== 'NO') errors.push('La reparación solo está disponible con PROCEDIMIENTOS_V19_ACTIVO=NO.');
+  const notificationsFlag = notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS');
+  if (notificationsFlag === 'SI') errors.push('La reparación queda bloqueada mientras NOTIFICACIONES_V19_ACTIVAS=SI.');
+  const unknownAll = [...unknownValues];
+  const missingCells = missingValidation + missingCode;
+  const afterUnion = new Set([...actualUnion, ...allowed]);
+  const fingerprint = notificacionV19HashValidacionReglas_([...rowsSummary.entries()].sort((a, b) => a[0].localeCompare(b[0])));
+  const rangeA1 = rowCount ? 'ReglasNotificacion!' + notificacionV19ColumnaA1_(column) + '2:' + notificacionV19ColumnaA1_(column) + (rowCount + 1) : '';
+  const alreadyApplied = rowCount > 0 && missingCells === 0;
+  return { solo_lectura: true, version_db: version, esquema_requerido: '1.7.0', encabezados_correctos: headersCorrect,
+    filas_fisicas_datos: rowCount, columna: column, rango_objetivo: rangeA1,
+    codigo_nuevo: NOTIFICACION_V19_SALIDA_EVENTO_, codigos_actuales: [...actualUnion].sort(),
+    codigos_admitidos_despues: [...afterUnion].sort(), codigos_faltantes: [...new Set([...allowed].filter(code => !actualUnion.has(code)))].sort(),
+    codigos_adicionales_no_catalogados: [...unknownOptions].sort(), valores_no_catalogados_muestra: unknownAll,
+    celdas_sin_validacion: missingValidation, celdas_sin_codigo_nuevo: missingCode, celdas_que_se_actualizarian: missingCells,
+    celdas_afectadas_muestra: missingCells ? { inicio: 2, fin: rowCount + 1 } : null,
+    formulas_en_columna: formulaCount, validaciones_incompatibles: incompatible,
+    cambios_propuestos: alreadyApplied ? [] : ['Agregar SALIDA_EFECTIVA_CONFIRMADA a las listas VALUE_IN_LIST compatibles de ReglasNotificacion.evento_codigo; en celdas sin regla aplicar catálogo aprobado.'],
+    firma_base_validacion: fingerprint, motor_flag: flag || 'AUSENTE_O_DUPLICADO', notificaciones_activas: notificationsFlag || 'AUSENTE_O_DUPLICADO',
+    errores: [...new Set(errors)], ya_aplicada: alreadyApplied, apta_para_reparar: errors.length === 0 && !alreadyApplied,
+    fisicamente_lista: errors.length === 0 && alreadyApplied };
+}
+
+function notificacionV19ReparacionReglasAuditoriaPorId_(ctx, eventId) {
+  const matches = ctxLeerTablaV18_(ctx, 'Auditoria').filter(row => row.evento_id === eventId);
+  if (matches.length > 1) throw new Error('La auditoría determinista de validación de ReglasNotificacion está duplicada.');
+  return matches[0] || null;
+}
+
+function notificacionV19RegistrarAuditoriaValidacionReglas_(ctx, profile, eventId, action, before, after, reason) {
+  const current = notificacionV19ReparacionReglasAuditoriaPorId_(ctx, eventId);
+  if (current) {
+    if (current.accion !== action || current.entidad !== 'CONFIGURACION' || current.entidad_id !== 'ReglasNotificacion!' ||
+        current.valor_anterior !== JSON.stringify(before || {}) || current.valor_nuevo !== JSON.stringify(after || {}) || !current.usuario || !current.fecha_hora) {
+      throw new Error('La auditoría determinista existe con contenido incompatible.');
+    }
+    return { created: false, row: current };
+  }
+  notificacionV19InsertarFilasLogicas_(ctx, 'Auditoria', [{ evento_id: eventId, fecha_hora: new Date(), usuario: profile.email,
+    entidad: 'CONFIGURACION', entidad_id: 'ReglasNotificacion!', accion: action, valor_anterior: JSON.stringify(before || {}),
+    valor_nuevo: JSON.stringify(after || {}), motivo: reason + (profile.usuario_id ? ' usuario_id=' + profile.usuario_id : '') }]);
+  ctxInvalidarTablaV18_(ctx, 'Auditoria');
+  return { created: true };
+}
+
+function notificacionV19ValidarIntencionValidacionReglas_(intent, plan) {
+  if (!intent) return;
+  let previous;
+  try { previous = JSON.parse(intent.valor_nuevo || '{}'); } catch (_) { throw new Error('La intención de validación no se puede leer.'); }
+  if (intent.accion !== 'REPARAR_VALIDACION_REGLAS_IT_SALIDA_V19_INTENCION' || intent.entidad !== 'CONFIGURACION' ||
+      intent.entidad_id !== 'ReglasNotificacion!' || previous.rango !== plan.rango_objetivo || previous.version_db !== plan.version_db ||
+      previous.codigo_agregado !== NOTIFICACION_V19_SALIDA_EVENTO_ || previous.firma_base_validacion !== plan.firma_base_validacion) {
+    throw new Error('La validación actual no coincide con la intención previa; requiere revisión manual.');
+  }
+  return previous;
+}
+
+function previsualizarReparacionValidacionReglasITSalidaEfectivaV19() {
+  authExigirAdminGlobal_();
+  const result = notificacionV19PrevisualizarValidacionReglasIT_(ctxCrearV18_());
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+/** PREPARADA, NO AUTORIZADA: cambia solamente las validaciones de ReglasNotificacion.evento_codigo. */
+function repararValidacionReglasITSalidaEfectivaV19() {
+  authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) notificacionV19Error_('no se pudo adquirir ScriptLock para reparar validación de reglas IT.');
+  try {
+    const profile = authExigirAdminGlobal_();
+    if (!profile || !profile.email) notificacionV19Error_('no se pudo identificar al administrador autenticado.');
+    let ctx = ctxCrearV18_();
+    let plan = notificacionV19PrevisualizarValidacionReglasIT_(ctx);
+    if (plan.errores.length) notificacionV19Error_('preflight bloqueó la reparación: ' + plan.errores.join(' '));
+    const intentId = 'EV19:ADMIN:VALIDACION_REGLAS_IT_SALIDA:INTENCION';
+    const completedId = 'EV19:ADMIN:VALIDACION_REGLAS_IT_SALIDA:VERIFICADA';
+    const intent = notificacionV19ReparacionReglasAuditoriaPorId_(ctx, intentId);
+    const completed = notificacionV19ReparacionReglasAuditoriaPorId_(ctx, completedId);
+    if (completed && !intent) notificacionV19Error_('hay auditoría de finalización sin intención correlacionada.');
+    if (intent) notificacionV19ValidarIntencionValidacionReglas_(intent, plan);
+    if (completed && !plan.ya_aplicada) notificacionV19Error_('la auditoría indica finalización pero las validaciones actuales difieren.');
+    if (plan.ya_aplicada) {
+      if (intent) {
+        const priorIntent = notificacionV19ValidarIntencionValidacionReglas_(intent, plan);
+        notificacionV19RegistrarAuditoriaValidacionReglas_(ctx, profile, completedId,
+          'REPARAR_VALIDACION_REGLAS_IT_SALIDA_V19_VERIFICADA', { rango: plan.rango_objetivo },
+          { rango: plan.rango_objetivo, codigos_admitidos: plan.codigos_admitidos_despues,
+            celdas_actualizadas: priorIntent.filas_fisicas, verificado: true },
+          'Reintento: la validación ya estaba aplicada y fue verificada.');
+      }
+      return { ok: true, cambios: 0, estado: 'YA_APLICADA' };
+    }
+    const intentData = { rango: plan.rango_objetivo, version_db: plan.version_db, filas_fisicas: plan.filas_fisicas_datos,
+      codigo_agregado: NOTIFICACION_V19_SALIDA_EVENTO_, firma_base_validacion: plan.firma_base_validacion,
+      codigos_antes: plan.codigos_actuales, codigos_despues: plan.codigos_admitidos_despues };
+    if (!intent) notificacionV19RegistrarAuditoriaValidacionReglas_(ctx, profile, intentId,
+      'REPARAR_VALIDACION_REGLAS_IT_SALIDA_V19_INTENCION', { rango: plan.rango_objetivo, codigos: plan.codigos_actuales },
+      intentData, 'Intención administrativa para habilitar SALIDA_EFECTIVA_CONFIRMADA en ReglasNotificacion.');
+
+    const sheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
+    const range = sheet.getRange(2, DB.ReglasNotificacion.indexOf('evento_codigo') + 1, plan.filas_fisicas_datos, 1);
+    const current = range.getDataValidations();
+    const next = current.map(([validation]) => {
+      if (validation) {
+        const oldList = (validation.getCriteriaValues()[0] || []).map(String);
+        if (oldList.includes(NOTIFICACION_V19_SALIDA_EVENTO_)) return [validation];
+        const newList = oldList.concat([NOTIFICACION_V19_SALIDA_EVENTO_]);
+        const builder = SpreadsheetApp.newDataValidation().requireValueInList(newList,
+          typeof validation.getShowDropdown === 'function' ? validation.getShowDropdown() : true)
+          .setAllowInvalid(typeof validation.getAllowInvalid === 'function' ? validation.getAllowInvalid() : false);
+        const help = typeof validation.getHelpText === 'function' ? validation.getHelpText() : '';
+        if (help) builder.setHelpText(help);
+        return [builder.build()];
+      }
+      return [SpreadsheetApp.newDataValidation().requireValueInList(NOTIFICACION_V19_EVENTOS, true).setAllowInvalid(false).build()];
+    });
+    range.setDataValidations(next);
+
+    ctx = ctxCrearV18_();
+    plan = notificacionV19PrevisualizarValidacionReglasIT_(ctx);
+    if (plan.errores.length || !plan.ya_aplicada) notificacionV19Error_('la validación escrita no pudo verificarse completamente; revise estado antes de reintentar.');
+    const verifiedIntent = notificacionV19ReparacionReglasAuditoriaPorId_(ctx, intentId);
+    if (!verifiedIntent) notificacionV19Error_('la intención de reparación no quedó verificable en auditoría.');
+    notificacionV19ValidarIntencionValidacionReglas_(verifiedIntent, plan);
+    notificacionV19RegistrarAuditoriaValidacionReglas_(ctx, profile, completedId,
+      'REPARAR_VALIDACION_REGLAS_IT_SALIDA_V19_VERIFICADA', { rango: plan.rango_objetivo },
+      { rango: plan.rango_objetivo, codigos_admitidos: plan.codigos_admitidos_despues,
+        celdas_actualizadas: intentData.filas_fisicas, verificado: true },
+      'Validación física de ReglasNotificacion verificada después de la reparación.');
+    const result = { ok: true, cambios: intentData.filas_fisicas, estado: 'REPARADA', rango: plan.rango_objetivo,
+      valores_preservados: true, otras_hojas_modificadas: false };
+    Logger.log(JSON.stringify(result));
+    return result;
+  } finally { lock.releaseLock(); }
+}
+
 function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId, noInferAudience) {
   const errors = [];
   const procedureFlag = notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO');
@@ -812,20 +1072,20 @@ function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId,
     if (resolved.errores.length) errors.push(operationId + ': la simulación efectiva no resuelve destinatarios autorizados.');
   });
   const rulesTable = ctxLeerTablaV18_(ctx, 'ReglasNotificacion');
-  const bounds = ctx._rowBounds.ReglasNotificacion;
+  const invalidExistingRules = [];
+  (ctx._rows.ReglasNotificacion || []).forEach(record => {
+    try { notificacionV19ValidarRegla_(ctx, record.data); }
+    catch (_) { invalidExistingRules.push(record.rowNumber); }
+  });
+  if (invalidExistingRules.length) errors.push('ReglasNotificacion contiene ' + invalidExistingRules.length + ' regla(s) incompleta(s) o inválida(s); filas de muestra: ' + invalidExistingRules.slice(0, 10).join(', ') + '.');
   const sheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
-  const firstRow = bounds.firstAvailableRow;
-  const lastRow = firstRow + proposed.length - 1;
-  const maxRows = sheet.getMaxRows();
+  const capacity = notificacionV19PlanificarColaReglasIT_(ctx, proposed.length);
+  errors.push(...capacity.errores);
   const validation = notificacionV19InspeccionarValidacionColumnaEvento_(ctx, 'ReglasNotificacion');
   if (!validation.admite_codigo) errors.push('La validación física de ReglasNotificacion.evento_codigo no admite el evento nuevo.');
-  const capacity = { max_rows: maxRows, ultima_fila_logica: bounds.lastDataRow, ultima_fila_con_contenido: bounds.lastContentRow,
-    filas_propuestas: proposed.length, fila_inicial: proposed.length ? firstRow : null, fila_final: proposed.length ? lastRow : null,
-    suficiente_sin_expandir: proposed.length === 0 || lastRow <= maxRows, filas_a_expandir_si_se_requiere: Math.max(0, lastRow - maxRows) };
-  if (!capacity.suficiente_sin_expandir) errors.push('La tabla no tiene capacidad física actual para las reglas propuestas.');
   const destinationInspection = { filas_inspeccionadas: 0, filas_con_datos: [], filas_con_formulas: [], inspeccion_completa: proposed.length === 0 };
-  if (proposed.length && capacity.suficiente_sin_expandir) {
-    const destinationRange = sheet.getRange(firstRow, 1, proposed.length, DB.ReglasNotificacion.length);
+  if (proposed.length && capacity.capacidad_suficiente) {
+    const destinationRange = sheet.getRange(capacity.fila_inicial, 1, proposed.length, DB.ReglasNotificacion.length);
     if (!destinationRange.getValues || !destinationRange.getFormulas) {
       errors.push('No se pudieron inspeccionar valores y fórmulas del rango de destino.');
     } else {
@@ -835,10 +1095,10 @@ function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId,
       for (let row = 0; row < proposed.length; row++) {
         const formulaRow = formulas[row] || [];
         const valueRow = values[row] || [];
-        if (formulaRow.some(formula => String(formula || '') !== '')) destinationInspection.filas_con_formulas.push(firstRow + row);
+        if (formulaRow.some(formula => String(formula || '') !== '')) destinationInspection.filas_con_formulas.push(capacity.fila_inicial + row);
         const meaningful = valueRow.some((value, column) => value !== '' && value != null &&
           !(DB.ReglasNotificacion[column] === 'activo' && value === false));
-        if (meaningful) destinationInspection.filas_con_datos.push(firstRow + row);
+        if (meaningful) destinationInspection.filas_con_datos.push(capacity.fila_inicial + row);
       }
       if (!destinationInspection.inspeccion_completa || destinationInspection.filas_con_datos.length || destinationInspection.filas_con_formulas.length) {
         errors.push('El rango candidato contiene datos, fórmulas o no pudo inspeccionarse por completo.');
@@ -853,7 +1113,8 @@ function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId,
     notificaciones_v19: notificationsFlag || 'AUSENTE_O_DUPLICADO', reglas_actuales_total: audit.reglas_evento_actuales_total,
     reglas_actuales: audit.reglas_evento_actuales, reglas_actuales_omitidas: audit.reglas_evento_omitidas,
     reglas_propuestas: proposed, reglas_pendientes: proposed.length, destinatarios_autorizados_simulados: simulation,
-    validacion_fisica: validation, capacidad: capacity, rango_destino: destinationInspection,
+    validacion_fisica: validation, capacidad: { ...capacity, filas_propuestas: proposed.length,
+      suficiente_sin_expandir: capacity.capacidad_suficiente, filas_a_expandir_si_se_requiere: capacity.filas_faltantes }, rango_destino: destinationInspection,
     errores: [...new Set(errors)], apta_para_instalar: errors.length === 0 && proposed.length > 0,
     configuracion_completa: errors.length === 0 && proposed.length === 0 };
 }
