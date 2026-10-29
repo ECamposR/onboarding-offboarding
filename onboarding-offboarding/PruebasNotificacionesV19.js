@@ -77,6 +77,7 @@ function pruebaNotificacionesV19Pura() {
   pruebaDestinatariosITSalidaV19_(afirmar);
   pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid);
   pruebaPlanColaReglasNotificacionITV19_(afirmar);
+  pruebaInstalacionAuditadaReglasITSalidaV19_(afirmar, invalid);
   pruebaColaPrioritariaSalidaV19_(afirmar);
   pruebaValidacionEventoSalidaV19_(afirmar, invalid);
   pruebaFilasLogicasNotificacionesV19_(afirmar);
@@ -85,6 +86,190 @@ function pruebaNotificacionesV19Pura() {
   pruebaMigracionSchemaNotificacionesV19_(afirmar);
   pruebaOrquestacionNotificacionesV19_(afirmar);
   return { ok: true };
+}
+
+function pruebaInstalacionAuditadaReglasITSalidaV19_(afirmar, invalid) {
+  const originals = { auth: authExigirAdminGlobal_, context: ctxCrearV18_, write: ctxEscribirRangoV18_, id: dbNuevoId_, lock: LockService.getScriptLock, logger: Logger.log };
+  const contextFactory = ctxCrearV18_;
+  const ops = NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_;
+  let activeAdmin = true, serial = 0, mailCalls = 0, eventWrites = 0, lockAcquires = 0, lockReleases = 0;
+  const makeFixture = (options) => {
+    options = options || {};
+    const data = {
+      Operaciones: [DB.Operaciones, ...ops.map(id => [id, id.slice(0, 2), id, 'UTC', true, ''])],
+      Audiencias: [DB.Audiencias, ['AUD-IT', 'IT', 'IT Central', '', true, '', '']],
+      MiembrosAudiencia: [DB.MiembrosAudiencia, ['MEM-IT', 'AUD-IT', 'IT', 'it@example.test', 'GLOBAL', '', true, '', '']],
+      Usuarios: [DB.Usuarios, ['it@example.test', 'IT', true, 'USER-IT']],
+      Permisos: [DB.Permisos, ...ops.map(id => ['it@example.test', 'IT', id])],
+      Configuracion: [DB.Configuracion, ['VERSION_DB', '1.7.0', ''], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', ''], ['NOTIFICACIONES_V19_ACTIVAS', 'NO', '']],
+      Auditoria: [DB.Auditoria],
+      ReglasNotificacion: [DB.ReglasNotificacion]
+    };
+    for (let i = 0; i < 31; i++) {
+      const rowNumber = i < 20 ? i + 2 : i + 3;
+      while (data.ReglasNotificacion.length < rowNumber) data.ReglasNotificacion.push(Array(DB.ReglasNotificacion.length).fill(''));
+      data.ReglasNotificacion[rowNumber - 1] = ['OLD-' + i, 'ALTA_CREADA', 'AUDIENCIA', 'AUD-IT', '', 'EMAIL', true, '', '', ''];
+    }
+    const schemas = Object.fromEntries(Object.keys(data).map(name => [name, DB[name]]));
+    const sheets = Object.fromEntries(Object.entries(data).map(([name, matrix]) => [name, ctxPruebaHojaDBV18_(matrix)]));
+    const ruleSheet = sheets.ReglasNotificacion;
+    ruleSheet.getMaxRows = () => options.maxRows || 1000;
+    for (let row = 34; row <= ruleSheet.getMaxRows(); row++) ruleSheet.setValue(row, 7, false);
+    const originalGetRange = ruleSheet.getRange;
+    const validation = options.noValidation ? null : { getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [NOTIFICACION_V19_EVENTOS.slice()] };
+    ruleSheet.getRange = (row, column, height, width) => {
+      const range = originalGetRange(row, column, height, width);
+      range.getFormulas = () => Array.from({ length: height }, () => Array(width).fill(''));
+      range.getDataValidations = () => column === 2 ? Array.from({ length: height }, () => [validation]) : Array.from({ length: height }, () => Array(width).fill(null));
+      return range;
+    };
+    if (options.destinationValue) ruleSheet.setValue(options.destinationValue.row, options.destinationValue.column, options.destinationValue.value);
+    const create = () => contextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+    return { data, sheets, create };
+  };
+  try {
+    authExigirAdminGlobal_ = () => { if (!activeAdmin) throw new Error('ADMIN global requerido'); return { email: 'admin@example.test', usuario_id: 'ADMIN-1' }; };
+    dbNuevoId_ = () => 'NEW-' + (++serial);
+    LockService.getScriptLock = () => ({ tryLock: () => { lockAcquires++; return true; }, releaseLock: () => { lockReleases++; } });
+    MailApp.sendEmail = () => { mailCalls++; throw new Error('no debe enviar correo'); };
+    const fixture = makeFixture();
+    ctxCrearV18_ = fixture.create;
+    let writes = 0;
+    ctxEscribirRangoV18_ = function(ctx, table, row, column, values) {
+      if (table === 'EventosNotificacion') eventWrites++;
+      if (table === 'ReglasNotificacion') writes++;
+      return originals.write(ctx, table, row, column, values);
+    };
+    const preview = previsualizarInstalacionReglasITActualV19();
+    afirmar(preview.apta_para_instalar && preview.reglas_propuestas.length === 7 && preview.capacidad.fila_inicial === 34 && preview.capacidad.fila_final === 40,
+      'el fixture confirma destino seguro 34–40 antes de instalar');
+    const installed = instalarReglasITSalidaEfectivaV19();
+    const current = fixture.create();
+    const rules = ctxLeerTablaV18_(current, 'ReglasNotificacion');
+    afirmar(installed.estado === 'INSTALACION_COMPLETA' && installed.reglas_escritas === 7 && rules.length === 38 && writes === 7,
+      'instalador inserta exactamente siete reglas y conserva 31 anteriores');
+    afirmar(ops.every(operation => rules.filter(rule => rule.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ && rule.operacion_id === operation &&
+      rule.destinatario_tipo === 'AUDIENCIA' && rule.destinatario_ref === 'AUD-IT' && rule.canal === 'EMAIL' && rule.activo === true).length === 1),
+      'cada operación tiene una regla activa exacta para audiencia IT');
+    const row22 = fixture.sheets.ReglasNotificacion.getRange(22, 1, 1, DB.ReglasNotificacion.length).getValues()[0];
+    afirmar(notificacionV19InstalarITFilaVacia_(row22, Array(DB.ReglasNotificacion.length).fill('')),
+      'fila 22 semánticamente vacía permanece intacta');
+    const completedPreview = previsualizarInstalacionReglasITActualV19();
+    afirmar(completedPreview.estado_instalacion === 'INSTALACION_COMPLETA' && !completedPreview.apta_para_instalar &&
+      completedPreview.reglas_propuestas.length === 0 && completedPreview.errores.length === 0,
+      'la previsualización distingue instalación completa auditada de instalación pendiente');
+    const repeat = instalarReglasITSalidaEfectivaV19();
+    afirmar(repeat.estado === 'INSTALACION_PREVIAMENTE_COMPLETADA' && repeat.reglas_escritas === 0 && writes === 7,
+      'reintento no duplica filas ni IDs y valida auditoría completada');
+    const auditRows = ctxLeerTablaV18_(fixture.create(), 'Auditoria');
+    afirmar(auditRows.filter(row => row.accion === NOTIFICACION_V19_INSTALAR_IT_ACTION_INTENT_).length === 1 &&
+      auditRows.filter(row => row.accion === NOTIFICACION_V19_INSTALAR_IT_ACTION_COMPLETED_).length === 1 &&
+      auditRows.every(row => row.usuario === 'admin@example.test'), 'intención y resultado nominativos, una vez cada uno');
+
+    const interrupted = makeFixture();
+    ctxCrearV18_ = interrupted.create;
+    let failOnce = true;
+    let interruptionWrites = 0;
+    ctxEscribirRangoV18_ = function(ctx, table, row, column, values) {
+      if (table === 'ReglasNotificacion' && failOnce && interruptionWrites === 3) { failOnce = false; throw new Error('interrupción simulada antes de siguiente regla'); }
+      if (table === 'ReglasNotificacion') { writes++; interruptionWrites++; }
+      return originals.write(ctx, table, row, column, values);
+    };
+    let wasInterrupted = false;
+    try { instalarReglasITSalidaEfectivaV19(); } catch (_) { wasInterrupted = true; }
+    const partialRows = ctxLeerTablaV18_(interrupted.create(), 'ReglasNotificacion').filter(rule => rule.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
+    const resumed = instalarReglasITSalidaEfectivaV19();
+    afirmar(wasInterrupted && partialRows.length === 3 && resumed.estado === 'INSTALACION_COMPLETA' && resumed.reglas_escritas === 4 &&
+      ctxLeerTablaV18_(interrupted.create(), 'ReglasNotificacion').filter(rule => rule.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_).length === 7,
+      'recuperación continúa solo las filas faltantes identificadas por intención persistida');
+    const afterAllRows = makeFixture();
+    ctxCrearV18_ = afterAllRows.create;
+    let failAfterCompletionAudit = true;
+    ctxEscribirRangoV18_ = function(ctx, table, row, column, values) {
+      const isCompletion = table === 'Auditoria' && values.some(value => value[DB.Auditoria.indexOf('evento_id')] === NOTIFICACION_V19_INSTALAR_IT_COMPLETED_ID_);
+      const result = originals.write(ctx, table, row, column, values);
+      if (isCompletion && failAfterCompletionAudit) { failAfterCompletionAudit = false; throw new Error('interrupción posterior a auditoría completa'); }
+      return result;
+    };
+    let completionInterrupted = false;
+    try { instalarReglasITSalidaEfectivaV19(); } catch (_) { completionInterrupted = true; }
+    const completedRecovery = instalarReglasITSalidaEfectivaV19();
+    afirmar(completionInterrupted && completedRecovery.estado === 'INSTALACION_PREVIAMENTE_COMPLETADA' &&
+      ctxLeerTablaV18_(afterAllRows.create(), 'ReglasNotificacion').filter(rule => rule.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_).length === 7 &&
+      ctxLeerTablaV18_(afterAllRows.create(), 'Auditoria').filter(row => row.accion === NOTIFICACION_V19_INSTALAR_IT_ACTION_COMPLETED_).length === 1,
+      'reintento tras escritura completa y respuesta interrumpida no duplica reglas ni auditoría');
+    const blocked = makeFixture({ noValidation: true });
+    ctxCrearV18_ = blocked.create;
+    invalid(() => instalarReglasITSalidaEfectivaV19());
+    afirmar(ctxLeerTablaV18_(blocked.create(), 'Auditoria').length === 0,
+      'validación incompatible bloquea antes de crear intención o reglas');
+    const occupied = makeFixture({ destinationValue: { row: 34, column: 2, value: 'RESIDUO' } });
+    ctxCrearV18_ = occupied.create;
+    invalid(() => instalarReglasITSalidaEfectivaV19());
+    afirmar(ctxLeerTablaV18_(occupied.create(), 'Auditoria').length === 0 &&
+      !ctxLeerTablaV18_(occupied.create(), 'ReglasNotificacion').some(rule => rule.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_),
+      'residuo de destino bloquea antes de auditoría de intención o escritura de reglas');
+    const general = makeFixture();
+    general.sheets.ReglasNotificacion.setValue(34, 1, 'GENERAL-IT');
+    general.sheets.ReglasNotificacion.setValue(34, 2, NOTIFICACION_V19_SALIDA_EVENTO_);
+    general.sheets.ReglasNotificacion.setValue(34, 3, 'AUDIENCIA');
+    general.sheets.ReglasNotificacion.setValue(34, 4, 'AUD-IT');
+    general.sheets.ReglasNotificacion.setValue(34, 6, 'EMAIL');
+    general.sheets.ReglasNotificacion.setValue(34, 7, true);
+    ctxCrearV18_ = general.create;
+    invalid(() => instalarReglasITSalidaEfectivaV19());
+    afirmar(ctxLeerTablaV18_(general.create(), 'Auditoria').length === 0,
+      'regla general preexistente bloquea instalación explícita por operación');
+    const unsafeFlags = makeFixture();
+    unsafeFlags.sheets.Configuracion.setValue(3, 2, 'SI');
+    ctxCrearV18_ = unsafeFlags.create;
+    invalid(() => instalarReglasITSalidaEfectivaV19());
+    afirmar(ctxLeerTablaV18_(unsafeFlags.create(), 'Auditoria').length === 0,
+      'flag de procedimientos activo bloquea instalación antes de intención');
+    const ambiguousAudience = makeFixture();
+    ambiguousAudience.sheets.Audiencias.setValue(3, 1, 'AUD-IT-2');
+    ambiguousAudience.sheets.Audiencias.setValue(3, 2, 'IT');
+    ambiguousAudience.sheets.Audiencias.setValue(3, 3, 'IT duplicada');
+    ambiguousAudience.sheets.Audiencias.setValue(3, 5, true);
+    ctxCrearV18_ = ambiguousAudience.create;
+    invalid(() => instalarReglasITSalidaEfectivaV19());
+    afirmar(ctxLeerTablaV18_(ambiguousAudience.create(), 'Auditoria').length === 0,
+      'audiencias activas ambiguas bloquean antes de generar una intención');
+    const incompletePermission = makeFixture();
+    incompletePermission.sheets.Permisos.setValue(8, 2, 'GERENCIA');
+    ctxCrearV18_ = incompletePermission.create;
+    invalid(() => instalarReglasITSalidaEfectivaV19());
+    afirmar(ctxLeerTablaV18_(incompletePermission.create(), 'Auditoria').length === 0,
+      'cobertura IT incompleta en una operación bloquea antes de escribir');
+    const duplicateGeneratedIds = makeFixture();
+    ctxCrearV18_ = duplicateGeneratedIds.create;
+    dbNuevoId_ = () => 'DUP-ID';
+    invalid(() => instalarReglasITSalidaEfectivaV19());
+    dbNuevoId_ = () => 'NEW-' + (++serial);
+    afirmar(ctxLeerTablaV18_(duplicateGeneratedIds.create(), 'Auditoria').length === 0,
+      'IDs repetidos del generador bloquean antes de la intención o de las reglas');
+    const concurrentChange = makeFixture();
+    ctxCrearV18_ = concurrentChange.create;
+    LockService.getScriptLock = () => ({ tryLock: () => {
+      lockAcquires++;
+      concurrentChange.sheets.Permisos.setValue(8, 2, 'GERENCIA');
+      return true;
+    }, releaseLock: () => { lockReleases++; } });
+    invalid(() => instalarReglasITSalidaEfectivaV19());
+    LockService.getScriptLock = () => ({ tryLock: () => { lockAcquires++; return true; }, releaseLock: () => { lockReleases++; } });
+    afirmar(ctxLeerTablaV18_(concurrentChange.create(), 'Auditoria').length === 0,
+      'cambio concurrente de permisos antes de adquirir lock se detecta en validación protegida');
+    const unauthorized = makeFixture();
+    ctxCrearV18_ = unauthorized.create;
+    activeAdmin = false;
+    invalid(() => instalarReglasITSalidaEfectivaV19());
+    activeAdmin = true;
+    afirmar(mailCalls === 0 && eventWrites === 0 && lockAcquires === lockReleases,
+      'el instalador no envía correo ni crea eventos y siempre libera el lock');
+  } finally {
+    authExigirAdminGlobal_ = originals.auth; ctxCrearV18_ = originals.context; ctxEscribirRangoV18_ = originals.write;
+    dbNuevoId_ = originals.id; LockService.getScriptLock = originals.lock; Logger.log = originals.logger;
+  }
 }
 
 function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {

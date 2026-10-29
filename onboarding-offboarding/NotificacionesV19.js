@@ -1041,6 +1041,8 @@ function repararValidacionReglasITSalidaEfectivaV19() {
 
 function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId, noInferAudience) {
   const errors = [];
+  const version = notificacionV19FlagExacto_(ctx, 'VERSION_DB');
+  if (version !== '1.7.0') errors.push('VERSION_DB debe ser 1.7.0 textual para instalar reglas IT.');
   const procedureFlag = notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO');
   const notificationsFlag = notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS');
   if (procedureFlag !== 'NO') errors.push('El motor de procedimientos debe permanecer en NO para preparar esta configuración.');
@@ -1051,6 +1053,12 @@ function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId,
   if (!selectedAudience) errors.push(reusable.length ? 'Se requiere selección administrativa entre varias audiencias válidas.' : 'No hay una audiencia activa con identidades IT autorizadas para las siete operaciones.');
   if (selectedAudience && !reusable.includes(selectedAudience)) errors.push('La audiencia indicada no es elegible para todas las operaciones objetivo.');
   const activeRules = ctxLeerTablaV18_(ctx, 'ReglasNotificacion').filter(rule => rule.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ && notificacionV19Activo_(rule.activo));
+  const allEventRules = ctxLeerTablaV18_(ctx, 'ReglasNotificacion').filter(rule => rule.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
+  if (allEventRules.some(rule => !notificacionV19Activo_(rule.activo))) errors.push('Existe una regla previa inactiva para el evento; requiere revisión antes de instalar.');
+  if (activeRules.some(rule => !rule.operacion_id || rule.operacion_id === '*')) errors.push('Existe una regla GENERAL activa para el evento; la instalación explícita por operación requiere revisión.');
+  if (activeRules.some(rule => !NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.includes(rule.operacion_id))) {
+    errors.push('Existe una regla activa del evento fuera de las siete operaciones autorizadas; requiere revisión.');
+  }
   activeRules.forEach(rule => {
     try { notificacionV19ValidarRegla_(ctx, rule); } catch (_) { errors.push('Existe una regla activa del evento con contenido inválido.'); }
   });
@@ -1073,6 +1081,8 @@ function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId,
     if (resolved.errores.length) errors.push(operationId + ': la simulación efectiva no resuelve destinatarios autorizados.');
   });
   const rulesTable = ctxLeerTablaV18_(ctx, 'ReglasNotificacion');
+  const ids = rulesTable.map(rule => String(rule.regla_id || ''));
+  if (new Set(ids).size !== ids.length) errors.push('ReglasNotificacion contiene IDs de regla duplicados.');
   const invalidExistingRules = [];
   (ctx._rows.ReglasNotificacion || []).forEach(record => {
     try { notificacionV19ValidarRegla_(ctx, record.data); }
@@ -1110,7 +1120,7 @@ function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId,
     (!rule.operacion_id || rule.operacion_id === '*') && (rule.destinatario_tipo !== 'AUDIENCIA' || !rule.destinatario_ref))) {
     errors.push('Existe una regla GENERAL inválida que podría interferir con la resolución.');
   }
-  return { solo_lectura: true, audiencia: selectedAudience || null, motor_v19: procedureFlag || 'AUSENTE_O_DUPLICADO',
+  return { solo_lectura: true, version_db: version || 'AUSENTE_O_DUPLICADO', esquema_requerido: '1.7.0', audiencia: selectedAudience || null, motor_v19: procedureFlag || 'AUSENTE_O_DUPLICADO',
     notificaciones_v19: notificationsFlag || 'AUSENTE_O_DUPLICADO', reglas_actuales_total: audit.reglas_evento_actuales_total,
     reglas_actuales: audit.reglas_evento_actuales, reglas_actuales_omitidas: audit.reglas_evento_omitidas,
     reglas_propuestas: proposed, reglas_pendientes: proposed.length, destinatarios_autorizados_simulados: simulation,
@@ -1161,8 +1171,342 @@ function previsualizarInstalacionReglasITActualV19() {
     conflictos: [...new Set(errors.concat(preview.errores))],
     apta_para_instalar: errors.length === 0 && preview.apta_para_instalar
   };
+  const targetRules = ctxLeerTablaV18_(ctx, 'ReglasNotificacion').filter(row => row.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
+  if (result.errores.length) result.estado_instalacion = targetRules.length ? 'CONFIGURACION_CONFLICTIVA' : 'BLOQUEADA';
+  else if (!targetRules.length) result.estado_instalacion = 'PENDIENTE_INSTALACION';
+  else if (targetRules.length === NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.length && preview.configuracion_completa) {
+    result.estado_instalacion = notificacionV19InstalarITAuditoriaCompletaCoherente_(ctx, audienceId)
+      ? 'INSTALACION_COMPLETA' : 'CONFIGURACION_CONFLICTIVA';
+    if (result.estado_instalacion !== 'INSTALACION_COMPLETA') result.errores = [...result.errores, 'Las siete reglas existen, pero no hay intención y cierre de auditoría coherentes.'];
+    result.apta_para_instalar = false;
+  } else {
+    let resumable = false;
+    try {
+      const intent = notificacionV19InstalarITAuditoriaPorId_(ctx, NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_);
+      if (intent) {
+        const payload = notificacionV19InstalarITValidarIntencion_(intent, audienceId, ctx);
+        resumable = notificacionV19InstalarITValidarEstadoDestino_(ctx, payload).pending.length > 0;
+      }
+    } catch (_) { resumable = false; }
+    result.estado_instalacion = resumable ? 'INSTALACION_PARCIAL' : 'CONFIGURACION_CONFLICTIVA';
+    result.recuperacion_auditada_posible = resumable;
+    result.apta_para_instalar = false;
+    if (!resumable) result.errores = [...result.errores, 'Hay reglas parciales sin una intención de instalación verificable.'];
+  }
   Logger.log(JSON.stringify(result));
   return result;
+}
+
+const NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_ = 'EV19:ADMIN:INSTALAR_REGLAS_IT_SALIDA:INTENCION';
+const NOTIFICACION_V19_INSTALAR_IT_COMPLETED_ID_ = 'EV19:ADMIN:INSTALAR_REGLAS_IT_SALIDA:VERIFICADA';
+const NOTIFICACION_V19_INSTALAR_IT_ACTION_INTENT_ = 'INSTALAR_REGLAS_IT_SALIDA_V19_INTENCION';
+const NOTIFICACION_V19_INSTALAR_IT_ACTION_COMPLETED_ = 'INSTALAR_REGLAS_IT_SALIDA_V19_VERIFICADA';
+
+function notificacionV19ResolverAudienciaActualIT_(ctx) {
+  const audit = notificacionV19AuditarAudienciasITSalida_(ctx);
+  const exactRows = ctxLeerTablaV18_(ctx, 'Audiencias').filter(row => String(row.codigo || '') === 'IT');
+  if (exactRows.length !== 1 || !notificacionV19Activo_(exactRows[0].activo)) {
+    notificacionV19Error_('se requiere exactamente una audiencia activa con código exacto IT.');
+  }
+  const audienceId = String(exactRows[0].audiencia_id || '');
+  if (!audienceId || audit.audiencias_reutilizables_para_las_siete.length !== 1 || audit.audiencias_reutilizables_para_las_siete[0] !== audienceId) {
+    notificacionV19Error_('la audiencia IT no tiene una identidad única y permisos explícitos para las siete operaciones.');
+  }
+  return { audiencia_id: audienceId, audit };
+}
+
+function notificacionV19InstalarITAuditoriaPorId_(ctx, eventId) {
+  const matches = ctxLeerTablaV18_(ctx, 'Auditoria').filter(row => row.evento_id === eventId);
+  if (matches.length > 1) notificacionV19Error_('hay IDs deterministas de auditoría duplicados para la instalación IT.');
+  return matches[0] || null;
+}
+
+function notificacionV19InstalarITAuditoriaCompletaCoherente_(ctx, audienceId) {
+  try {
+    const intent = notificacionV19InstalarITAuditoriaPorId_(ctx, NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_);
+    const completed = notificacionV19InstalarITAuditoriaPorId_(ctx, NOTIFICACION_V19_INSTALAR_IT_COMPLETED_ID_);
+    if (!intent || !completed || completed.accion !== NOTIFICACION_V19_INSTALAR_IT_ACTION_COMPLETED_ ||
+        completed.entidad !== 'CONFIGURACION' || completed.entidad_id !== 'ReglasNotificacion' ||
+        completed.valor_anterior !== JSON.stringify({ intencion: NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_ }) ||
+        !completed.usuario || !completed.fecha_hora) return false;
+    const payload = notificacionV19InstalarITValidarIntencion_(intent, audienceId, ctx);
+    if (notificacionV19InstalarITValidarEstadoDestino_(ctx, payload).pending.length) return false;
+    const ruleSheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
+    const residue = ruleSheet.getRange(22, 1, 1, DB.ReglasNotificacion.length);
+    if (!notificacionV19InstalarITFilaVacia_(residue.getValues()[0], residue.getFormulas()[0])) return false;
+    const oldCount = (ctx._rows.ReglasNotificacion || []).filter(record => !payload.regla_ids.includes(String(record.data.regla_id || ''))).length;
+    if (oldCount !== 31) return false;
+    const expected = { audiencia_id: payload.audiencia_id, evento_codigo: payload.evento_codigo, operaciones: payload.operaciones,
+      regla_ids: payload.regla_ids, rango: [payload.fila_inicial, payload.fila_final], reglas_verificadas: 7,
+      reglas_historicas_preservadas: 31, resoluciones_it: 7, verificado: true };
+    return completed.valor_nuevo === JSON.stringify(expected);
+  } catch (_) { return false; }
+}
+
+function notificacionV19InstalarITHashReglasBase_(ctx, excludedIds) {
+  return notificacionV19HashValidacionReglas_(JSON.parse(notificacionV19InstalarITSnapshotReglasBase_(ctx, excludedIds)));
+}
+
+function notificacionV19InstalarITSnapshotReglasBase_(ctx, excludedIds) {
+  ctxLeerTablaV18_(ctx, 'ReglasNotificacion');
+  const excluded = new Set(excludedIds || []);
+  const rows = (ctx._rows.ReglasNotificacion || [])
+    .filter(record => !excluded.has(String(record.data.regla_id || '')))
+    .map(record => [record.rowNumber, record.data]);
+  return JSON.stringify(rows);
+}
+
+function notificacionV19InstalarITNormalizarCelda_(value) {
+  if (value instanceof Date) return value.toISOString();
+  return value == null ? '' : value;
+}
+
+function notificacionV19InstalarITFilaCoincide_(actual, formulas, expected) {
+  if (!actual || actual.length !== expected.length || !formulas || formulas.length !== expected.length || formulas.some(value => String(value || '') !== '')) return false;
+  return actual.every((value, index) => notificacionV19InstalarITNormalizarCelda_(value) === notificacionV19InstalarITNormalizarCelda_(expected[index]));
+}
+
+function notificacionV19InstalarITFilaVacia_(actual, formulas) {
+  if (!actual || actual.length !== DB.ReglasNotificacion.length || !formulas || formulas.length !== DB.ReglasNotificacion.length || formulas.some(value => String(value || '') !== '')) return false;
+  const activeColumn = DB.ReglasNotificacion.indexOf('activo');
+  return actual.every((value, index) => value === '' || value == null || (index === activeColumn && value === false));
+}
+
+function notificacionV19InstalarITLeerFilasDestino_(ctx, payload) {
+  const sheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
+  if (payload.fila_inicial < 2 || payload.fila_final > sheet.getMaxRows()) notificacionV19Error_('el rango de la intención excede las filas físicas actuales.');
+  const range = sheet.getRange(payload.fila_inicial, 1, payload.filas_previstas.length, DB.ReglasNotificacion.length);
+  if (!range.getValues || !range.getFormulas) notificacionV19Error_('no se pueden volver a leer los destinos y sus fórmulas.');
+  const values = range.getValues(), formulas = range.getFormulas();
+  if (values.length !== payload.filas_previstas.length || formulas.length !== payload.filas_previstas.length) notificacionV19Error_('la lectura del rango de destino quedó incompleta.');
+  return values.map((row, index) => ({ row: payload.fila_inicial + index, values: row, formulas: formulas[index] || [], expected: payload.filas_previstas[index] }));
+}
+
+function notificacionV19InstalarITValidarIntencion_(intent, audienceId, ctx) {
+  if (!intent || intent.accion !== NOTIFICACION_V19_INSTALAR_IT_ACTION_INTENT_ || intent.entidad !== 'CONFIGURACION' ||
+      intent.entidad_id !== 'ReglasNotificacion' || !intent.usuario || !intent.fecha_hora) {
+    notificacionV19Error_('la intención de instalación está incompleta o contradice el contrato.');
+  }
+  let payload;
+  try { payload = JSON.parse(intent.valor_nuevo || '{}'); } catch (_) { notificacionV19Error_('la intención de instalación no puede interpretarse.'); }
+  const ops = NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_;
+  if (!Array.isArray(payload.operaciones) || !Array.isArray(payload.regla_ids) || !Array.isArray(payload.filas_previstas)) {
+    notificacionV19Error_('la intención no contiene las siete operaciones, IDs y filas previstos.');
+  }
+  if (payload.version_db !== '1.7.0' || payload.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_ ||
+      payload.audiencia_id !== audienceId || JSON.stringify(payload.operaciones) !== JSON.stringify(ops) ||
+      !Number.isInteger(payload.fila_inicial) || payload.filas_previstas.length !== ops.length ||
+      payload.filas_previstas.some((row, i) => !Array.isArray(row) || row.length !== DB.ReglasNotificacion.length ||
+        row[DB.ReglasNotificacion.indexOf('operacion_id')] !== ops[i] || row[DB.ReglasNotificacion.indexOf('regla_id')] !== payload.regla_ids[i])) {
+    notificacionV19Error_('la intención no coincide con las siete reglas, el rango o la audiencia actual.');
+  }
+  if (!Array.isArray(payload.regla_ids) || payload.regla_ids.length !== ops.length || new Set(payload.regla_ids).size !== ops.length ||
+      payload.regla_ids.some(id => !id) || payload.fila_final !== payload.fila_inicial + ops.length - 1) {
+    notificacionV19Error_('la intención contiene IDs o rango no válidos.');
+  }
+  let before;
+  try { before = JSON.parse(intent.valor_anterior || '{}'); } catch (_) { notificacionV19Error_('la firma de estado previo de la intención no puede leerse.'); }
+  if (before.firma_reglas_base !== payload.firma_reglas_base || before.reglas_actuales !== 31) {
+    notificacionV19Error_('la firma o el conteo de reglas previo no coincide con la intención durable.');
+  }
+  const currentSnapshot = notificacionV19InstalarITSnapshotReglasBase_(ctx, payload.regla_ids);
+  const currentHash = notificacionV19HashValidacionReglas_(JSON.parse(currentSnapshot));
+  if (currentHash !== payload.firma_reglas_base || currentSnapshot !== payload.snapshot_reglas_base) {
+    notificacionV19Error_('las reglas preexistentes cambiaron desde la intención; se bloquea la recuperación.');
+  }
+  return payload;
+}
+
+function notificacionV19InstalarITValidarEstadoDestino_(ctx, payload) {
+  const slots = notificacionV19InstalarITLeerFilasDestino_(ctx, payload);
+  const byId = new Map();
+  (ctx._rows.ReglasNotificacion || []).forEach(record => {
+    const id = String(record.data.regla_id || '');
+    if (payload.regla_ids.includes(id)) {
+      if (byId.has(id)) notificacionV19Error_('un ID previsto aparece duplicado en ReglasNotificacion.');
+      byId.set(id, record);
+    }
+  });
+  const pending = [];
+  slots.forEach((slot, index) => {
+    const expected = payload.filas_previstas[index];
+    const id = payload.regla_ids[index];
+    const existing = byId.get(id);
+    if (existing && existing.rowNumber !== slot.row) notificacionV19Error_('una regla prevista aparece fuera de su fila auditada.');
+    if (notificacionV19InstalarITFilaCoincide_(slot.values, slot.formulas, expected)) {
+      if (!existing) notificacionV19Error_('el contenido previsto no está indexado como regla; requiere revisión.');
+      return;
+    }
+    if (notificacionV19InstalarITFilaVacia_(slot.values, slot.formulas)) {
+      if (existing) notificacionV19Error_('el ID previsto existe, pero su fila no coincide con el contenido auditado.');
+      pending.push({ row: slot.row, values: expected });
+      return;
+    }
+    notificacionV19Error_('la fila de destino ' + slot.row + ' no está vacía ni coincide exactamente con la intención auditada.');
+  });
+  const plannedIds = new Set(payload.regla_ids);
+  const eventRules = ctxLeerTablaV18_(ctx, 'ReglasNotificacion').filter(row => row.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
+  const unexpected = eventRules.filter(row => !plannedIds.has(String(row.regla_id || '')));
+  if (unexpected.length) notificacionV19Error_('hay reglas del evento fuera de la intención auditada; requiere revisión administrativa.');
+  if (byId.size !== slots.filter(slot => !notificacionV19InstalarITFilaVacia_(slot.values, slot.formulas)).length) {
+    notificacionV19Error_('la cantidad de reglas escritas no coincide con las filas auditadas.');
+  }
+  return { slots, pending };
+}
+
+function notificacionV19InstalarITCrearPayload_(ctx, audienceId, preview) {
+  if (!preview.apta_para_instalar || preview.reglas_propuestas.length !== NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.length) {
+    notificacionV19Error_('la previsualización no autoriza la instalación inicial.');
+  }
+  if (ctxLeerTablaV18_(ctx, 'ReglasNotificacion').length !== 31) {
+    notificacionV19Error_('el instalador requiere las 31 reglas preexistentes confirmadas antes de crear la intención.');
+  }
+  const range = preview.capacidad;
+  if (!range || !range.capacidad_suficiente || !range.inspeccion_completa || !preview.rango_destino.inspeccion_completa ||
+      preview.rango_destino.filas_con_datos.length || preview.rango_destino.filas_con_formulas.length || !preview.validacion_fisica.admite_codigo) {
+    notificacionV19Error_('la capacidad, destino o validación física no está verificada.');
+  }
+  const timestamp = new Date();
+  const ids = NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.map(() => String(dbNuevoId_() || ''));
+  if (ids.some(id => !id) || new Set(ids).size !== ids.length) notificacionV19Error_('no se pudieron generar siete IDs únicos para las reglas.');
+  const rows = NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.map((operationId, index) => {
+    const rule = { regla_id: ids[index], evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, destinatario_tipo: 'AUDIENCIA',
+      destinatario_ref: audienceId, operacion_id: operationId, canal: 'EMAIL', activo: true,
+      comentario: 'V1.9: notificación IT de salida efectiva; regla específica para ' + operationId,
+      creado_en: timestamp, actualizado_en: timestamp };
+    notificacionV19ValidarRegla_(ctx, rule);
+    return DB.ReglasNotificacion.map(column => rule[column] == null ? '' : rule[column]);
+  });
+  const snapshot = notificacionV19InstalarITSnapshotReglasBase_(ctx, []);
+  const existingIds = new Set(ctxLeerTablaV18_(ctx, 'ReglasNotificacion').map(rule => String(rule.regla_id || '')));
+  if (ids.some(id => existingIds.has(id))) notificacionV19Error_('un ID generado ya existe en ReglasNotificacion.');
+  return { version_db: '1.7.0', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, audiencia_id: audienceId,
+    operaciones: NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.slice(),
+    fila_inicial: range.fila_inicial, fila_final: range.fila_final, regla_ids: ids, filas_previstas: rows,
+    firma_reglas_base: notificacionV19HashValidacionReglas_(JSON.parse(snapshot)), snapshot_reglas_base: snapshot, cantidad_esperada: 7 };
+}
+
+/** PREPARADA, NO AUTORIZADA: instala siete reglas IT bajo lock y con recuperación auditada. */
+function instalarReglasITSalidaEfectivaV19() {
+  let profile = authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) notificacionV19Error_('no se pudo adquirir ScriptLock para instalar reglas IT.');
+  try {
+    profile = authExigirAdminGlobal_();
+    let ctx = ctxCrearV18_();
+    const procedureFlag = notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO');
+    const notificationsFlag = notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS');
+    if (procedureFlag !== 'NO' || notificationsFlag !== 'NO') notificacionV19Error_('el instalador exige ambos motores desactivados.');
+    if (!profile || !profile.email) notificacionV19Error_('no se pudo identificar al administrador autenticado.');
+    const audience = notificacionV19ResolverAudienciaActualIT_(ctx);
+    const intent = notificacionV19InstalarITAuditoriaPorId_(ctx, NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_);
+    const completed = notificacionV19InstalarITAuditoriaPorId_(ctx, NOTIFICACION_V19_INSTALAR_IT_COMPLETED_ID_);
+    if (completed && !intent) notificacionV19Error_('hay auditoría de finalización sin intención correlacionada.');
+
+    if (!intent) {
+      const preview = notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audience.audiencia_id, false);
+      if (preview.errores.length) notificacionV19Error_('preflight bloqueó la instalación: ' + preview.errores.join(' '));
+      const payload = notificacionV19InstalarITCrearPayload_(ctx, audience.audiencia_id, preview);
+      const before = { firma_reglas_base: payload.firma_reglas_base, reglas_actuales: ctxLeerTablaV18_(ctx, 'ReglasNotificacion').length };
+      notificacionV19InsertarFilasLogicas_(ctx, 'Auditoria', [{ evento_id: NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_, fecha_hora: new Date(),
+        usuario: profile.email, entidad: 'CONFIGURACION', entidad_id: 'ReglasNotificacion', accion: NOTIFICACION_V19_INSTALAR_IT_ACTION_INTENT_,
+        valor_anterior: JSON.stringify(before), valor_nuevo: JSON.stringify(payload),
+        motivo: 'Intención de instalar siete reglas específicas de audiencia IT para SALIDA_EFECTIVA_CONFIRMADA.' + (profile.usuario_id ? ' usuario_id=' + profile.usuario_id : '') }]);
+      ctxInvalidarTablaV18_(ctx, 'Auditoria');
+      ctx = ctxCrearV18_();
+      const persistedIntent = notificacionV19InstalarITAuditoriaPorId_(ctx, NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_);
+      notificacionV19InstalarITValidarIntencion_(persistedIntent, audience.audiencia_id, ctx);
+    }
+
+    const persistedIntent = notificacionV19InstalarITAuditoriaPorId_(ctx, NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_);
+    const payload = notificacionV19InstalarITValidarIntencion_(persistedIntent, audience.audiencia_id, ctx);
+    if (completed) {
+      if (completed.accion !== NOTIFICACION_V19_INSTALAR_IT_ACTION_COMPLETED_ || completed.entidad !== 'CONFIGURACION' ||
+          completed.entidad_id !== 'ReglasNotificacion' || completed.valor_anterior !== JSON.stringify({ intencion: NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_ }) ||
+          !completed.usuario || !completed.fecha_hora) notificacionV19Error_('la auditoría de finalización contradice la intención.');
+    }
+    const state = notificacionV19InstalarITValidarEstadoDestino_(ctx, payload);
+    if (completed && state.pending.length) notificacionV19Error_('la auditoría indica finalización, pero faltan reglas previstas.');
+
+    const currentPreview = notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audience.audiencia_id, false);
+    if (currentPreview.errores.length || currentPreview.reglas_propuestas.length !== state.pending.length) {
+      notificacionV19Error_('la previsualización actual detectó una inconsistencia o un plan distinto al de la intención: ' + currentPreview.errores.join(' '));
+    }
+    if (state.pending.length === payload.filas_previstas.length) {
+      const underLockPlan = notificacionV19PlanificarColaReglasIT_(ctx, payload.filas_previstas.length);
+      if (underLockPlan.fila_inicial !== payload.fila_inicial || underLockPlan.fila_final !== payload.fila_final || !underLockPlan.capacidad_suficiente) {
+        notificacionV19Error_('el rango semántico disponible cambió desde la intención.');
+      }
+      const validation = notificacionV19InspeccionarValidacionColumnaEvento_(ctx, 'ReglasNotificacion');
+      if (!validation.admite_codigo) notificacionV19Error_('la validación física ya no admite el código del evento.');
+    }
+
+    let written = 0;
+    for (const pending of state.pending) {
+      ctx = ctxCrearV18_();
+      const refreshedAudience = notificacionV19ResolverAudienciaActualIT_(ctx);
+      if (refreshedAudience.audiencia_id !== payload.audiencia_id ||
+          notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO') !== 'NO' ||
+          notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS') !== 'NO') {
+        notificacionV19Error_('la barrera, la audiencia o los permisos cambiaron durante la escritura.');
+      }
+      const expectedState = notificacionV19InstalarITValidarEstadoDestino_(ctx, payload);
+      if (!expectedState.pending.some(item => item.row === pending.row)) continue;
+      if (notificacionV19InstalarITHashReglasBase_(ctx, payload.regla_ids) !== payload.firma_reglas_base) {
+        notificacionV19Error_('las reglas históricas cambiaron bajo lock antes de escribir.');
+      }
+      if (!notificacionV19InspeccionarValidacionColumnaEvento_(ctx, 'ReglasNotificacion').admite_codigo) {
+        notificacionV19Error_('la validación física cambió antes de escribir la regla pendiente.');
+      }
+      notificacionV19ValidarRegla_(ctx, Object.fromEntries(DB.ReglasNotificacion.map((key, i) => [key, pending.values[i]])));
+      const physicalRow = pending.values.slice();
+      ['creado_en', 'actualizado_en'].forEach(column => {
+        const index = DB.ReglasNotificacion.indexOf(column);
+        if (index >= 0 && typeof physicalRow[index] === 'string' && physicalRow[index]) physicalRow[index] = new Date(physicalRow[index]);
+      });
+      ctxEscribirRangoV18_(ctx, 'ReglasNotificacion', pending.row, 1, [physicalRow]);
+      written++;
+    }
+
+    ctx = ctxCrearV18_();
+    const finalAudience = notificacionV19ResolverAudienciaActualIT_(ctx);
+    if (finalAudience.audiencia_id !== payload.audiencia_id || notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO') !== 'NO' ||
+        notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS') !== 'NO') notificacionV19Error_('el estado de seguridad cambió durante la instalación; revisar manualmente.');
+    const finalState = notificacionV19InstalarITValidarEstadoDestino_(ctx, payload);
+    if (finalState.pending.length) notificacionV19Error_('la verificación posterior detectó reglas pendientes; no se declara instalación completa.');
+    if (notificacionV19InstalarITHashReglasBase_(ctx, payload.regla_ids) !== payload.firma_reglas_base) notificacionV19Error_('las reglas históricas cambiaron durante la instalación.');
+    const verifiedPreview = notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, payload.audiencia_id, false);
+    if (verifiedPreview.errores.length || verifiedPreview.reglas_actuales.length !== 7 || verifiedPreview.reglas_propuestas.length !== 0 ||
+        verifiedPreview.destinatarios_autorizados_simulados.length !== 7 || verifiedPreview.destinatarios_autorizados_simulados.some(item => item.destinatarios_it_autorizados !== 1)) {
+      notificacionV19Error_('la verificación de resoluciones efectivas no confirmó exactamente una audiencia IT por operación.');
+    }
+    if (notificacionV19InstalarITFilaVacia_(ctxHojaV18_(ctx, 'ReglasNotificacion').getRange(22, 1, 1, DB.ReglasNotificacion.length).getValues()[0],
+        ctxHojaV18_(ctx, 'ReglasNotificacion').getRange(22, 1, 1, DB.ReglasNotificacion.length).getFormulas()[0]) === false) {
+      notificacionV19Error_('la fila 22 dejó de estar semánticamente vacía; se bloquea la finalización.');
+    }
+    const oldCount = (ctx._rows.ReglasNotificacion || []).filter(record => !payload.regla_ids.includes(String(record.data.regla_id || ''))).length;
+    if (oldCount !== 31) notificacionV19Error_('la cantidad de reglas históricas no coincide con las 31 confirmadas.');
+    const completionAfter = { intencion: NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_ };
+    const completionPayload = { audiencia_id: payload.audiencia_id, evento_codigo: payload.evento_codigo, operaciones: payload.operaciones,
+      regla_ids: payload.regla_ids, rango: [payload.fila_inicial, payload.fila_final], reglas_verificadas: 7,
+      reglas_historicas_preservadas: oldCount, resoluciones_it: verifiedPreview.destinatarios_autorizados_simulados.length, verificado: true };
+    const existingCompletion = notificacionV19InstalarITAuditoriaPorId_(ctx, NOTIFICACION_V19_INSTALAR_IT_COMPLETED_ID_);
+    if (existingCompletion) {
+      if (existingCompletion.accion !== NOTIFICACION_V19_INSTALAR_IT_ACTION_COMPLETED_ || existingCompletion.valor_anterior !== JSON.stringify(completionAfter) ||
+          existingCompletion.valor_nuevo !== JSON.stringify(completionPayload) || !existingCompletion.usuario || !existingCompletion.fecha_hora) {
+        notificacionV19Error_('la auditoría final existente no coincide con la verificación actual.');
+      }
+    } else {
+      notificacionV19InsertarFilasLogicas_(ctx, 'Auditoria', [{ evento_id: NOTIFICACION_V19_INSTALAR_IT_COMPLETED_ID_, fecha_hora: new Date(),
+        usuario: profile.email, entidad: 'CONFIGURACION', entidad_id: 'ReglasNotificacion', accion: NOTIFICACION_V19_INSTALAR_IT_ACTION_COMPLETED_,
+        valor_anterior: JSON.stringify(completionAfter), valor_nuevo: JSON.stringify(completionPayload),
+        motivo: 'Siete reglas IT verificadas después de instalación auditada.' + (profile.usuario_id ? ' usuario_id=' + profile.usuario_id : '') }]);
+    }
+    return { ok: true, estado: completed ? 'INSTALACION_PREVIAMENTE_COMPLETADA' : 'INSTALACION_COMPLETA', reglas_escritas: written, reglas_verificadas: 7,
+      reglas_historicas_preservadas: oldCount, rango: [payload.fila_inicial, payload.fila_final] };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /** Diagnóstico visible, ADMIN global, estrictamente de solo lectura y sin datos personales. */
