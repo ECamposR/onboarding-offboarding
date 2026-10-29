@@ -15,6 +15,7 @@ const NOTIFICACION_V19_ORIGENES = Object.freeze(['NEGOCIO', 'ALERTA', 'PRUEBA'])
 const NOTIFICACION_V19_ESTADOS = Object.freeze(['PENDIENTE', 'ENVIANDO', 'ENVIADA', 'ERROR', 'INCIERTA', 'DESCARTADA']);
 const NOTIFICACION_V19_MAX_INTENTOS = 3;
 const NOTIFICACION_V19_MAX_LOTE = 20;
+const NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_ = 3;
 const NOTIFICACION_V19_UMBRAL_INCIERTA_MS = 20 * 60 * 1000;
 const NOTIFICACION_V19_DATOS = Object.freeze({
   ALTA_CREADA: [], BAJA_CREADA: [],
@@ -406,6 +407,180 @@ function notificacionV19DiagnosticarSalidaEfectiva_(ctx) {
   return result;
 }
 
+function notificacionV19FlagExacto_(ctx, key) {
+  const rows = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => row.clave === key);
+  return rows.length === 1 ? String(rows[0].valor || '').trim().toUpperCase() : '';
+}
+
+/** Lee versión, datos y reglas existentes; nunca escribe ni audita. */
+function notificacionV19PrevisualizarValidacionEventoSalida_(ctx) {
+  const errors = [];
+  const warnings = [];
+  const version = notificacionV19FlagExacto_(ctx, 'VERSION_DB');
+  if (version !== '1.7.0') errors.push('VERSION_DB debe ser 1.7.0 textual.');
+  let headers = [];
+  let physicalHeaders = [];
+  try { headers = ctxCabecerasV18_(ctx, 'EventosNotificacion'); } catch (_) { errors.push('No se pudieron leer los encabezados lógicos de EventosNotificacion.'); }
+  physicalHeaders = (ctx._physicalHeaders && ctx._physicalHeaders.EventosNotificacion) || [];
+  if (JSON.stringify(headers) !== JSON.stringify(DB.EventosNotificacion) || JSON.stringify(physicalHeaders) !== JSON.stringify(DB.EventosNotificacion)) {
+    errors.push('Los encabezados físicos de EventosNotificacion no coinciden con el esquema 1.7.0.');
+  }
+  const sheet = ctxHojaV18_(ctx, 'EventosNotificacion');
+  const rowCount = Math.max(0, Number(sheet.getMaxRows()) - 1);
+  if (!rowCount) errors.push('No existen filas físicas de datos para validar.');
+  const column = DB.EventosNotificacion.indexOf('evento_codigo') + 1;
+  const range = rowCount ? sheet.getRange(2, column, rowCount, 1) : null;
+  const values = range ? range.getValues() : [];
+  const formulas = range && range.getFormulas ? range.getFormulas() : Array.from({ length: rowCount }, () => ['']);
+  const validations = range && range.getDataValidations ? range.getDataValidations() : Array.from({ length: rowCount }, () => [null]);
+  if (range && (!range.getDataValidations || !range.getValues)) errors.push('La hoja no permite inspeccionar validaciones y valores antes de reparar.');
+  const allowedCatalog = NOTIFICACION_V19_EVENTOS.slice();
+  const allowedSet = new Set(allowedCatalog);
+  const currentUnion = new Set();
+  const unknownOptions = new Set();
+  const unknownValues = [];
+  const missingRows = [];
+  let formulaCount = 0;
+  let incompatibleCount = 0;
+  let emptyValidationCount = 0;
+  for (let i = 0; i < rowCount; i++) {
+    const value = String(values[i] && values[i][0] || '').trim();
+    const formula = String(formulas[i] && formulas[i][0] || '');
+    if (formula) formulaCount++;
+    if (value && !allowedSet.has(value) && unknownValues.length < 20) unknownValues.push({ fila: i + 2, valor: value.slice(0, 80), formula: !!formula });
+    const validation = validations[i] && validations[i][0];
+    if (!validation) {
+      emptyValidationCount++;
+      missingRows.push(i);
+      continue;
+    }
+    if (typeof validation.getCriteriaType !== 'function' || String(validation.getCriteriaType()) !== 'VALUE_IN_LIST' || typeof validation.getCriteriaValues !== 'function') {
+      incompatibleCount++;
+      errors.push('Hay validaciones físicas incompatibles en EventosNotificacion.evento_codigo.');
+      continue;
+    }
+    const criteria = validation.getCriteriaValues() || [];
+    const list = Array.isArray(criteria[0]) ? criteria[0].map(item => String(item)) : [];
+    if (!list.length || new Set(list).size !== list.length) {
+      incompatibleCount++;
+      errors.push('Hay una lista física vacía o con códigos duplicados.');
+      continue;
+    }
+    list.forEach(code => { currentUnion.add(code); if (!allowedSet.has(code)) unknownOptions.add(code); });
+    if (!list.includes(NOTIFICACION_V19_SALIDA_EVENTO_)) missingRows.push(i);
+  }
+  if (unknownOptions.size) errors.push('La validación física contiene códigos adicionales no catalogados.');
+  if (unknownValues.length) errors.push('La columna evento_codigo contiene valores no incluidos en el catálogo.');
+  const flag = notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO');
+  const notificationsFlag = notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS');
+  if (flag !== 'NO') errors.push('La reparación solo está disponible con PROCEDIMIENTOS_V19_ACTIVO=NO.');
+  if (notificationsFlag === 'SI') errors.push('La reparación queda bloqueada mientras NOTIFICACIONES_V19_ACTIVAS=SI.');
+  if (formulaCount) warnings.push('Hay fórmulas en evento_codigo; la reparación propuesta solo cambia validaciones y preserva fórmulas.');
+  const missingRowsCount = missingRows.length;
+  const alreadyApplied = missingRowsCount === 0 && rowCount > 0;
+  return {
+    solo_lectura: true, version_db: version, esquema_requerido: '1.7.0', encabezados_correctos: !errors.some(error => /encabezados físicos/.test(error)),
+    filas_fisicas_datos: rowCount, ultima_fila_fisica: rowCount + 1, columna: column,
+    codigo_nuevo: NOTIFICACION_V19_SALIDA_EVENTO_, catalogo_codigos: allowedCatalog,
+    codigos_actuales: [...currentUnion].sort(), codigos_adicionales_no_catalogados: [...unknownOptions].sort(),
+    valores_no_catalogados_muestra: unknownValues, formulas_en_columna: formulaCount,
+    validaciones_incompatibles: incompatibleCount, celdas_sin_validacion: emptyValidationCount,
+    celdas_que_se_actualizarian: missingRowsCount, celdas_afectadas_muestra: missingRows.slice(0, 20).map(i => i + 2),
+    celdas_afectadas_omitidas: Math.max(0, missingRowsCount - 20), ya_aplicada: alreadyApplied,
+    cambios_propuestos: alreadyApplied ? [] : ['Agregar el código nuevo a listas compatibles o aplicar el catálogo vigente donde no existe validación, solo en EventosNotificacion.evento_codigo desde fila 2.'],
+    motor_flag: flag || 'AUSENTE_O_DUPLICADO', notificaciones_activas: notificationsFlag || 'AUSENTE_O_DUPLICADO',
+    errores: [...new Set(errors)], advertencias: warnings,
+    apta_para_reparar: errors.length === 0 && !alreadyApplied,
+    fisicamente_lista: errors.length === 0 && alreadyApplied
+  };
+}
+
+function previsualizarValidacionSalidaEfectivaV19() {
+  authExigirAdminGlobal_();
+  const result = notificacionV19PrevisualizarValidacionEventoSalida_(ctxCrearV18_());
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+/** Repara únicamente DataValidation de la columna evento_codigo; nunca cambia contenidos ni estados. */
+function repararValidacionSalidaEfectivaV19() {
+  authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) notificacionV19Error_('no se pudo adquirir ScriptLock para reparar validación.');
+  try {
+    const ctx = ctxCrearV18_();
+    const plan = notificacionV19PrevisualizarValidacionEventoSalida_(ctx);
+    if (plan.errores.length) notificacionV19Error_('preflight bloqueó la reparación: ' + plan.errores.join(' '));
+    if (plan.ya_aplicada) return { ok: true, cambios: 0, estado: 'YA_APLICADA' };
+    const sheet = ctxHojaV18_(ctx, 'EventosNotificacion');
+    const range = sheet.getRange(2, plan.columna, plan.filas_fisicas_datos, 1);
+    const current = range.getDataValidations();
+    const next = current.map(([validation]) => {
+      if (validation && validation.getCriteriaValues && validation.getCriteriaType &&
+          String(validation.getCriteriaType()) === 'VALUE_IN_LIST') {
+        const oldList = validation.getCriteriaValues()[0] || [];
+        if (oldList.includes(NOTIFICACION_V19_SALIDA_EVENTO_)) return [validation];
+        const list = oldList.map(String).concat([NOTIFICACION_V19_SALIDA_EVENTO_]);
+        const showDropdown = typeof validation.getShowDropdown === 'function' ? validation.getShowDropdown() : true;
+        const allowInvalid = typeof validation.getAllowInvalid === 'function' ? validation.getAllowInvalid() : false;
+        const builder = SpreadsheetApp.newDataValidation().requireValueInList(list, showDropdown).setAllowInvalid(allowInvalid);
+        if (typeof validation.getHelpText === 'function' && validation.getHelpText()) builder.setHelpText(validation.getHelpText());
+        return [builder.build()];
+      }
+      return [SpreadsheetApp.newDataValidation().requireValueInList(NOTIFICACION_V19_EVENTOS, true).setAllowInvalid(false).build()];
+    });
+    range.setDataValidations(next);
+    const after = notificacionV19PrevisualizarValidacionEventoSalida_(ctxCrearV18_());
+    if (after.errores.length || !after.ya_aplicada) notificacionV19Error_('la validación escrita no pudo verificarse; contenidos no fueron reparados.');
+    const result = { ok: true, cambios: plan.celdas_que_se_actualizarian, estado: 'REPARADA', filas: plan.filas_fisicas_datos,
+      valores_preservados: true, otras_hojas_modificadas: false };
+    Logger.log(JSON.stringify(result));
+    return result;
+  } finally { lock.releaseLock(); }
+}
+
+function notificacionV19DiagnosticoDespachoSalida_(ctx) {
+  const validation = notificacionV19PrevisualizarValidacionEventoSalida_(ctx);
+  const operations = ctxLeerTablaV18_(ctx, 'Operaciones').filter(operation => operation.activa === true);
+  const recipientMatrix = operations.map(operation => {
+    const result = notificacionV19ResolverAudienciaITSalida_(ctx, { evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, operacion_id: operation.operacion_id });
+    return { operacion_id: operation.operacion_id, configurada: result.errores.length === 0 && result.destinatarios.length > 0,
+      destinatarios_autorizados: result.destinatarios.length, miembros_inactivos: result.miembros_inactivos || 0,
+      alcance_regla: result.regla_alcance || '', errores: result.errores || [] };
+  });
+  const flag = notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO');
+  const notificationConfig = notificacionV19Config_(ctx);
+  const triggerStatus = verificarTriggersNotificacionesV19();
+  const recipientErrors = recipientMatrix.reduce((count, row) => count + row.errores.length, 0);
+  return {
+    solo_lectura: true, evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, evento_en_catalogo: NOTIFICACION_V19_EVENTOS.includes(NOTIFICACION_V19_SALIDA_EVENTO_),
+    esquema: validation.version_db, encabezados_correctos: validation.encabezados_correctos,
+    validacion_fisica: { admite_evento: !validation.celdas_que_se_actualizarian, celdas_que_requieren_reparacion: validation.celdas_que_se_actualizarian,
+      errores: validation.errores },
+    operaciones_activas: operations.length, destinatarios: recipientMatrix, configuracion_destinatarios_completa: recipientErrors === 0,
+    prioridad: { selector_ponderado_disponible: true, racha_maxima_antes_de_atender_ordinarios: NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_, intervalo_trigger_minutos: 5,
+      inmediatez_garantizada: false },
+    barrera: { flag_procedimientos: flag || 'AUSENTE_O_DUPLICADO', motor_activo: flag === 'SI',
+      circuito_prioritario_listo_en_codigo: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === true,
+      habilitado: notificacionV19SalidaDespachoHabilitado_(ctx), notificaciones_activas: notificationConfig.activas },
+    triggers: triggerStatus,
+    riesgos_entrega: ['MailApp no ofrece confirmación de recepción.', 'INCIERTA no se reenvía automáticamente; requiere revisión.',
+      'La validación física debe repararse antes de agregar eventos.', 'La selección prioritaria solo actúa dentro del lote de despacho.'],
+    componentes_pendientes: [...(recipientErrors ? ['Configurar una regla de audiencia IT verificable por operación y miembros activos con permiso IT.'] : []),
+      ...(validation.celdas_que_se_actualizarian ? ['Reparar la validación física de EventosNotificacion.evento_codigo.'] : []),
+      'Definir destinatarios reales mediante configuración autorizada.', 'Completar revisión operacional de prioridad y ventana de despacho.',
+      'Mantener el circuito deshabilitado hasta validar destinatarios, cola y triggers.'],
+    no_escribe: true, no_envia: true
+  };
+}
+
+function previsualizarDespachoSalidaEfectivaV19() {
+  authExigirAdminGlobal_();
+  const result = notificacionV19DiagnosticoDespachoSalida_(ctxCrearV18_());
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
 /** Diagnóstico visible, ADMIN global, estrictamente de solo lectura y sin datos personales. */
 function diagnosticarOutboxSalidaEfectivaV19() {
   authExigirAdminGlobal_();
@@ -508,6 +683,85 @@ function notificacionV19ResolverAudiencia_(ctx, audienciaId, operacionId) {
   return { destinatarios, diagnosticos };
 }
 
+/** Para salida efectiva solo admite una audiencia cuyos miembros acrediten identidad activa y permiso IT efectivo. */
+function notificacionV19ResolverAudienciaITSalida_(ctx, evento) {
+  const operationId = notificacionV19Texto_(evento.operacion_id);
+  const operationRows = ctxFilasPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', operationId);
+  if (operationRows.length !== 1 || operationRows[0].data.activa !== true) {
+    return { destinatarios: [], errores: ['operacion_inexistente_o_inactiva'], miembros_inactivos: 0 };
+  }
+  const allRules = ctxLeerTablaV18_(ctx, 'ReglasNotificacion');
+  const rulesForCode = allRules.filter(rule => String(rule.evento_codigo || '').trim().toUpperCase() === NOTIFICACION_V19_SALIDA_EVENTO_ &&
+    notificacionV19Activo_(rule.activo) && (!rule.operacion_id || rule.operacion_id === '*' || rule.operacion_id === operationId));
+  const invalidRules = [];
+  rulesForCode.forEach(rule => {
+    try { notificacionV19ValidarRegla_(ctx, rule); }
+    catch (_) { invalidRules.push('regla_aplicable_invalida'); }
+  });
+  if (invalidRules.length) return { destinatarios: [], errores: [...new Set(invalidRules)], miembros_inactivos: 0 };
+  const exact = rulesForCode.filter(rule => rule.operacion_id === operationId);
+  const global = rulesForCode.filter(rule => !rule.operacion_id || rule.operacion_id === '*');
+  const selected = exact.length ? exact : global;
+  if (!selected.length) return { destinatarios: [], errores: ['regla_destinatario_it_ausente'], miembros_inactivos: 0 };
+  if (selected.length !== 1) return { destinatarios: [], errores: ['reglas_destinatario_it_duplicadas_o_ambiguas'], miembros_inactivos: 0 };
+  const rule = selected[0];
+  if (rule.destinatario_tipo !== 'AUDIENCIA' || notificacionV19Texto_(rule.destinatario_ref) === '') {
+    return { destinatarios: [], errores: ['destinatario_debe_ser_una_audiencia_verificable'], miembros_inactivos: 0 };
+  }
+  const audience = notificacionV19PorId_(ctx, 'Audiencias', 'audiencia_id', rule.destinatario_ref);
+  if (!audience || !notificacionV19Activo_(audience.activo)) {
+    return { destinatarios: [], errores: ['audiencia_it_inexistente_o_inactiva'], miembros_inactivos: 0 };
+  }
+  const audienceMembers = ctxLeerTablaV18_(ctx, 'MiembrosAudiencia').filter(member => member.audiencia_id === audience.audiencia_id &&
+    (member.alcance_tipo === 'GLOBAL' || (member.alcance_tipo === 'OPERACION' && member.operacion_id === operationId)));
+  const activeMembers = audienceMembers.filter(member => notificacionV19Activo_(member.activo));
+  const inactiveMembers = audienceMembers.length - activeMembers.length;
+  if (!activeMembers.length) return { destinatarios: [], errores: ['audiencia_it_sin_miembros_activos'], miembros_inactivos: inactiveMembers };
+
+  const users = ctxLeerTablaV18_(ctx, 'Usuarios');
+  const permissions = ctxLeerTablaV18_(ctx, 'Permisos');
+  const emails = new Set();
+  const result = [];
+  const errors = [];
+  for (const member of activeMembers) {
+    const email = notificacionV19Email_(member.email);
+    if (!email) { errors.push('miembro_it_con_email_invalido'); continue; }
+    if (emails.has(email)) { errors.push('miembro_it_duplicado'); continue; }
+    emails.add(email);
+    const matchingUsers = users.filter(user => notificacionV19Email_(user.email) === email);
+    if (matchingUsers.length !== 1) { errors.push(matchingUsers.length ? 'identidad_usuario_ambigua' : 'miembro_sin_usuario_habilitado'); continue; }
+    const user = matchingUsers[0];
+    if (user.activo !== true || !String(user.usuario_id || '').trim()) { errors.push('miembro_sin_usuario_habilitado'); continue; }
+    const sameId = users.filter(candidate => String(candidate.usuario_id || '').trim() === String(user.usuario_id).trim());
+    if (sameId.length !== 1) { errors.push('identidad_usuario_ambigua'); continue; }
+    const userPermissions = permissions.filter(permission => notificacionV19Email_(permission.email) === email)
+      .map(permission => ({ rol: permission.rol, operacion_id: permission.operacion_id }));
+    const profile = { permisos: userPermissions };
+    const effective = userPermissions.filter(permission => permission.rol === 'IT' &&
+      (permission.operacion_id === '*' || permission.operacion_id === operationId));
+    if (!effective.length || !authTienePermisoContextoV18_(profile, 'IT', operationId, ctx)) { errors.push('miembro_sin_permiso_it_en_operacion'); continue; }
+    const permissionKeys = effective.map(permission => String(permission.operacion_id || '')).sort();
+    if (new Set(permissionKeys).size !== permissionKeys.length) { errors.push('permisos_it_duplicados'); continue; }
+    result.push({ email, fuente_tipo: 'AUDIENCIA_IT_AUTORIZADA', fuente_ref: audience.audiencia_id, alcance: rule.operacion_id || 'GLOBAL' });
+  }
+  if (errors.length) return { destinatarios: [], errores: [...new Set(errors)], miembros_inactivos: inactiveMembers };
+  return { destinatarios: result, errores: [], miembros_inactivos: inactiveMembers,
+    regla_alcance: rule.operacion_id || 'GLOBAL', audiencia_id: audience.audiencia_id };
+}
+
+function notificacionV19ResolverDestinatariosSalida_(ctx, evento) {
+  const resolution = notificacionV19ResolverAudienciaITSalida_(ctx, evento);
+  return { destinatarios: resolution.destinatarios, diagnosticos: resolution.errores.map(tipo => ({ tipo })),
+    miembros_inactivos: resolution.miembros_inactivos || 0, regla_alcance: resolution.regla_alcance || '' };
+}
+
+function notificacionV19EntregaSalidaDestinatarioAutorizado_(ctx, evento, entrega) {
+  const resolved = notificacionV19ResolverDestinatariosSalida_(ctx, evento);
+  if (resolved.diagnosticos.length || !resolved.destinatarios.length) return false;
+  const email = notificacionV19Email_(entrega && entrega.destinatario);
+  return !!email && resolved.destinatarios.some(recipient => recipient.email === email);
+}
+
 function notificacionV19ResolverResponsable_(ctx, tipo, evento) {
   const mov = evento.movimiento_id ? notificacionV19PorId_(ctx, 'Movimientos', 'movimiento_id', evento.movimiento_id) : null;
   const tarea = evento.tarea_id ? notificacionV19PorId_(ctx, 'Tareas', 'tarea_id', evento.tarea_id) : null;
@@ -528,6 +782,9 @@ function notificacionV19ResolverResponsable_(ctx, tipo, evento) {
 }
 
 function notificacionV19ResolverDestinatarios_(ctx, evento) {
+  if (evento && evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_) {
+    return notificacionV19ResolverDestinatariosSalida_(ctx, evento);
+  }
   const resReglas = notificacionV19ResolverReglas_(ctx, evento);
   const diagnosticos = resReglas.diagnosticos.slice();
   const porEmail = new Map();
@@ -682,8 +939,7 @@ function notificacionV19MaterializarEvento_(ctx, eventoEntrada, opciones) {
   if (!evento || !evento.evento_id) return { ok: false, error: 'evento_inexistente', entregas: 0 };
   ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
   evento = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', evento.evento_id) || evento;
-  if (evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ &&
-      (typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === 'undefined' || SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== true)) {
+  if (evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ && !notificacionV19SalidaDespachoHabilitado_(ctx)) {
     return { ok: false, bloqueado: true, error: 'despacho_prioritario_IT_pendiente', entregas: 0 };
   }
   if (evento.estado === 'PROCESADO') return { ok: true, ya_materializado: true, entregas: ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === evento.evento_id).length };
@@ -725,6 +981,10 @@ function notificacionV19MaterializarEvento_(ctx, eventoEntrada, opciones) {
       return { ok: false, error: 'configuracion_invalida', entregas: 0, diagnosticos: config.problemas };
     }
     const destinatarios = notificacionV19ResolverDestinatarios_(ctx, actual);
+    if (actual.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ &&
+        (!destinatarios.destinatarios.length || destinatarios.diagnosticos.length)) {
+      throw new Error('destinatarios_IT_no_configurados_o_no_autorizados: ' + [...new Set(destinatarios.diagnosticos.map(d => d.tipo))].join(','));
+    }
     const filas = [];
     if (config.modo === 'PRUEBA') {
       if (destinatarios.destinatarios.length) {
@@ -747,6 +1007,39 @@ function notificacionV19MaterializarEvento_(ctx, eventoEntrada, opciones) {
     if (actual) notificacionV19ActualizarFila_(ctx, 'EventosNotificacion', 'evento_id', evento.evento_id, { estado: 'ERROR', ultimo_error: notificacionV19SanitizarError_(error) });
     return { ok: false, error: notificacionV19SanitizarError_(error), entregas: 0 };
   } finally { bloqueo.releaseLock(); }
+}
+
+function notificacionV19SalidaDespachoHabilitado_(ctx) {
+  if (typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === 'undefined' || SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== true) return false;
+  const flags = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => row.clave === 'PROCEDIMIENTOS_V19_ACTIVO');
+  return flags.length === 1 && String(flags[0].valor || '').trim().toUpperCase() === 'SI';
+}
+
+function notificacionV19FechaCola_(value) {
+  const date = value instanceof Date ? value : new Date(value || 0);
+  return Number.isNaN(date.getTime()) ? Number.MAX_SAFE_INTEGER : date.getTime();
+}
+
+/** FIFO estable por clase; un evento de salida antecede a la cola normal, con servicio ordinario cada cuatro turnos. */
+function notificacionV19OrdenarEventosCola_(events, limit) {
+  const stable = (a, b) => notificacionV19FechaCola_(a.creado_en) - notificacionV19FechaCola_(b.creado_en) ||
+    String(a.evento_id || '').localeCompare(String(b.evento_id || ''));
+  const urgent = events.filter(event => event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_).sort(stable);
+  // Mantiene el orden de llegada que ya usa el despachador para la cola ordinaria.
+  const ordinary = events.filter(event => event.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_);
+  const ordered = [];
+  let urgentStreak = 0;
+  const maximum = Math.max(0, Number(limit) || 0);
+  while (ordered.length < maximum && (urgent.length || ordinary.length)) {
+    if (urgent.length && (urgentStreak < NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_ || !ordinary.length)) {
+      ordered.push(urgent.shift());
+      urgentStreak++;
+    } else {
+      ordered.push(ordinary.shift());
+      urgentStreak = 0;
+    }
+  }
+  return ordered;
 }
 
 function notificacionV19RevalidarAlertaEvento_(ctx, evento) {
@@ -790,7 +1083,9 @@ function notificacionV19ConstruirEmail_(ctx, evento, entrega) {
   const operacion = evento.operacion_id ? notificacionV19PorId_(ctx, 'Operaciones', 'operacion_id', evento.operacion_id) : null;
   const nombre = notificacionV19Texto_(persona && persona.nombre_completo) || 'Persona';
   const nombreOperacion = notificacionV19Texto_(operacion && operacion.nombre) || evento.operacion_id || 'Operación';
-  const fecha = notificacionV19FechaTexto_(movimiento && movimiento.fecha_efectiva);
+  const datosSalida = evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ ? notificacionV19DatosEvento_(evento) : {};
+  const fecha = notificacionV19FechaTexto_(evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_
+    ? datosSalida.fecha_salida_real : movimiento && movimiento.fecha_efectiva);
   const codigo = notificacionV19Texto_(movimiento && movimiento.codigo);
   const tipo = notificacionV19Texto_(movimiento && movimiento.tipo);
   const descripcion = {
@@ -802,7 +1097,8 @@ function notificacionV19ConstruirEmail_(ctx, evento, entrega) {
     MOVIMIENTO_BLOQUEADO_CRITICO: 'Atención · Movimiento bloqueado',
     ALTA_PROXIMA_ACCESOS_PENDIENTES: 'Alta próxima · accesos pendientes',
     BAJA_PROXIMA_ACCESOS_ACTIVOS: 'Baja próxima · accesos activos',
-    TAREA_OBLIGATORIA_VENCIDA: 'Tarea obligatoria vencida'
+    TAREA_OBLIGATORIA_VENCIDA: 'Tarea obligatoria vencida',
+    SALIDA_EFECTIVA_CONFIRMADA: 'Salida efectiva confirmada · atención prioritaria de IT'
   }[evento.evento_codigo] || 'Actualización de movimiento';
   let subjectFecha = fecha;
   if (evento.evento_codigo === 'FECHA_EFECTIVA_CAMBIADA') {
@@ -816,7 +1112,12 @@ function notificacionV19ConstruirEmail_(ctx, evento, entrega) {
   if (tipo) lineas.push('Tipo: ' + (tipo === 'ONBOARDING' ? 'Alta' : tipo === 'OFFBOARDING' ? 'Baja' : tipo));
   if (movimiento && movimiento.puesto_id) lineas.push('Puesto: ' + movimiento.puesto_id);
   if (movimiento && movimiento.departamento_id) lineas.push('Departamento: ' + movimiento.departamento_id);
-  if (fecha) lineas.push('Fecha efectiva: ' + fecha);
+  if (fecha) lineas.push(evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_
+    ? 'Fecha real de salida confirmada: ' + fecha : 'Fecha efectiva: ' + fecha);
+  if (evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_) {
+    lineas.push('La salida fue confirmada explícitamente. Revise y registre las medidas técnicas de seguridad aplicables.');
+    lineas.push('Este aviso no confirma que los accesos hayan sido bloqueados ni que la ejecución técnica esté completa.');
+  }
   if (evento.evento_codigo === 'INGRESO_CONFIRMADO') {
     const d = notificacionV19DatosEvento_(evento);
     lineas.push('Fecha programada: ' + notificacionV19FechaTexto_(d.fecha_programada));
@@ -910,11 +1211,14 @@ function procesarNotificacionesPendientesV19_(opciones) {
   const limite = Math.max(1, Math.min(NOTIFICACION_V19_MAX_LOTE, isFinite(limiteSolicitado) ? Math.floor(limiteSolicitado) : NOTIFICACION_V19_MAX_LOTE));
   const permitirPruebas = opts.permitir_pruebas !== false && config.modo === 'PRUEBA';
   const recuperar = notificacionV19ResolverEnviosAntiguos_(ctx, new Date());
-  let enviados = 0, errores = 0, descartadas = 0;
+  let enviados = 0, errores = 0, descartadas = 0, salidasPrioritarias = 0;
+  let rachaPrioritaria = 0;
   const enviar = typeof opts.enviarEmail === 'function' ? opts.enviarEmail : notificacionV19EnviarEmail_;
   for (let i = 0; i < limite; i++) {
-    const reserva = notificacionV19ReservarEntrega_(ctx, new Date(), config.modo, permitirPruebas);
+    const reserva = notificacionV19ReservarEntrega_(ctx, new Date(), config.modo, permitirPruebas, rachaPrioritaria);
     if (!reserva) break;
+    if (reserva.prioridad_salida_efectiva) { rachaPrioritaria++; salidasPrioritarias++; }
+    else rachaPrioritaria = 0;
     let contenido;
     try {
       const evento = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', reserva.evento_id);
@@ -961,10 +1265,11 @@ function procesarNotificacionesPendientesV19_(opciones) {
       // Conserva ENVIANDO para recuperación segura como INCIERTA.
     }
   }
-  return { disabled: false, limite, enviados, errores, descartadas, enviando_antiguas_resueltas: recuperar.resueltos || 0 };
+  return { disabled: false, limite, enviados, errores, descartadas, salidas_prioritarias: salidasPrioritarias,
+    enviando_antiguas_resueltas: recuperar.resueltos || 0 };
 }
 
-function notificacionV19ReservarEntrega_(ctx, ahora, modo, permitirPruebas) {
+function notificacionV19ReservarEntrega_(ctx, ahora, modo, permitirPruebas, rachaPrioritaria) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return null;
   try {
@@ -972,19 +1277,26 @@ function notificacionV19ReservarEntrega_(ctx, ahora, modo, permitirPruebas) {
     const filas = ctxLeerTablaV18_(ctx, 'Notificaciones');
     const eventos = new Map(ctxLeerTablaV18_(ctx, 'EventosNotificacion').map(e => [e.evento_id, e]));
     const config = notificacionV19Config_(ctx);
-    const elegible = filas.find(n => {
+    const elegibles = filas.filter(n => {
       if (n.modo !== modo || !['PENDIENTE', 'ERROR'].includes(n.estado) || Number(n.intentos || 0) >= NOTIFICACION_V19_MAX_INTENTOS) return false;
       const e = eventos.get(n.evento_id);
       if (!e || e.estado !== 'PROCESADO') return false;
-      if (e.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ &&
-          (typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === 'undefined' || SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== true)) return false;
+      if (e.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_) {
+        if (!notificacionV19SalidaDespachoHabilitado_(ctx)) return false;
+        if (!notificacionV19EntregaSalidaDestinatarioAutorizado_(ctx, e, n)) return false;
+      }
       const origenOk = e && (['NEGOCIO', 'ALERTA'].includes(e.origen) || (permitirPruebas === true && e.origen === 'PRUEBA' && modo === 'PRUEBA'));
       return origenOk && notificacionV19EventoDentroCorte_(e, config.desde);
     });
+    const urgent = elegibles.filter(row => eventos.get(row.evento_id).evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
+    const ordinary = elegibles.filter(row => eventos.get(row.evento_id).evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_);
+    const urgentAllowed = Number(rachaPrioritaria || 0) < NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_;
+    const elegible = urgent.length && (urgentAllowed || !ordinary.length) ? urgent[0] : ordinary[0] || urgent[0];
     if (!elegible) return null;
+    const priority = eventos.get(elegible.evento_id).evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_;
     const cambios = { estado: 'ENVIANDO', intentos: Number(elegible.intentos || 0) + 1, procesando_at: ahora, error: '' };
     notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', elegible.notificacion_id, cambios);
-    return { ...elegible, ...cambios };
+    return { ...elegible, ...cambios, prioridad_salida_efectiva: priority };
   } finally { lock.releaseLock(); }
 }
 
@@ -1080,9 +1392,10 @@ function procesarCicloNotificacionesV19(opciones) {
   if (!config.activas) return { disabled: true, eventos: 0, entregas: 0 };
   if (config.problemas.length) return { disabled: false, configuracion_invalida: true, problemas: config.problemas, eventos: 0, entregas: 0 };
   if (!notificacionV19FechaDesde_(config.desde)) return { disabled: false, configuracion_invalida: true, problemas: ['NOTIFICACIONES_V19_DESDE debe contener fecha/hora de corte.'], eventos: 0, entregas: 0 };
-  const pendientes = ctxLeerTablaV18_(ctx, 'EventosNotificacion')
+  const pendientesCandidatos = ctxLeerTablaV18_(ctx, 'EventosNotificacion')
     .filter(e => e.estado === 'PENDIENTE' && ['NEGOCIO', 'ALERTA'].includes(e.origen) && notificacionV19EventoDentroCorte_(e, config.desde))
-    .slice(0, NOTIFICACION_V19_MAX_LOTE);
+    .filter(e => e.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_ || notificacionV19SalidaDespachoHabilitado_(ctx));
+  const pendientes = notificacionV19OrdenarEventosCola_(pendientesCandidatos, NOTIFICACION_V19_MAX_LOTE);
   const resumen = { disabled: false, eventos_seleccionados: pendientes.length, materializados: 0, descartados: 0, errores: 0, sin_destinatarios: 0, entregas: null, problemas: [] };
   pendientes.forEach(e => {
     try {
@@ -1111,9 +1424,10 @@ function materializarEventosPendientesManualV19(opciones) {
   if (!config.emailPrueba || !notificacionV19Email_(config.emailPrueba)) throw new Error('Configure NOTIFICACIONES_V19_EMAIL_PRUEBA con un email válido.');
   const corte = notificacionV19FechaDesde_(config.desde);
   if (!corte) throw new Error('Configure NOTIFICACIONES_V19_DESDE antes de materializar.');
-  const pendientes = ctxLeerTablaV18_(ctx, 'EventosNotificacion')
+  const pendientesCandidatos = ctxLeerTablaV18_(ctx, 'EventosNotificacion')
     .filter(e => e.estado === 'PENDIENTE' && ['NEGOCIO', 'ALERTA'].includes(e.origen) && notificacionV19EventoDentroCorte_(e, config.desde))
-    .slice(0, NOTIFICACION_V19_MAX_LOTE);
+    .filter(e => e.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_ || notificacionV19SalidaDespachoHabilitado_(ctx));
+  const pendientes = notificacionV19OrdenarEventosCola_(pendientesCandidatos, NOTIFICACION_V19_MAX_LOTE);
   const resultado = { modo: 'PRUEBA', eventos_seleccionados: pendientes.length, materializados: 0, descartados: 0, errores: 0, entregas_creadas: 0, worker_ejecutado: false };
   pendientes.forEach(e => {
     try {

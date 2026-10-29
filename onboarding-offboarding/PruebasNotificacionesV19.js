@@ -74,6 +74,9 @@ function pruebaNotificacionesV19Pura() {
   afirmar(diag.configuracion.activas === false && diag.configuracion.modo === 'PRUEBA' && diag.reglas.invalidas >= 1 && diag.miembros.invalidos === 1, 'diagnóstico');
   pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid);
   pruebaOutboxSalidaEfectivaV19_(afirmar, invalid);
+  pruebaDestinatariosITSalidaV19_(afirmar);
+  pruebaColaPrioritariaSalidaV19_(afirmar);
+  pruebaValidacionEventoSalidaV19_(afirmar, invalid);
   pruebaFilasLogicasNotificacionesV19_(afirmar);
   pruebaVerificacionInstalacionV19_(afirmar);
   pruebaInstaladorNotificacionesV19_(afirmar);
@@ -225,6 +228,165 @@ function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
     return { ok: true, escenarios: 12, eventos_creados_en_fixtures: true, envios: 0 };
   } finally {
     if (typeof MailApp !== 'undefined' && originalMail) MailApp.sendEmail = originalMail;
+  }
+}
+
+function pruebaDestinatariosITSalidaV19_(afirmar) {
+  const make = options => {
+    const o = options || {};
+    const rows = {
+      Operaciones: ['SV-SS', 'SV-SA', 'MX-01'].map(operacion_id => ({ operacion_id, activa: true })),
+      Usuarios: o.users || [{ email: 'it@example.test', nombre: 'Test', activo: true, usuario_id: 'U-IT' }],
+      Permisos: o.permissions || [
+        { email: 'it@example.test', rol: 'IT', operacion_id: 'SV-SS' },
+        { email: 'it@example.test', rol: 'IT', operacion_id: 'SV-SA' }
+      ],
+      Audiencias: [{ audiencia_id: 'A-IT', codigo: 'IT_CENTRAL', nombre: 'IT central', activo: true },
+        { audiencia_id: 'A-IT-OVERRIDE', codigo: 'IT_SVSS', nombre: 'IT SVSS', activo: true }],
+      MiembrosAudiencia: o.members || [{ miembro_id: 'MI-IT', audiencia_id: 'A-IT', email: 'it@example.test', alcance_tipo: 'GLOBAL', activo: true }],
+      ReglasNotificacion: o.rules || [{ regla_id: 'R-IT', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'A-IT', operacion_id: '', canal: 'EMAIL', activo: true }]
+    };
+    const schemas = Object.fromEntries(Object.keys(rows).map(name => [name, DB[name]]));
+    const sheets = Object.fromEntries(Object.entries(rows).map(([name, records]) => [name,
+      ctxPruebaHojaDBV18_([DB[name], ...records.map(record => DB[name].map(column => record[column] == null ? '' : record[column]))])]));
+    return ctxCrearV18_({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+  };
+  const eventFor = operacion_id => ({ evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, movimiento_id: 'M-DISPATCH', operacion_id });
+  let resolved = notificacionV19ResolverAudienciaITSalida_(make(), eventFor('SV-SS'));
+  afirmar(resolved.errores.length === 0 && resolved.destinatarios.length === 1 && resolved.destinatarios[0].email === 'it@example.test',
+    'resuelve audiencia a usuario activo con ID estable y permiso IT para la operación');
+  resolved = notificacionV19ResolverAudienciaITSalida_(make(), eventFor('SV-SA'));
+  afirmar(resolved.destinatarios.length === 1, 'una identidad IT central puede cubrir varias operaciones autorizadas');
+  resolved = notificacionV19ResolverAudienciaITSalida_(make(), eventFor('MX-01'));
+  afirmar(resolved.errores.includes('miembro_sin_permiso_it_en_operacion') && resolved.destinatarios.length === 0,
+    'no extiende una autorización IT local a operaciones sin alcance');
+  resolved = notificacionV19ResolverAudienciaITSalida_(make({ users: [{ email: 'it@example.test', activo: false, usuario_id: 'U-IT' }] }), eventFor('SV-SS'));
+  afirmar(resolved.errores.includes('miembro_sin_usuario_habilitado'), 'bloquea usuario inactivo');
+  resolved = notificacionV19ResolverAudienciaITSalida_(make({ users: [] }), eventFor('SV-SS'));
+  afirmar(resolved.errores.includes('miembro_sin_usuario_habilitado'), 'bloquea destinatario sin identidad registrada');
+  resolved = notificacionV19ResolverAudienciaITSalida_(make({ members: [
+    { miembro_id: 'MI-IT-1', audiencia_id: 'A-IT', email: 'it@example.test', alcance_tipo: 'GLOBAL', activo: true },
+    { miembro_id: 'MI-IT-2', audiencia_id: 'A-IT', email: 'IT@example.test', alcance_tipo: 'OPERACION', operacion_id: 'SV-SS', activo: true }
+  ] }), eventFor('SV-SS'));
+  afirmar(resolved.errores.includes('miembro_it_duplicado'), 'bloquea destinatarios duplicados en audiencia');
+  resolved = notificacionV19ResolverAudienciaITSalida_(make({ rules: [] }), eventFor('SV-SS'));
+  afirmar(resolved.errores.includes('regla_destinatario_it_ausente'), 'sin regla de audiencia no se aplica fallback');
+  resolved = notificacionV19ResolverAudienciaITSalida_(make({ rules: [
+    { regla_id: 'R-1', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'A-IT', operacion_id: 'SV-SS', canal: 'EMAIL', activo: true },
+    { regla_id: 'R-2', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'A-IT', operacion_id: 'SV-SS', canal: 'EMAIL', activo: true }
+  ] }), eventFor('SV-SS'));
+  afirmar(resolved.errores.includes('reglas_destinatario_it_duplicadas_o_ambiguas'), 'reglas operativas duplicadas bloquean el destino');
+  resolved = notificacionV19ResolverAudienciaITSalida_(make({ rules: [
+    { regla_id: 'R-BAD', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, destinatario_tipo: 'RESPONSABLE_MOVIMIENTO', destinatario_ref: '', operacion_id: 'SV-SS', canal: 'EMAIL', activo: true }
+  ] }), eventFor('SV-SS'));
+  afirmar(resolved.errores.includes('destinatario_debe_ser_una_audiencia_verificable'), 'no permite rutas legacy que omitan la verificación IT nominativa');
+  resolved = notificacionV19ResolverAudienciaITSalida_(make({ members: [
+    { miembro_id: 'MI-IT-OVERRIDE', audiencia_id: 'A-IT-OVERRIDE', email: 'it@example.test', alcance_tipo: 'OPERACION', operacion_id: 'SV-SS', activo: true }
+  ], rules: [
+    { regla_id: 'R-GLOBAL', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'A-IT', operacion_id: '', canal: 'EMAIL', activo: true },
+    { regla_id: 'R-LOCAL', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'A-IT-OVERRIDE', operacion_id: 'SV-SS', canal: 'EMAIL', activo: true }
+  ] }), eventFor('SV-SS'));
+  afirmar(resolved.audiencia_id === 'A-IT-OVERRIDE', 'la regla de operación prevalece sobre la regla general para destinatarios');
+  const configured = make();
+  afirmar(notificacionV19EntregaSalidaDestinatarioAutorizado_(configured, eventFor('SV-SS'), { destinatario: 'it@example.test' }),
+    'la entrega prioritaria solo admite el destinatario IT configurado y verificado');
+  afirmar(!notificacionV19EntregaSalidaDestinatarioAutorizado_(configured, eventFor('SV-SS'), { destinatario: 'stale@example.test' }),
+    'una entrega pendiente con snapshot de destinatario obsoleto no se reserva');
+  const invalidAudience = make({ users: [] });
+  afirmar(!notificacionV19EntregaSalidaDestinatarioAutorizado_(invalidAudience, eventFor('SV-SS'), { destinatario: 'it@example.test' }),
+    'una entrega prioritaria queda bloqueada si la configuración IT actual es inválida');
+}
+
+function pruebaColaPrioritariaSalidaV19_(afirmar) {
+  const events = [
+    { evento_id: 'N-OLD', evento_codigo: 'ALTA_CREADA', creado_en: new Date('2022-01-01T00:00:00Z') },
+    { evento_id: 'P1', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, creado_en: new Date('2026-01-01T00:00:00Z') },
+    { evento_id: 'N2', evento_codigo: 'BAJA_CREADA', creado_en: new Date('2021-01-01T00:00:00Z') },
+    { evento_id: 'P2', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, creado_en: new Date('2026-01-02T00:00:00Z') },
+    { evento_id: 'P3', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, creado_en: new Date('2026-01-03T00:00:00Z') },
+    { evento_id: 'P4', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, creado_en: new Date('2026-01-04T00:00:00Z') }
+  ];
+  const ordered = notificacionV19OrdenarEventosCola_(events, 6).map(event => event.evento_id);
+  afirmar(JSON.stringify(ordered) === JSON.stringify(['P1', 'P2', 'P3', 'N-OLD', 'P4', 'N2']),
+    'prioriza salida de forma determinista y atiende FIFO ordinario tras un máximo de tres eventos prioritarios');
+  afirmar(!notificacionV19SalidaDespachoHabilitado_(ctxCrearV18_({ esquemas: { Configuracion: DB.Configuracion }, spreadsheetFactory: () => ({ getSheetByName: () => ctxPruebaHojaDBV18_([DB.Configuracion, ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', '']]) }) })),
+    'la cola mantiene bloqueado el nuevo evento con flag NO y barrera de código cerrada');
+}
+
+function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {
+  const contextFactory = ctxCrearV18_;
+  const oldList = NOTIFICACION_V19_EVENTOS.filter(code => code !== NOTIFICACION_V19_SALIDA_EVENTO_);
+  const makeRule = (values, showDropdown) => ({
+    getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [values],
+    getShowDropdown: () => showDropdown !== false, getAllowInvalid: () => false, getHelpText: () => ''
+  });
+  const cells = { EventosNotificacion: [DB.EventosNotificacion], Configuracion: [DB.Configuracion,
+    ['VERSION_DB', '1.7.0', ''], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', ''], ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''],
+    ['NOTIFICACIONES_V19_MODO', 'PRODUCCION', ''], ['NOTIFICACIONES_V19_DESDE', '2020-01-01T00:00:00Z', '']],
+    Operaciones: [DB.Operaciones, ['SV-SS', 'SV', 'SS', 'UTC', true]],
+    Usuarios: [DB.Usuarios, ['it@example.test', 'IT', true, 'U-IT']],
+    Permisos: [DB.Permisos, ['it@example.test', 'IT', 'SV-SS']],
+    Audiencias: [DB.Audiencias, ['A-IT', 'IT_CENTRAL', 'IT central', '', true, '', '']],
+    MiembrosAudiencia: [DB.MiembrosAudiencia, ['MI-IT', 'A-IT', 'IT', 'it@example.test', 'GLOBAL', '', true, '', '']],
+    ReglasNotificacion: [DB.ReglasNotificacion, ['R-IT', NOTIFICACION_V19_SALIDA_EVENTO_, 'AUDIENCIA', 'A-IT', 'SV-SS', 'EMAIL', true, '', '', '']] };
+  let validations = Array.from({ length: 11 }, () => [makeRule(oldList, true)]);
+  let writes = 0;
+  const validationSheet = {
+    getMaxRows: () => 12, getMaxColumns: () => DB.EventosNotificacion.length,
+    getLastRow: () => 1,
+    getRange(row, column, height, width) {
+      return {
+        getValues: () => Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => (cells.EventosNotificacion[row - 1 + r] || [])[column - 1 + c] || '')),
+        getFormulas: () => Array.from({ length: height }, () => Array.from({ length: width }, () => '')),
+        getDataValidation: () => validations[row - 2]?.[0] || null,
+        getDataValidations: () => validations.slice(row - 2, row - 2 + height).map(line => line.map(rule => rule)),
+        setDataValidations(value) { writes++; validations = value.map(line => line.slice()); }
+      };
+    }
+  };
+  const configSheet = ctxPruebaHojaDBV18_(cells.Configuracion);
+  const schema = Object.fromEntries(Object.keys(cells).map(name => [name, DB[name]]));
+  const fixtureSheets = Object.fromEntries(Object.keys(cells).filter(name => !['EventosNotificacion', 'Configuracion'].includes(name))
+    .map(name => [name, ctxPruebaHojaDBV18_(cells[name])]));
+  const makeCtx = () => contextFactory({ esquemas: schema, spreadsheetFactory: () => ({ getSheetByName: name =>
+    name === 'EventosNotificacion' ? validationSheet : name === 'Configuracion' ? configSheet : fixtureSheets[name] || null }) });
+  const original = { auth: authExigirAdminGlobal_, ctx: ctxCrearV18_, lock: LockService.getScriptLock, builder: SpreadsheetApp.newDataValidation };
+  const builderFactory = () => {
+    let values = [], show = true, help = '';
+    const builder = { requireValueInList(list, dropdown) { values = list.slice(); show = dropdown; return this; }, setAllowInvalid() { return this; },
+      setHelpText(text) { help = text; return this; }, build() { return makeRule(values, show, help); } };
+    return builder;
+  };
+  try {
+    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test' });
+    ctxCrearV18_ = makeCtx;
+    LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock() {} });
+    SpreadsheetApp.newDataValidation = builderFactory;
+    const before = notificacionV19PrevisualizarValidacionEventoSalida_(makeCtx());
+    afirmar(before.solo_lectura && before.apta_para_reparar && before.celdas_que_se_actualizarian === 11 && writes === 0,
+      'previsualización detecta validación pendiente sin escribir contenidos, formatos ni reglas');
+    const loggedPreview = previsualizarValidacionSalidaEfectivaV19();
+    afirmar(loggedPreview.solo_lectura && writes === 0, 'función pública ADMIN imprime la previsualización sin modificar la hoja');
+    const dispatchPreview = previsualizarDespachoSalidaEfectivaV19();
+    afirmar(dispatchPreview.solo_lectura && dispatchPreview.no_escribe && dispatchPreview.no_envia &&
+      dispatchPreview.destinatarios[0].destinatarios_autorizados === 1 && writes === 0,
+      'diagnóstico de despacho verifica destinatario autorizado sin escribir ni enviar');
+    const repaired = repararValidacionSalidaEfectivaV19();
+    afirmar(repaired.ok && writes === 1 && validations.every(row => row[0].getCriteriaValues()[0].includes(NOTIFICACION_V19_SALIDA_EVENTO_)),
+      'reparador actualiza solo validaciones físicas para el código nuevo');
+    const again = repararValidacionSalidaEfectivaV19();
+    afirmar(again.estado === 'YA_APLICADA' && writes === 1, 'reparación física idempotente');
+    validations[2] = [makeRule([...oldList, 'CODIGO_AJENO'], true)];
+    const incompatible = notificacionV19PrevisualizarValidacionEventoSalida_(makeCtx());
+    afirmar(incompatible.errores.some(error => /no catalogados/.test(error)) && !incompatible.apta_para_reparar,
+      'previsualización bloquea códigos físicos adicionales no catalogados');
+    const denied = authExigirAdminGlobal_;
+    authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
+    invalid(() => previsualizarValidacionSalidaEfectivaV19());
+    authExigirAdminGlobal_ = denied;
+  } finally {
+    authExigirAdminGlobal_ = original.auth; ctxCrearV18_ = original.ctx; LockService.getScriptLock = original.lock;
+    SpreadsheetApp.newDataValidation = original.builder;
   }
 }
 
@@ -784,6 +946,11 @@ function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
   afirmar(arrivalNotice.subject.includes('Incorporación confirmada') && arrivalNotice.textBody.includes('Fecha real: 13 oct') && arrivalNotice.textBody.includes('12 tareas obligatorias') && arrivalNotice.textBody.includes('3 de 5') && arrivalNotice.textBody.includes('Equipo: asignado') && arrivalNotice.textBody.includes('onboarding continuará abierto'), 'template de ingreso confirmado incluye preparación pendiente sin datos sensibles');
   const cancelNotice = notificacionV19ConstruirEmail_(ctx, { ...templateEvent, evento_codigo: 'CANCELACION_INICIADA', datos_json: JSON.stringify({ motivo_codigo: 'DECISION_EMPRESA', accesos_pendientes_count: 1, activos_pendientes_count: 2 }) }, null);
   afirmar(cancelNotice.textBody.includes('Accesos por resolver: 1') && cancelNotice.textBody.includes('Activos por resolver: 2'), 'template cancelación informa seguimiento sin datos sensibles');
+  const exitNotice = notificacionV19ConstruirEmail_(ctx, { ...templateEvent, evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_,
+    datos_json: JSON.stringify({ fecha_salida_real: '2026-10-30', confirmado_at: '2026-10-30T16:00:00Z' }) }, null);
+  afirmar(exitNotice.subject.includes('prioritaria de IT') && exitNotice.textBody.includes('Fecha real de salida confirmada: 30 oct') &&
+    exitNotice.textBody.includes('no confirma que los accesos hayan sido bloqueados') && !exitNotice.textBody.includes('Fecha efectiva: 14 oct'),
+    'aviso de salida usa fecha confirmada y distingue el aviso del trabajo técnico');
   ['INGRESO_NO_REALIZADO', 'CANCELACION_INICIADA', 'INGRESO_CONFIRMADO', 'ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'MOVIMIENTO_BLOQUEADO_CRITICO', 'ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS', 'TAREA_OBLIGATORIA_VENCIDA'].forEach(code => {
     const built = notificacionV19ConstruirEmail_(ctx, { ...templateEvent, evento_codigo: code }, null);
     afirmar(!!built.subject && !!built.textBody && !/password|contraseña|credencial|observaciones/i.test(built.textBody), 'template seguro ' + code);
