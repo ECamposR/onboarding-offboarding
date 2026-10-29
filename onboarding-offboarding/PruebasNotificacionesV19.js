@@ -75,6 +75,7 @@ function pruebaNotificacionesV19Pura() {
   pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid);
   pruebaOutboxSalidaEfectivaV19_(afirmar, invalid);
   pruebaDestinatariosITSalidaV19_(afirmar);
+  pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid);
   pruebaColaPrioritariaSalidaV19_(afirmar);
   pruebaValidacionEventoSalidaV19_(afirmar, invalid);
   pruebaFilasLogicasNotificacionesV19_(afirmar);
@@ -255,6 +256,8 @@ function pruebaDestinatariosITSalidaV19_(afirmar) {
   let resolved = notificacionV19ResolverAudienciaITSalida_(make(), eventFor('SV-SS'));
   afirmar(resolved.errores.length === 0 && resolved.destinatarios.length === 1 && resolved.destinatarios[0].email === 'it@example.test',
     'resuelve audiencia a usuario activo con ID estable y permiso IT para la operación');
+  afirmar(resolved.destinatarios[0].alcance === 'GLOBAL' && resolved.regla_alcance === 'GLOBAL',
+    'la extracción del resolvedor conserva el alcance de regla observado por el despachador');
   resolved = notificacionV19ResolverAudienciaITSalida_(make(), eventFor('SV-SA'));
   afirmar(resolved.destinatarios.length === 1, 'una identidad IT central puede cubrir varias operaciones autorizadas');
   resolved = notificacionV19ResolverAudienciaITSalida_(make(), eventFor('MX-01'));
@@ -313,6 +316,70 @@ function pruebaColaPrioritariaSalidaV19_(afirmar) {
     'la cola mantiene bloqueado el nuevo evento con flag NO y barrera de código cerrada');
 }
 
+function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
+  const contextFactory = ctxCrearV18_;
+  const oldAuth = authExigirAdminGlobal_, oldContext = ctxCrearV18_, oldWrite = ctxEscribirRangoV18_;
+  const targets = NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_;
+  const tables = {
+    Operaciones: [DB.Operaciones, ...targets.map(id => [id, 'XX', id, 'UTC', true, ''])],
+    Audiencias: [DB.Audiencias, ['A-IT-CENTRAL', 'IT_CENTRAL', 'IT central', '', true, '', '']],
+    MiembrosAudiencia: [DB.MiembrosAudiencia, ['MI-IT', 'A-IT-CENTRAL', 'IT', 'it@example.test', 'GLOBAL', '', true, '', '']],
+    Usuarios: [DB.Usuarios, ['it@example.test', 'IT central', true, 'U-IT-CENTRAL']],
+    Permisos: [DB.Permisos, ...targets.map(id => ['it@example.test', 'IT', id])],
+    ReglasNotificacion: [DB.ReglasNotificacion],
+    Configuracion: [DB.Configuracion, ['VERSION_DB', '1.7.0', ''], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', ''], ['NOTIFICACIONES_V19_ACTIVAS', 'NO', '']],
+    Auditoria: [DB.Auditoria]
+  };
+  const schemas = Object.fromEntries(Object.keys(tables).map(name => [name, DB[name]]));
+  const sheets = Object.fromEntries(Object.entries(tables).map(([name, data]) => [name, ctxPruebaHojaDBV18_(data)]));
+  const makeCtx = () => contextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+  let writes = 0;
+  try {
+    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', usuario_id: 'U-ADMIN' });
+    ctxCrearV18_ = makeCtx;
+    ctxEscribirRangoV18_ = () => { writes++; throw new Error('lectura escribió'); };
+    const summary = diagnosticarAudienciasITSalidaEfectivaV19();
+    afirmar(summary.solo_lectura && summary.audiencias_reutilizables_para_las_siete[0] === 'A-IT-CENTRAL' &&
+      summary.audiencias_it_relevantes[0].identidades_it_explicitas_unicas === 1 && summary.operaciones_sin_destinatario_autorizado.length === 7 &&
+      !JSON.stringify(summary).includes('it@example.test') && writes === 0,
+      'diagnóstico ADMIN encuentra audiencia IT apta sin exponer correo ni escribir');
+    const installation = notificacionV19PrevisualizarInstalacionReglasITSalida_(makeCtx());
+    afirmar(installation.reglas_propuestas.length === 7 && installation.destinatarios_autorizados_simulados.every(row => row.destinatarios_it_autorizados === 1) &&
+      installation.errores.some(error => /validación física/.test(error)) && writes === 0,
+      'previsualización simula siete reglas operación antes de bloquear por validación física no disponible en fixture');
+    const conflictTables = { ...tables, ReglasNotificacion: [DB.ReglasNotificacion,
+      ['R-CONFLICT', NOTIFICACION_V19_SALIDA_EVENTO_, 'RESPONSABLE_MOVIMIENTO', '', 'SV-SS', 'EMAIL', true, '', '', '']] };
+    const conflictSheets = Object.fromEntries(Object.entries(conflictTables).map(([name, data]) => [name, ctxPruebaHojaDBV18_(data)]));
+    const conflictCtx = contextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => conflictSheets[name] || null }) });
+    const conflict = notificacionV19PrevisualizarInstalacionReglasITSalida_(conflictCtx);
+    afirmar(conflict.errores.some(error => /SV-SS: existe una regla exacta incompatible/.test(error)) && !conflict.apta_para_instalar,
+      'la previsualización bloquea una regla exacta incompatible sin escribir');
+    const validRuleData = { ...tables, ReglasNotificacion: [DB.ReglasNotificacion] };
+    const validRuleSheets = Object.fromEntries(Object.entries(validRuleData).map(([name, data]) => [name, ctxPruebaHojaDBV18_(data)]));
+    const validRuleSheet = validRuleSheets.ReglasNotificacion;
+    const originalGetRange = validRuleSheet.getRange;
+    const validRuleValidation = { getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [NOTIFICACION_V19_EVENTOS.slice()] };
+    validRuleSheet.getRange = (row, column, height, width) => {
+      const range = originalGetRange(row, column, height, width);
+      range.getDataValidations = () => column === 2 ? Array.from({ length: height }, () => [validRuleValidation]) : Array.from({ length: height }, () => Array(width).fill(null));
+      range.getFormulas = () => Array.from({ length: height }, () => Array(width).fill(''));
+      return range;
+    };
+    const validRuleCtx = contextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => validRuleSheets[name] || null }) });
+    const readyPreview = notificacionV19PrevisualizarInstalacionReglasITSalida_(validRuleCtx);
+    afirmar(readyPreview.apta_para_instalar && readyPreview.reglas_propuestas.length === 7 && readyPreview.capacidad.fila_final <= readyPreview.capacidad.max_rows && writes === 0,
+      'previsualización lista siete reglas únicamente con audiencia, permisos, validación y capacidad verificables');
+    const noITTables = { ...tables, Permisos: [DB.Permisos, ['it@example.test', 'ADMIN', '*']] };
+    const noITSessions = Object.fromEntries(Object.entries(noITTables).map(([name, data]) => [name, ctxPruebaHojaDBV18_(data)]));
+    ctxCrearV18_ = () => contextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => noITSessions[name] || null }) });
+    const noIT = diagnosticarAudienciasITSalidaEfectivaV19();
+    afirmar(noIT.audiencias_reutilizables_para_las_siete.length === 0 && noIT.audiencias_it_relevantes[0].cobertura_por_operacion[0].errores.includes('miembro_sin_permiso_it_en_operacion'),
+      'ADMIN global no se considera permiso IT');
+    authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
+    invalid(() => diagnosticarAudienciasITSalidaEfectivaV19());
+  } finally { authExigirAdminGlobal_ = oldAuth; ctxCrearV18_ = oldContext; ctxEscribirRangoV18_ = oldWrite; }
+}
+
 function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {
   const contextFactory = ctxCrearV18_;
   const oldList = NOTIFICACION_V19_EVENTOS.filter(code => code !== NOTIFICACION_V19_SALIDA_EVENTO_);
@@ -320,7 +387,7 @@ function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {
     getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [values],
     getShowDropdown: () => showDropdown !== false, getAllowInvalid: () => false, getHelpText: () => ''
   });
-  const cells = { EventosNotificacion: [DB.EventosNotificacion], Configuracion: [DB.Configuracion,
+  const cells = { Auditoria: [DB.Auditoria], EventosNotificacion: [DB.EventosNotificacion], Configuracion: [DB.Configuracion,
     ['VERSION_DB', '1.7.0', ''], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', ''], ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''],
     ['NOTIFICACIONES_V19_MODO', 'PRODUCCION', ''], ['NOTIFICACIONES_V19_DESDE', '2020-01-01T00:00:00Z', '']],
     Operaciones: [DB.Operaciones, ['SV-SS', 'SV', 'SS', 'UTC', true]],
@@ -358,7 +425,7 @@ function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {
     return builder;
   };
   try {
-    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test' });
+    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', usuario_id: 'U-ADMIN' });
     ctxCrearV18_ = makeCtx;
     LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock() {} });
     SpreadsheetApp.newDataValidation = builderFactory;
@@ -376,6 +443,24 @@ function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {
       'reparador actualiza solo validaciones físicas para el código nuevo');
     const again = repararValidacionSalidaEfectivaV19();
     afirmar(again.estado === 'YA_APLICADA' && writes === 1, 'reparación física idempotente');
+    const repairAudit = ctxLeerTablaV18_(makeCtx(), 'Auditoria');
+    afirmar(repairAudit.length === 2 && repairAudit.some(row => row.evento_id === 'EV19:ADMIN:VALIDACION_SALIDA:INTENCION' &&
+      row.usuario === 'admin@example.test' && String(row.motivo).includes('usuario_id=U-ADMIN')) &&
+      repairAudit.some(row => row.evento_id === 'EV19:ADMIN:VALIDACION_SALIDA:VERIFICADA' &&
+        row.usuario === 'admin@example.test' && row.fecha_hora instanceof Date),
+      'reparación registra intención y verificación con identidad administrativa y fecha');
+    validations = Array.from({ length: 11 }, () => [makeRule(oldList, true)]);
+    fixtureSheets.Auditoria = ctxPruebaHojaDBV18_([DB.Auditoria]);
+    let contextCalls = 0;
+    ctxCrearV18_ = () => { contextCalls++; if (contextCalls === 2) throw new Error('interrupción posterior a la validación física'); return makeCtx(); };
+    invalid(() => repararValidacionSalidaEfectivaV19());
+    afirmar(validations.every(row => row[0].getCriteriaValues()[0].includes(NOTIFICACION_V19_SALIDA_EVENTO_)) &&
+      ctxLeerTablaV18_(makeCtx(), 'Auditoria').some(row => row.evento_id === 'EV19:ADMIN:VALIDACION_SALIDA:INTENCION'),
+      'interrupción posterior al cambio físico conserva intención auditable y permite reconciliar');
+    ctxCrearV18_ = makeCtx;
+    const resumed = repararValidacionSalidaEfectivaV19();
+    afirmar(resumed.estado === 'YA_APLICADA' && writes === 2 && ctxLeerTablaV18_(makeCtx(), 'Auditoria').length === 2,
+      'reintento tras interrupción completa auditoría sin repetir escritura física');
     validations[2] = [makeRule([...oldList, 'CODIGO_AJENO'], true)];
     const incompatible = notificacionV19PrevisualizarValidacionEventoSalida_(makeCtx());
     afirmar(incompatible.errores.some(error => /no catalogados/.test(error)) && !incompatible.apta_para_reparar,
