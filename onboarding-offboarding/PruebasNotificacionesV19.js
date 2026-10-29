@@ -1,4 +1,15 @@
 function pruebaNotificacionesV19Pura() {
+  const originalId = dbNuevoId_;
+  let idSerial = 0;
+  // The Apps Script test harness may stub Utilities.getUuid with a constant;
+  // give this suite isolated, repeatable unique IDs so duplicate-ID behavior
+  // is exercised only by the fixtures that explicitly request it.
+  dbNuevoId_ = () => 'V19-NOTIF-TEST-' + (++idSerial);
+  try { return pruebaNotificacionesV19PuraInterna_(); }
+  finally { dbNuevoId_ = originalId; }
+}
+
+function pruebaNotificacionesV19PuraInterna_() {
   const schema = {
     Operaciones: DB.Operaciones, Audiencias: DB.Audiencias,
     MiembrosAudiencia: DB.MiembrosAudiencia, ReglasNotificacion: DB.ReglasNotificacion,
@@ -74,6 +85,7 @@ function pruebaNotificacionesV19Pura() {
   afirmar(diag.configuracion.activas === false && diag.configuracion.modo === 'PRUEBA' && diag.reglas.invalidas >= 1 && diag.miembros.invalidos === 1, 'diagnóstico');
   pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid);
   pruebaOutboxSalidaEfectivaV19_(afirmar, invalid);
+  pruebaDiagnosticoIntegridadCircuitoSalidaV19_(afirmar, invalid);
   pruebaDestinatariosITSalidaV19_(afirmar);
   pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid);
   pruebaPlanColaReglasNotificacionITV19_(afirmar);
@@ -486,6 +498,84 @@ function pruebaDestinatariosITSalidaV19_(afirmar) {
     'una entrega prioritaria queda bloqueada si la configuración IT actual es inválida');
 }
 
+function pruebaDiagnosticoIntegridadCircuitoSalidaV19_(afirmar, invalid) {
+  const originals = { auth: authExigirAdminGlobal_, context: ctxCrearV18_, writer: ctxEscribirRangoV18_, logger: Logger.log };
+  const contextFactory = ctxCrearV18_;
+  const tableNames = ['Auditoria', 'Configuracion', 'EventosNotificacion', 'Movimientos', 'Operaciones', 'Personas',
+    'ContinuidadAccesos', 'Notificaciones', 'ReglasNotificacion', 'Audiencias', 'MiembrosAudiencia', 'Usuarios', 'Permisos'];
+  const records = {
+    Auditoria: [], Configuracion: [
+      { clave: 'VERSION_DB', valor: '1.7.0' }, { clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'NO' },
+      { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: 'NO' }, { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRUEBA' },
+      { clave: 'NOTIFICACIONES_V19_EMAIL_PRUEBA', valor: 'qa@example.test' }, { clave: 'NOTIFICACIONES_V19_DESDE', valor: '2000-01-01T00:00:00Z' }
+    ], EventosNotificacion: [], Movimientos: [], Operaciones: NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.map(id =>
+      ({ operacion_id: id, activa: true, zona_horaria: 'UTC' })), Personas: [], ContinuidadAccesos: [], Notificaciones: [],
+    ReglasNotificacion: [], Audiencias: [], MiembrosAudiencia: [], Usuarios: [], Permisos: []
+  };
+  const data = Object.fromEntries(tableNames.map(name => [name, [DB[name], ...records[name].map(row => DB[name].map(column => row[column] == null ? '' : row[column]))]]));
+  const schemas = Object.fromEntries(tableNames.map(name => [name, DB[name]]));
+  const sheets = Object.fromEntries(tableNames.map(name => [name, ctxPruebaHojaDBV18_(data[name])]));
+  ['ReglasNotificacion', 'EventosNotificacion'].forEach(name => {
+    const sheet = sheets[name], getRange = sheet.getRange;
+    sheet.getMaxRows = () => 40;
+    sheet.getRange = (row, column, height, width) => {
+      const range = getRange(row, column, height, width);
+      range.getFormulas = () => Array.from({ length: height }, () => Array(width).fill(''));
+      const eventValidation = { getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [NOTIFICACION_V19_EVENTOS.slice()],
+        getShowDropdown: () => true, getAllowInvalid: () => false, getHelpText: () => '' };
+      range.getDataValidation = () => eventValidation;
+      range.getDataValidations = () => Array.from({ length: height }, () => Array(width).fill(eventValidation));
+      return range;
+    };
+  });
+  const makeCtx = () => contextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+  try {
+    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', usuario_id: 'ADMIN-TEST' });
+    ctxCrearV18_ = makeCtx;
+    let writes = 0;
+    ctxEscribirRangoV18_ = () => { writes++; throw new Error('diagnóstico de integridad intentó escribir'); };
+    Logger.log = () => {};
+    const result = diagnosticarIntegridadCircuitoSalidaEfectivaV19();
+    afirmar(result.solo_lectura && result.evidencia_no_verificable_no_equivale_a_ausencia &&
+      result.auditorias.saneamiento_a22.estado === 'SIN_EVIDENCIA_DE_AUDITORIA' &&
+      result.validacion_eventos.fisicamente_lista && result.prioridad.seleccion_eventos === 'PONDERADA_3_A_1_ANTES_DE_MATERIALIZAR' &&
+      result.barreras.procedimientos === 'NO' && result.barreras.notificaciones === 'NO' && writes === 0 && JSON.stringify(result).length < 12000,
+      'diagnóstico ADMIN resume auditorías ausentes como evidencia no concluyente, prioridad y barreras sin escribir');
+    const intentId = 'EV19:ADMIN:VALIDACION_SALIDA:INTENCION', resultId = 'EV19:ADMIN:VALIDACION_SALIDA:VERIFICADA';
+    const payload = { rango: 'EventosNotificacion!B2:B40', version_db: '1.7.0', filas_fisicas: 39,
+      codigo_agregado: NOTIFICACION_V19_SALIDA_EVENTO_, codigos_antes: ['ALTA_CREADA'] };
+    const auditRows = [
+      { evento_id: intentId, fecha_hora: new Date('2026-10-20T10:00:00Z'), usuario: 'admin@example.test', entidad: 'CONFIGURACION',
+        entidad_id: 'EventosNotificacion!', accion: 'REPARAR_VALIDACION_EVENTO_SALIDA_V19_INTENCION', valor_nuevo: JSON.stringify(payload) },
+      { evento_id: resultId, fecha_hora: new Date('2026-10-20T10:01:00Z'), usuario: 'admin@example.test', entidad: 'CONFIGURACION',
+        entidad_id: 'EventosNotificacion!', accion: 'REPARAR_VALIDACION_EVENTO_SALIDA_V19_VERIFICADA',
+        valor_anterior: JSON.stringify({ rango: payload.rango }), valor_nuevo: JSON.stringify({ rango: payload.rango,
+          codigo_agregado: NOTIFICACION_V19_SALIDA_EVENTO_, verificado: true }) }
+    ];
+    const auditCtxFor = rows => contextFactory({ esquemas: { Auditoria: DB.Auditoria }, spreadsheetFactory: () => ({
+      getSheetByName: name => name === 'Auditoria' ? ctxPruebaHojaDBV18_([DB.Auditoria, ...rows.map(row => DB.Auditoria.map(key => row[key] == null ? '' : row[key]))]) : null
+    }) });
+    const linked = notificacionV19AuditoriaIntervencion_(auditCtxFor(auditRows), intentId, resultId,
+      'REPARAR_VALIDACION_EVENTO_SALIDA_V19_INTENCION', 'REPARAR_VALIDACION_EVENTO_SALIDA_V19_VERIFICADA',
+      'CONFIGURACION', 'EventosNotificacion!');
+    afirmar(linked.estado === 'INTENCION_Y_RESULTADO_REGISTRADOS' && linked.resultado_vinculado_a_intencion,
+      'auditoría identifica intención y resultado coherentes mediante acción, entidad, actor y rango');
+    const contradictory = notificacionV19AuditoriaIntervencion_(auditCtxFor([{ ...auditRows[0] }, { ...auditRows[1], usuario: 'other@example.test' }]),
+      intentId, resultId, 'REPARAR_VALIDACION_EVENTO_SALIDA_V19_INTENCION', 'REPARAR_VALIDACION_EVENTO_SALIDA_V19_VERIFICADA',
+      'CONFIGURACION', 'EventosNotificacion!');
+    afirmar(contradictory.estado === 'AUDITORIA_CONTRADICTORIA', 'auditoría con actor distinto queda marcada contradictoria');
+    const duplicate = notificacionV19AuditoriaIntervencion_(auditCtxFor([...auditRows, { ...auditRows[1] }]), intentId, resultId,
+      'REPARAR_VALIDACION_EVENTO_SALIDA_V19_INTENCION', 'REPARAR_VALIDACION_EVENTO_SALIDA_V19_VERIFICADA',
+      'CONFIGURACION', 'EventosNotificacion!');
+    afirmar(duplicate.estado === 'AUDITORIA_DUPLICADA', 'auditoría con ID determinista duplicado queda bloqueada');
+    authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
+    invalid(() => diagnosticarIntegridadCircuitoSalidaEfectivaV19());
+  } finally {
+    authExigirAdminGlobal_ = originals.auth; ctxCrearV18_ = originals.context;
+    ctxEscribirRangoV18_ = originals.writer; Logger.log = originals.logger;
+  }
+}
+
 function pruebaColaPrioritariaSalidaV19_(afirmar) {
   const events = [
     { evento_id: 'N-OLD', evento_codigo: 'ALTA_CREADA', creado_en: new Date('2022-01-01T00:00:00Z') },
@@ -500,6 +590,76 @@ function pruebaColaPrioritariaSalidaV19_(afirmar) {
     'prioriza salida de forma determinista y atiende FIFO ordinario tras un máximo de tres eventos prioritarios');
   afirmar(!notificacionV19SalidaDespachoHabilitado_(ctxCrearV18_({ esquemas: { Configuracion: DB.Configuracion }, spreadsheetFactory: () => ({ getSheetByName: () => ctxPruebaHojaDBV18_([DB.Configuracion, ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', '']]) }) })),
     'la cola mantiene bloqueado el nuevo evento con flag NO y barrera de código cerrada');
+
+  const eventRecords = [
+    { evento_id: 'EV-U1', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PENDIENTE', origen: 'NEGOCIO', creado_en: new Date('2026-10-20T00:00:00Z') },
+    { evento_id: 'EV-O1', evento_codigo: 'ALTA_CREADA', estado: 'PENDIENTE', origen: 'NEGOCIO', creado_en: new Date('2026-10-01T00:00:00Z') },
+    { evento_id: 'EV-U2', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PENDIENTE', origen: 'NEGOCIO', creado_en: new Date('2026-10-21T00:00:00Z') },
+    { evento_id: 'EV-U3', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PENDIENTE', origen: 'NEGOCIO', creado_en: new Date('2026-10-22T00:00:00Z') },
+    { evento_id: 'EV-U4', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PENDIENTE', origen: 'NEGOCIO', creado_en: new Date('2026-10-23T00:00:00Z') }
+  ];
+  const cycleData = { EventosNotificacion: [DB.EventosNotificacion, ...eventRecords.map(row => DB.EventosNotificacion.map(key => row[key] == null ? '' : row[key]))],
+    Configuracion: [DB.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'SI', ''], ['NOTIFICACIONES_V19_MODO', 'PRODUCCION', ''],
+      ['NOTIFICACIONES_V19_DESDE', '2000-01-01T00:00:00Z', ''], ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', '']] };
+  const cycleSchemas = Object.fromEntries(Object.keys(cycleData).map(name => [name, DB[name]]));
+  const cycleSheets = Object.fromEntries(Object.entries(cycleData).map(([name, matrix]) => [name, ctxPruebaHojaDBV18_(matrix)]));
+  const cycleCtx = ctxCrearV18_({ esquemas: cycleSchemas, spreadsheetFactory: () => ({ getSheetByName: name => cycleSheets[name] || null }) });
+  const saved = { gate: notificacionV19SalidaDespachoHabilitado_, materialize: notificacionV19MaterializarEvento_, worker: procesarNotificacionesPendientesV19_ };
+  try {
+    notificacionV19SalidaDespachoHabilitado_ = () => true;
+    const selected = [];
+    notificacionV19MaterializarEvento_ = (ctx, id) => { selected.push(typeof id === 'string' ? id : id.evento_id); return { ok: true, destinatarios_resueltos: 1 }; };
+    procesarNotificacionesPendientesV19_ = () => ({ enviados: 0 });
+    const cycle = procesarCicloNotificacionesV19({ ctx: cycleCtx });
+    afirmar(JSON.stringify(selected) === JSON.stringify(['EV-U1', 'EV-U2', 'EV-U3', 'EV-O1', 'EV-U4']) &&
+      cycle.materializados === 5 && cycle.eventos_seleccionados === 5,
+      'el ciclo selecciona desde toda la cola y pondera prioridad antes de materializar; las ordinarias progresan');
+  } finally {
+    notificacionV19SalidaDespachoHabilitado_ = saved.gate;
+    notificacionV19MaterializarEvento_ = saved.materialize;
+    procesarNotificacionesPendientesV19_ = saved.worker;
+  }
+
+  const originals = { gate: notificacionV19SalidaDespachoHabilitado_, recipient: notificacionV19EntregaSalidaDestinatarioAutorizado_ };
+  const queuedEvents = [
+    { evento_id: 'U1', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PROCESADO', origen: 'NEGOCIO', creado_en: new Date('2026-10-20T00:00:00Z') },
+    { evento_id: 'O1', evento_codigo: 'ALTA_CREADA', estado: 'PROCESADO', origen: 'NEGOCIO', creado_en: new Date('2026-10-01T00:00:00Z') },
+    { evento_id: 'U2', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PROCESADO', origen: 'NEGOCIO', creado_en: new Date('2026-10-21T00:00:00Z') },
+    { evento_id: 'U3', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PROCESADO', origen: 'NEGOCIO', creado_en: new Date('2026-10-22T00:00:00Z') },
+    { evento_id: 'O2', evento_codigo: 'BAJA_CREADA', estado: 'PROCESADO', origen: 'NEGOCIO', creado_en: new Date('2026-10-02T00:00:00Z') },
+    { evento_id: 'U4', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PROCESADO', origen: 'NEGOCIO', creado_en: new Date('2026-10-23T00:00:00Z') }
+  ];
+  const deliveryRows = queuedEvents.map((event, i) => ({ notificacion_id: 'D' + i, evento_id: event.evento_id,
+    modo: 'PRODUCCION', estado: 'PENDIENTE', intentos: 0, destinatario: 'it@example.test', canal: 'EMAIL',
+    clave_deduplicacion: event.evento_id + '|EMAIL|it@example.test' }));
+  const tables = { EventosNotificacion: [DB.EventosNotificacion, ...queuedEvents.map(row => DB.EventosNotificacion.map(key => row[key] == null ? '' : row[key]))],
+    Notificaciones: [DB.Notificaciones, ...deliveryRows.map(row => DB.Notificaciones.map(key => row[key] == null ? '' : row[key]))],
+    Configuracion: [DB.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'SI', ''], ['NOTIFICACIONES_V19_MODO', 'PRODUCCION', ''],
+      ['NOTIFICACIONES_V19_DESDE', '2000-01-01T00:00:00Z', '']] };
+  const schemas = Object.fromEntries(Object.keys(tables).map(name => [name, DB[name]]));
+  const sheets = Object.fromEntries(Object.entries(tables).map(([name, matrix]) => [name, ctxPruebaHojaDBV18_(matrix)]));
+  const queueCtx = ctxCrearV18_({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+  const locks = LockService.getScriptLock;
+  try {
+    notificacionV19SalidaDespachoHabilitado_ = () => true;
+    notificacionV19EntregaSalidaDestinatarioAutorizado_ = () => true;
+    LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
+    const actual = [];
+    let streak = 0;
+    for (let i = 0; i < queuedEvents.length; i++) {
+      const reserved = notificacionV19ReservarEntrega_(queueCtx, new Date('2026-10-29T12:00:00Z'), 'PRODUCCION', false, streak);
+      if (!reserved) break;
+      actual.push(reserved.evento_id);
+      streak = reserved.prioridad_salida_efectiva ? streak + 1 : 0;
+    }
+    afirmar(JSON.stringify(actual) === JSON.stringify(['U1', 'U2', 'U3', 'O1', 'U4', 'O2']) &&
+      ctxLeerTablaV18_(queueCtx, 'Notificaciones').every(row => row.estado === 'ENVIANDO'),
+      'reserva real del worker aplica 3:1 y atiende la cola ordinaria sin inanición');
+  } finally {
+    notificacionV19SalidaDespachoHabilitado_ = originals.gate;
+    notificacionV19EntregaSalidaDestinatarioAutorizado_ = originals.recipient;
+    LockService.getScriptLock = locks;
+  }
 }
 
 function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
@@ -1653,6 +1813,32 @@ function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
   afirmar(lote2.enviados === 5 && limiteCalls === 5, 'worker termina entregas pendientes y limita lote máximo');
   afirmar(ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === eventResult.evento.evento_id && n.estado === 'ENVIADA').length === 8, 'estado final ENVIADA');
   afirmar(procesarNotificacionesPendientesV19_({ ctx, enviarEmail: () => { throw new Error('already sent'); } }).enviados === 0, 'ENVIADA no vuelve a enviarse');
+
+  const partialEvent = crear('ALTA_CREADA', 'PARTIAL_MATERIALIZATION');
+  const originalInsert = notificacionV19InsertarFilasLogicas_;
+  let interruptAfterDeliveryWrite = true;
+  notificacionV19InsertarFilasLogicas_ = function(context, table, objects) {
+    const result = originalInsert(context, table, objects);
+    if (table === 'Notificaciones' && interruptAfterDeliveryWrite) {
+      interruptAfterDeliveryWrite = false;
+      throw new Error('fixture: interrupción después de persistir entregas');
+    }
+    return result;
+  };
+  let failedMaterialization;
+  try { failedMaterialization = notificacionV19MaterializarEvento_(ctx, partialEvent.evento.evento_id); }
+  finally { notificacionV19InsertarFilasLogicas_ = originalInsert; }
+  const partialPersisted = ctxLeerTablaV18_(ctx, 'Notificaciones').filter(row => row.evento_id === partialEvent.evento.evento_id);
+  afirmar(!failedMaterialization.ok && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', partialEvent.evento.evento_id).estado === 'ERROR' &&
+    partialPersisted.length === 8, 'fallo posterior a la escritura deja entregas deduplicables y el evento en ERROR');
+  afirmar(!notificacionV19OrdenarEventosCola_(ctxLeerTablaV18_(ctx, 'EventosNotificacion').filter(row => row.estado === 'PENDIENTE'), 20)
+    .some(row => row.evento_id === partialEvent.evento.evento_id), 'el ciclo automático no reintenta eventos ERROR; quedan para recuperación explícita');
+  const partialRetry = notificacionV19MaterializarEvento_(ctx, partialEvent.evento.evento_id);
+  afirmar(partialRetry.ok && partialRetry.ya_existentes === 8 &&
+    notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', partialEvent.evento.evento_id).estado === 'PROCESADO',
+    'reintento explícito deduplica las entregas parciales y completa la materialización una sola vez');
+  partialPersisted.forEach(delivery => notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', delivery.notificacion_id,
+    { estado: 'DESCARTADA', error: 'Fixture aislado; no se envió.' }));
 
   config('NOTIFICACIONES_V19_MODO', 'PRUEBA');
   const testEvent = crear('MOVIMIENTO_CANCELADO', 'TEST');

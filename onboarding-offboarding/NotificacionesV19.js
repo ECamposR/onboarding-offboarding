@@ -343,7 +343,7 @@ function notificacionV19DiagnosticarSalidaEfectiva_(ctx) {
     entregas: { pendientes: 0, enviando: 0, enviadas: 0, error: 0, inciertas: 0, descartadas: 0 },
     casos: [], casos_totales: 0, casos_omitidos: 0,
     estados_evento: { PENDIENTE: 0, PROCESANDO: 0, PROCESADO: 0, ERROR: 0, DESCARTADO: 0 },
-    prioridad_urgente_soportada: false, despacho_automatico: false };
+    prioridad_urgente_soportada: true, despacho_automatico: false };
   const addCase = item => {
     result.casos_totales++;
     if (result.casos.length < 20) result.casos.push(item);
@@ -402,9 +402,19 @@ function notificacionV19DiagnosticarSalidaEfectiva_(ctx) {
   result.validacion_fisica_admite_evento = allowed.includes(NOTIFICACION_V19_SALIDA_EVENTO_);
   result.fila_destino_proxima = nextRow;
   result.capacidad_fisica_suficiente = nextRow <= sheet.getMaxRows();
+  const triggers = verificarTriggersNotificacionesV19();
+  const notificationsActive = notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS') === 'SI';
+  result.prioridad = { seleccion_eventos: 'PONDERADA_3_A_1_ANTES_DE_MATERIALIZAR',
+    materializacion: 'ORDEN_DE_EVENTOS_SELECCIONADOS', reserva_envio: 'PONDERADA_3_A_1',
+    racha_prioritaria_maxima: NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_, lote_maximo: NOTIFICACION_V19_MAX_LOTE,
+    trigger_intervalo_minutos: 5, inmediatez_garantizada: false, algoritmo_disponible: true,
+    algoritmo_activo: result.modelo_activo && notificationsActive && notificacionV19SalidaDespachoHabilitado_(ctx) };
+  result.prioridad_urgente_soportada = true;
+  result.despacho_automatico = triggers.completo && notificationsActive && result.prioridad.algoritmo_activo;
+  result.capacidad_despacho_automatico = result.despacho_automatico ? 'TRIGGER_INSTALADO; LOTE_LIMITADO' : 'NO_ACTIVO';
   result.advertencias = [];
   if (!result.validacion_fisica_admite_evento) result.advertencias.push('La validación física de Sheets debe admitir el evento antes de crear el outbox.');
-  result.advertencias.push('El despachador actual procesa en orden de fila y no garantiza prioridad urgente para IT.');
+  result.advertencias.push('La selección de eventos elegibles aplica 3:1 antes de materializar; la reserva de entregas también aplica 3:1.');
   result.advertencias.push('PROCESADO indica materialización, no entrega; ENVIADA confirma que MailApp retornó, no la recepción; INCIERTA no se reenvía automáticamente.');
   return result;
 }
@@ -629,23 +639,29 @@ function notificacionV19DiagnosticoDespachoSalida_(ctx) {
   const notificationConfig = notificacionV19Config_(ctx);
   const triggerStatus = verificarTriggersNotificacionesV19();
   const recipientErrors = recipientMatrix.reduce((count, row) => count + row.errores.length, 0);
+  const recipientsComplete = operations.length === NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.length &&
+    recipientMatrix.every(row => row.configurada && row.destinatarios_autorizados > 0);
   return {
     solo_lectura: true, evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, evento_en_catalogo: NOTIFICACION_V19_EVENTOS.includes(NOTIFICACION_V19_SALIDA_EVENTO_),
     esquema: validation.version_db, encabezados_correctos: validation.encabezados_correctos,
-    validacion_fisica: { admite_evento: !validation.celdas_que_se_actualizarian, celdas_que_requieren_reparacion: validation.celdas_que_se_actualizarian,
+    validacion_fisica: { admite_evento: validation.fisicamente_lista === true, celdas_que_requieren_reparacion: validation.celdas_que_se_actualizarian,
       errores: validation.errores },
-    operaciones_activas: operations.length, destinatarios: recipientMatrix, configuracion_destinatarios_completa: recipientErrors === 0,
-    prioridad: { selector_ponderado_disponible: true, racha_maxima_antes_de_atender_ordinarios: NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_, intervalo_trigger_minutos: 5,
-      inmediatez_garantizada: false },
+    operaciones_activas: operations.length, destinatarios: recipientMatrix, configuracion_destinatarios_completa: recipientsComplete,
+    prioridad: { seleccion_eventos: 'PONDERADA_3_A_1_ANTES_DE_MATERIALIZAR', materializacion: 'ORDEN_SELECCIONADO',
+      reserva_envio: 'PONDERADA_3_A_1', selector_disponible: true,
+      racha_maxima_antes_de_atender_ordinarios: NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_, lote_maximo: NOTIFICACION_V19_MAX_LOTE,
+      intervalo_trigger_minutos: 5, inmediatez_garantizada: false,
+      activo: flag === 'SI' && notificationConfig.activas && notificacionV19SalidaDespachoHabilitado_(ctx) },
     barrera: { flag_procedimientos: flag || 'AUSENTE_O_DUPLICADO', motor_activo: flag === 'SI',
       circuito_prioritario_listo_en_codigo: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === true,
       habilitado: notificacionV19SalidaDespachoHabilitado_(ctx), notificaciones_activas: notificationConfig.activas },
     triggers: triggerStatus,
     riesgos_entrega: ['MailApp no ofrece confirmación de recepción.', 'INCIERTA no se reenvía automáticamente; requiere revisión.',
-      'La validación física debe repararse antes de agregar eventos.', 'La selección prioritaria solo actúa dentro del lote de despacho.'],
-    componentes_pendientes: [...(recipientErrors ? ['Configurar una regla de audiencia IT verificable por operación y miembros activos con permiso IT.'] : []),
+      'La prioridad opera dentro de lotes limitados; cada ciclo automático depende del intervalo del trigger.'],
+    componentes_pendientes: [...(!recipientsComplete || recipientErrors ? ['Completar regla de audiencia IT verificable por operación y miembros activos con permiso IT.'] : []),
       ...(validation.celdas_que_se_actualizarian ? ['Reparar la validación física de EventosNotificacion.evento_codigo.'] : []),
-      'Definir destinatarios reales mediante configuración autorizada.', 'Completar revisión operacional de prioridad y ventana de despacho.',
+      ...(triggerStatus.completo ? [] : ['Instalar y verificar los triggers deliberadamente pendientes.']),
+      'Completar revisión operacional de prioridad y ventana de despacho.',
       'Mantener el circuito deshabilitado hasta validar destinatarios, cola y triggers.'],
     no_escribe: true, no_envia: true
   };
@@ -1513,6 +1529,157 @@ function instalarReglasITSalidaEfectivaV19() {
 function diagnosticarOutboxSalidaEfectivaV19() {
   authExigirAdminGlobal_();
   const result = notificacionV19DiagnosticarSalidaEfectiva_(ctxCrearV18_());
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+function notificacionV19AuditoriaIntervencion_(ctx, intentId, completedId, intentAction, completedAction, entity, entityId) {
+  const rows = ctxLeerTablaV18_(ctx, 'Auditoria');
+  const get = id => {
+    const matches = rows.filter(row => String(row.evento_id || '') === id);
+    return matches.length > 1 ? { duplicate: true } : matches[0] || null;
+  };
+  const intent = get(intentId), completed = get(completedId);
+  const validRow = (row, action) => !!row && !row.duplicate && row.accion === action && row.entidad === entity &&
+    row.entidad_id === entityId && !!row.usuario && !!row.fecha_hora;
+  const intentOk = validRow(intent, intentAction), completedOk = validRow(completed, completedAction);
+  const parse = row => { try { return JSON.parse(String(row && row.valor_nuevo || '{}')); } catch (_) { return null; } };
+  const intentData = parse(intent), completedData = parse(completed), completedBefore = (() => {
+    try { return JSON.parse(String(completed && completed.valor_anterior || '{}')); } catch (_) { return null; }
+  })();
+  const validTime = row => { const time = new Date(row && row.fecha_hora).getTime(); return Number.isFinite(time); };
+  let linked = false;
+  if (intentOk && completedOk && intent.usuario === completed.usuario && intentData && completedData && completedBefore &&
+      validTime(intent) && validTime(completed) && new Date(completed.fecha_hora).getTime() >= new Date(intent.fecha_hora).getTime()) {
+    if (intentAction === NOTIFICACION_V19_INSTALAR_IT_ACTION_INTENT_) {
+      linked = completedBefore.intencion === intentId && completedData.audiencia_id === intentData.audiencia_id &&
+        JSON.stringify(completedData.operaciones) === JSON.stringify(intentData.operaciones) && completedData.verificado === true;
+    } else if (intentAction === 'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_INTENCION') {
+      linked = completedBefore.intencion_id === intentId && completedData.celda === 'ReglasNotificacion!A22' &&
+        completedData.uuid === intentData.uuid && completedData.fila_semanticamente_vacia === true;
+    } else {
+      linked = completedBefore.rango === intentData.rango && completedData.rango === intentData.rango &&
+        completedData.verificado === true && (completedData.codigo_agregado === intentData.codigo_agregado ||
+          completedData.codigos_admitidos && Array.isArray(completedData.codigos_admitidos) &&
+          completedData.codigos_admitidos.includes(intentData.codigo_agregado));
+    }
+  }
+  let state = 'EVIDENCIA_NO_VERIFICABLE';
+  if (intent && intent.duplicate || completed && completed.duplicate) state = 'AUDITORIA_DUPLICADA';
+  else if (intent && !intentOk || completed && !completedOk || completedOk && !intent) state = 'AUDITORIA_CONTRADICTORIA';
+  else if (intentOk && completedOk) state = linked ? 'INTENCION_Y_RESULTADO_REGISTRADOS' : 'AUDITORIA_CONTRADICTORIA';
+  else if (intentOk) state = 'INTENCION_SIN_RESULTADO';
+  else if (!intent && !completed) state = 'SIN_EVIDENCIA_DE_AUDITORIA';
+  return { estado: state, intencion_registrada: intentOk, resultado_registrado: completedOk,
+    resultado_vinculado_a_intencion: linked, ids_duplicados: !!(intent && intent.duplicate || completed && completed.duplicate) };
+}
+
+/** ADMIN, solo lectura: contrasta las auditorías administrativas y el estado físico visible del circuito IT. */
+function diagnosticarIntegridadCircuitoSalidaEfectivaV19() {
+  authExigirAdminGlobal_();
+  const ctx = ctxCrearV18_();
+  const result = { solo_lectura: true, esquema: notificacionV19FlagExacto_(ctx, 'VERSION_DB'),
+    estado_fisico: {}, destinatarios: {}, outbox: {}, prioridad: {}, barreras: {},
+    riesgos: [], errores: [], evidencia_no_verificable_no_equivale_a_ausencia: true };
+  const safe = (name, fn) => {
+    try { result[name] = fn(); }
+    catch (error) { result.errores.push(name + ': ' + notificacionV19SanitizarError_(error)); }
+  };
+  safe('reglas_notificacion', () => notificacionV19PrevisualizarValidacionReglasIT_(ctx));
+  safe('validacion_eventos', () => notificacionV19PrevisualizarValidacionEventoSalida_(ctx));
+  safe('auditoria_reglas_it', () => notificacionV19AuditoriaIntervencion_(ctx,
+    'EV19:ADMIN:VALIDACION_REGLAS_IT_SALIDA:INTENCION', 'EV19:ADMIN:VALIDACION_REGLAS_IT_SALIDA:VERIFICADA',
+    'REPARAR_VALIDACION_REGLAS_IT_SALIDA_V19_INTENCION', 'REPARAR_VALIDACION_REGLAS_IT_SALIDA_V19_VERIFICADA',
+    'CONFIGURACION', 'ReglasNotificacion!'));
+  safe('auditoria_saneamiento_a22', () => notificacionV19AuditoriaIntervencion_(ctx,
+    NOTIFICACION_V19_RESIDUO_INTENT_ID_, NOTIFICACION_V19_RESIDUO_VERIFIED_ID_,
+    'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_INTENCION', 'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_VERIFICADA',
+    'CONFIGURACION', 'ReglasNotificacion!A22'));
+  safe('auditoria_instalacion_it', () => notificacionV19AuditoriaIntervencion_(ctx,
+    NOTIFICACION_V19_INSTALAR_IT_INTENT_ID_, NOTIFICACION_V19_INSTALAR_IT_COMPLETED_ID_,
+    NOTIFICACION_V19_INSTALAR_IT_ACTION_INTENT_, NOTIFICACION_V19_INSTALAR_IT_ACTION_COMPLETED_,
+    'CONFIGURACION', 'ReglasNotificacion'));
+  safe('auditoria_validacion_eventos', () => notificacionV19AuditoriaIntervencion_(ctx,
+    'EV19:ADMIN:VALIDACION_SALIDA:INTENCION', 'EV19:ADMIN:VALIDACION_SALIDA:VERIFICADA',
+    'REPARAR_VALIDACION_EVENTO_SALIDA_V19_INTENCION', 'REPARAR_VALIDACION_EVENTO_SALIDA_V19_VERIFICADA',
+    'CONFIGURACION', 'EventosNotificacion!'));
+  safe('estado_fisico', () => {
+    const rules = notificacionV19DiagnosticarFilasReglasNotificacion_(ctx);
+    const ruleSheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
+    const row22 = ruleSheet.getRange(22, 1, 1, DB.ReglasNotificacion.length);
+    const values = row22.getValues()[0], formulas = row22.getFormulas()[0];
+    const notificationRules = ctxLeerTablaV18_(ctx, 'ReglasNotificacion');
+    const installed = notificationRules.filter(rule => rule.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ &&
+      NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.includes(rule.operacion_id) && rule.activo === true);
+    let audienceId = '';
+    try { audienceId = notificacionV19ResolverAudienciaActualIT_(ctx).audiencia_id; } catch (_) {}
+    const installedExactly = !!audienceId && installed.length === 7 &&
+      NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_.every(operationId => {
+        const matches = installed.filter(rule => rule.operacion_id === operationId);
+        return matches.length === 1 && matches[0].destinatario_tipo === 'AUDIENCIA' &&
+          matches[0].destinatario_ref === audienceId && matches[0].canal === 'EMAIL';
+      });
+    const installAudited = result.auditoria_instalacion_it && result.auditoria_instalacion_it.estado === 'INTENCION_Y_RESULTADO_REGISTRADOS';
+    return { reglas_notificacion_validas: rules.reglas_validas, filas_incompletas: (rules.filas_incompletas || []).length,
+      fila_22_semanticamente_vacia: notificacionV19InstalarITFilaVacia_(values, formulas),
+      reglas_it_activas: installed.length, operaciones_it_cubiertas: [...new Set(installed.filter(rule =>
+        rule.destinatario_tipo === 'AUDIENCIA' && rule.canal === 'EMAIL' && rule.destinatario_ref).map(rule => rule.operacion_id))].length,
+      audiencia_it_resuelta_y_autorizada: !!audienceId, instalacion_fisica_exacta: installedExactly,
+      instalacion_auditada: !!installAudited };
+  });
+  safe('destinatarios', () => {
+    const audit = notificacionV19AuditarAudienciasITSalida_(ctx);
+    return { operaciones_cubiertas: audit.operaciones_objetivo.filter(operation => operation.existe_activa).length,
+      reutilizables: audit.audiencias_reutilizables_para_las_siete.length,
+      operaciones_sin_destinatario: audit.operaciones_sin_destinatario_autorizado.length };
+  });
+  safe('outbox', () => {
+    const diagnostic = notificacionV19DiagnosticarSalidaEfectiva_(ctx);
+    return { movimientos_gestionados: diagnostic.movimientos_gestionados, confirmaciones_completas: diagnostic.confirmacion_completa,
+      eventos_ausentes: diagnostic.outbox_ausente, eventos_correctos: diagnostic.outbox_correcto,
+      eventos_contradictorios_o_duplicados: diagnostic.outbox_duplicado_o_contradictorio,
+      entregas: diagnostic.entregas };
+  });
+  safe('prioridad', () => ({ seleccion_eventos: 'PONDERADA_3_A_1_ANTES_DE_MATERIALIZAR',
+    reserva_entregas: 'PONDERADA_3_A_1', racha_maxima_prioritaria: NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_,
+    lote_maximo: NOTIFICACION_V19_MAX_LOTE, trigger_minutos: 5, inmediatez_garantizada: false,
+    prioridad_configurada_y_activada: notificacionV19SalidaDespachoHabilitado_(ctx) &&
+      notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS') === 'SI' && verificarTriggersNotificacionesV19().completo }));
+  result.barreras = { procedimientos: notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO'),
+    notificaciones: notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS'),
+    circuito_codigo_abierto: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === true,
+    triggers: verificarTriggersNotificacionesV19() };
+  result.riesgos.push('MailApp no confirma recepción; ENVIADA solo significa que la llamada retornó.',
+    'INCIERTA conserva resultado ambiguo y no se reenvía automáticamente.',
+    'Una confirmación persistida puede requerir reconciliación administrativa si el proceso se interrumpe antes de crear el evento.',
+    'La ausencia de auditoría no demuestra que una intervención no haya ocurrido; se contrasta con estado físico actual.');
+  const physical = {
+    reglas_notificacion: result.reglas_notificacion && typeof result.reglas_notificacion.fisicamente_lista === 'boolean'
+      ? result.reglas_notificacion.fisicamente_lista : null,
+    saneamiento_a22: result.estado_fisico && typeof result.estado_fisico.fila_22_semanticamente_vacia === 'boolean'
+      ? result.estado_fisico.fila_22_semanticamente_vacia : null,
+    instalacion_it: result.estado_fisico && typeof result.estado_fisico.instalacion_fisica_exacta === 'boolean'
+      ? result.estado_fisico.instalacion_fisica_exacta : null,
+    validacion_eventos: result.validacion_eventos && typeof result.validacion_eventos.fisicamente_lista === 'boolean'
+      ? result.validacion_eventos.fisicamente_lista : null
+  };
+  result.auditorias = Object.fromEntries(['reglas_it', 'saneamiento_a22', 'instalacion_it', 'validacion_eventos'].map((key, index) => {
+    const names = ['auditoria_reglas_it', 'auditoria_saneamiento_a22', 'auditoria_instalacion_it', 'auditoria_validacion_eventos'];
+    const audit = result[names[index]] || { estado: 'EVIDENCIA_NO_VERIFICABLE', intencion_registrada: false, resultado_registrado: false };
+    const physicalKey = ['reglas_notificacion', 'saneamiento_a22', 'instalacion_it', 'validacion_eventos'][index];
+    let state;
+    if (physical[physicalKey] === true) state = audit.resultado_registrado
+      ? (audit.resultado_vinculado_a_intencion ? 'RESULTADO_Y_ESTADO_FISICO_VERIFICADOS' : 'AUDITORIA_NO_COHERENTE')
+      : (audit.intencion_registrada ? 'INTENCION_SIN_RESULTADO_FISICO_APLICADO' : 'ESTADO_FISICO_PRESENTE_SIN_EVIDENCIA_AUDITABLE');
+    else if (physical[physicalKey] === false) state = audit.resultado_registrado
+      ? 'AUDITORIA_CONTRADICE_ESTADO_FISICO'
+      : (audit.intencion_registrada ? 'INTERVENCION_PARCIAL_O_ESTADO_FISICO_NO_APLICADO' : 'ESTADO_FISICO_NO_COINCIDE_SIN_AUDITORIA');
+    else state = audit.resultado_registrado ? 'RESULTADO_REGISTRADO_EVIDENCIA_FISICA_NO_VERIFICABLE'
+      : (audit.intencion_registrada ? 'INTENCION_SIN_VERIFICACION_FISICA' : 'EVIDENCIA_NO_VERIFICABLE');
+    return [key, { ...audit, verificacion_fisica: physical[physicalKey], estado_integridad: state }];
+  }));
+  ['auditoria_reglas_it', 'auditoria_saneamiento_a22', 'auditoria_instalacion_it', 'auditoria_validacion_eventos'].forEach(key => delete result[key]);
+  result.errores = [...new Set(result.errores)];
   Logger.log(JSON.stringify(result));
   return result;
 }
