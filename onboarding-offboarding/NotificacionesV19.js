@@ -778,7 +778,7 @@ function notificacionV19InspeccionarValidacionColumnaEvento_(ctx, table) {
     opciones_fuera_catalogo: unknownOptions, admite_codigo: headersCorrect && rows > 0 && missing === 0 && incompatible === 0 && unknownOptions === 0 };
 }
 
-function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId) {
+function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId, noInferAudience) {
   const errors = [];
   const procedureFlag = notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO');
   const notificationsFlag = notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS');
@@ -786,7 +786,7 @@ function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId)
   if (notificationsFlag !== 'NO') errors.push('Las notificaciones deben permanecer desactivadas durante la preparación.');
   const audit = notificacionV19AuditarAudienciasITSalida_(ctx);
   const reusable = audit.audiencias_reutilizables_para_las_siete;
-  const selectedAudience = audienceId || (reusable.length === 1 ? reusable[0] : '');
+  const selectedAudience = audienceId || (!noInferAudience && reusable.length === 1 ? reusable[0] : '');
   if (!selectedAudience) errors.push(reusable.length ? 'Se requiere selección administrativa entre varias audiencias válidas.' : 'No hay una audiencia activa con identidades IT autorizadas para las siete operaciones.');
   if (selectedAudience && !reusable.includes(selectedAudience)) errors.push('La audiencia indicada no es elegible para todas las operaciones objetivo.');
   const activeRules = ctxLeerTablaV18_(ctx, 'ReglasNotificacion').filter(rule => rule.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ && notificacionV19Activo_(rule.activo));
@@ -861,6 +861,44 @@ function notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId)
 function previsualizarInstalacionReglasITSalidaEfectivaV19(audienciaId) {
   authExigirAdminGlobal_();
   const result = notificacionV19PrevisualizarInstalacionReglasITSalida_(ctxCrearV18_(), audienciaId);
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+/** Previsualización ejecutable: selecciona solo la audiencia activa con código exacto IT; nunca escribe. */
+function previsualizarInstalacionReglasITActualV19() {
+  authExigirAdminGlobal_();
+  const ctx = ctxCrearV18_();
+  const audit = notificacionV19AuditarAudienciasITSalida_(ctx);
+  const exactRows = ctxLeerTablaV18_(ctx, 'Audiencias').filter(row => String(row.codigo || '') === 'IT');
+  const reusable = audit.audiencias_reutilizables_para_las_siete;
+  const errors = [];
+  let audienceId = '';
+  let noInferAudience = false;
+
+  if (exactRows.length !== 1) {
+    errors.push(exactRows.length ? 'Hay varias audiencias con código exacto IT; se requiere revisión.' : 'No existe una audiencia con código exacto IT.');
+    noInferAudience = true;
+  } else {
+    audienceId = String(exactRows[0].audiencia_id || '');
+    if (!notificacionV19Activo_(exactRows[0].activo)) errors.push('La audiencia con código exacto IT está inactiva.');
+    if (reusable.length !== 1 || reusable[0] !== audienceId) {
+      errors.push(reusable.includes(audienceId)
+        ? 'Hay más de una audiencia candidata válida; se requiere revisión.'
+        : 'La audiencia IT no tiene identidad y permiso explícito válidos para las siete operaciones.');
+      noInferAudience = true;
+    }
+  }
+
+  const preview = notificacionV19PrevisualizarInstalacionReglasITSalida_(ctx, audienceId, noInferAudience);
+  const result = { ...preview,
+    audiencia_codigo_requerido: 'IT',
+    audiencias_codigo_it_encontradas: exactRows.length,
+    audiencias_reutilizables: reusable,
+    errores: [...new Set(errors.concat(preview.errores))],
+    conflictos: [...new Set(errors.concat(preview.errores))],
+    apta_para_instalar: errors.length === 0 && preview.apta_para_instalar
+  };
   Logger.log(JSON.stringify(result));
   return result;
 }

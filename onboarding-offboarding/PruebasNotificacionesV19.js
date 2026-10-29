@@ -369,6 +369,86 @@ function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
     const readyPreview = notificacionV19PrevisualizarInstalacionReglasITSalida_(validRuleCtx);
     afirmar(readyPreview.apta_para_instalar && readyPreview.reglas_propuestas.length === 7 && readyPreview.capacidad.fila_final <= readyPreview.capacidad.max_rows && writes === 0,
       'previsualización lista siete reglas únicamente con audiencia, permisos, validación y capacidad verificables');
+
+    const buildActualPreviewContext = overrides => {
+      const actualTables = { ...validRuleData, ...overrides,
+        Audiencias: overrides && overrides.Audiencias || [DB.Audiencias, ['A-IT-CENTRAL', 'IT', 'IT central', '', true, '', '']] };
+      const actualSchemas = Object.fromEntries(Object.keys(actualTables).map(name => [name, DB[name]]));
+      const actualSheets = Object.fromEntries(Object.entries(actualTables).map(([name, data]) => [name, ctxPruebaHojaDBV18_(data)]));
+      const actualRuleSheet = actualSheets.ReglasNotificacion;
+      const actualOriginalGetRange = actualRuleSheet.getRange;
+      actualRuleSheet.getRange = (row, column, height, width) => {
+        const range = actualOriginalGetRange(row, column, height, width);
+        range.getDataValidations = () => column === 2 ? Array.from({ length: height }, () => [validRuleValidation]) : Array.from({ length: height }, () => Array(width).fill(null));
+        range.getFormulas = () => Array.from({ length: height }, () => Array(width).fill(''));
+        return range;
+      };
+      return contextFactory({ esquemas: actualSchemas, spreadsheetFactory: () => ({ getSheetByName: name => actualSheets[name] || null }) });
+    };
+    const actualPreviewCtx = buildActualPreviewContext();
+    ctxCrearV18_ = () => actualPreviewCtx;
+    const actualPreview = previsualizarInstalacionReglasITActualV19();
+    const actualPreviewRetry = previsualizarInstalacionReglasITActualV19();
+    afirmar(actualPreview.apta_para_instalar && actualPreview.audiencia === 'A-IT-CENTRAL' &&
+      actualPreview.audiencias_codigo_it_encontradas === 1 && actualPreview.reglas_propuestas.length === 7 &&
+      actualPreview.reglas_propuestas.every(rule => rule.destinatario_ref === 'A-IT-CENTRAL') &&
+      actualPreview.destinatarios_autorizados_simulados.length === 7 &&
+      actualPreview.destinatarios_autorizados_simulados.every(row => row.destinatarios_it_autorizados === 1) &&
+      JSON.stringify(actualPreview) === JSON.stringify(actualPreviewRetry) && writes === 0,
+      'previsualización pública sin argumentos selecciona dinámicamente IT y simula siete reglas estables sin escrituras');
+
+    const absentPreviewCtx = buildActualPreviewContext({ Audiencias: [DB.Audiencias] });
+    ctxCrearV18_ = () => absentPreviewCtx;
+    const absentPreview = previsualizarInstalacionReglasITActualV19();
+    afirmar(absentPreview.audiencias_codigo_it_encontradas === 0 && absentPreview.reglas_propuestas.length === 0 &&
+      !absentPreview.apta_para_instalar && absentPreview.errores.some(error => /No existe una audiencia/.test(error)),
+      'previsualización bloquea audiencia IT ausente y no infiere otra audiencia');
+
+    const multiplePreviewCtx = buildActualPreviewContext({ Audiencias: [DB.Audiencias,
+      ['A-IT-1', 'IT', 'IT 1', '', true, '', ''], ['A-IT-2', 'IT', 'IT 2', '', true, '', '']] });
+    ctxCrearV18_ = () => multiplePreviewCtx;
+    const multiplePreview = previsualizarInstalacionReglasITActualV19();
+    afirmar(multiplePreview.audiencias_codigo_it_encontradas === 2 && multiplePreview.audiencia === null &&
+      multiplePreview.reglas_propuestas.length === 0 && !multiplePreview.apta_para_instalar,
+      'previsualización bloquea códigos IT duplicados sin seleccionar arbitrariamente');
+
+    const inactivePreviewCtx = buildActualPreviewContext({ MiembrosAudiencia: [DB.MiembrosAudiencia,
+      ['MI-IT', 'A-IT-CENTRAL', 'IT', 'it@example.test', 'GLOBAL', '', false, '', '']] });
+    ctxCrearV18_ = () => inactivePreviewCtx;
+    const inactivePreview = previsualizarInstalacionReglasITActualV19();
+    afirmar(!inactivePreview.apta_para_instalar && inactivePreview.audiencias_reutilizables.length === 0 &&
+      inactivePreview.errores.some(error => /no tiene identidad y permiso explícito/.test(error)),
+      'previsualización bloquea audiencia cuyo único miembro está inactivo o no es elegible');
+
+    const noPermissionTables = { Permisos: [DB.Permisos, ...targets.slice(0, -1).map(id => ['it@example.test', 'IT', id])] };
+    const noPermissionCtx = buildActualPreviewContext(noPermissionTables);
+    ctxCrearV18_ = () => noPermissionCtx;
+    const noPermissionPreview = previsualizarInstalacionReglasITActualV19();
+    afirmar(!noPermissionPreview.apta_para_instalar && noPermissionPreview.errores.length > 0 &&
+      noPermissionPreview.destinatarios_autorizados_simulados.some(row => row.errores.length > 0),
+      'previsualización bloquea cobertura IT incompleta en una operación');
+
+    const priorConflictCtx = buildActualPreviewContext({ ReglasNotificacion: [DB.ReglasNotificacion,
+      ['R-CONFLICT', NOTIFICACION_V19_SALIDA_EVENTO_, 'RESPONSABLE_MOVIMIENTO', '', 'SV-SS', 'EMAIL', true, '', '', '']] });
+    ctxCrearV18_ = () => priorConflictCtx;
+    const priorConflictPreview = previsualizarInstalacionReglasITActualV19();
+    afirmar(!priorConflictPreview.apta_para_instalar && priorConflictPreview.errores.some(error => /SV-SS: existe una regla exacta incompatible/.test(error)),
+      'previsualización pública bloquea una regla previa incompatible');
+
+    const smallCapacityCtx = buildActualPreviewContext();
+    ctxLeerTablaV18_(smallCapacityCtx, 'ReglasNotificacion');
+    const smallRuleSheet = ctxHojaV18_(smallCapacityCtx, 'ReglasNotificacion');
+    smallRuleSheet.getMaxRows = () => smallCapacityCtx._rowBounds.ReglasNotificacion.firstAvailableRow + 2;
+    ctxCrearV18_ = () => smallCapacityCtx;
+    const smallCapacityPreview = previsualizarInstalacionReglasITActualV19();
+    afirmar(!smallCapacityPreview.apta_para_instalar && !smallCapacityPreview.capacidad.suficiente_sin_expandir &&
+      smallCapacityPreview.errores.some(error => /capacidad física/.test(error)),
+      'previsualización informa capacidad física insuficiente antes de cualquier escritura');
+
+    authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
+    invalid(() => previsualizarInstalacionReglasITActualV19());
+    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', usuario_id: 'U-ADMIN' });
+
     const noITTables = { ...tables, Permisos: [DB.Permisos, ['it@example.test', 'ADMIN', '*']] };
     const noITSessions = Object.fromEntries(Object.entries(noITTables).map(([name, data]) => [name, ctxPruebaHojaDBV18_(data)]));
     ctxCrearV18_ = () => contextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => noITSessions[name] || null }) });
