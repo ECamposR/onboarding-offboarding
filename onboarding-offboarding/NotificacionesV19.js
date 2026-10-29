@@ -1533,6 +1533,365 @@ function diagnosticarOutboxSalidaEfectivaV19() {
   return result;
 }
 
+const NOTIFICACION_V19_RECUPERAR_SALIDA_INTENT_ACTION_ = 'RECUPERAR_MATERIALIZACION_SALIDA_V19_INTENCION';
+const NOTIFICACION_V19_RECUPERAR_SALIDA_DONE_ACTION_ = 'RECUPERAR_MATERIALIZACION_SALIDA_V19_VERIFICADA';
+
+/** Solo inspecciona filas físicas relacionadas con el evento; recoge también restos sin ID lógico. */
+function notificacionV19FilasFisicasEntregaEvento_(ctx, event) {
+  const sheet = ctxHojaV18_(ctx, 'Notificaciones');
+  const last = Number(sheet.getLastRow());
+  if (last < 2) return [];
+  const width = DB.Notificaciones.length;
+  const range = sheet.getRange(2, 1, last - 1, width);
+  const values = range.getValues(), formulas = range.getFormulas();
+  const idx = Object.fromEntries(DB.Notificaciones.map((column, i) => [column, i]));
+  const rows = [];
+  values.forEach((row, offset) => {
+    const eventId = String(row[idx.evento_id] || '');
+    const movementId = String(row[idx.movimiento_id] || '');
+    const code = String(row[idx.evento_codigo] || '');
+    const key = String(row[idx.clave_deduplicacion] || '');
+    if (eventId !== event.evento_id && !(movementId === event.movimiento_id && (!code || code === event.evento_codigo)) &&
+        !key.startsWith(String(event.evento_id) + '|EMAIL|')) return;
+    const data = {};
+    DB.Notificaciones.forEach((name, column) => { data[name] = row[column]; });
+    rows.push({ rowNumber: offset + 2, data, has_formula: (formulas[offset] || []).some(value => String(value || '') !== '') });
+  });
+  return rows;
+}
+
+function notificacionV19FilasEntregaSinEventoFisico_(ctx) {
+  const sheet = ctxHojaV18_(ctx, 'Notificaciones');
+  const last = Number(sheet.getLastRow());
+  if (last < 2) return [];
+  const range = sheet.getRange(2, 1, last - 1, DB.Notificaciones.length);
+  const values = range.getValues(), formulas = range.getFormulas();
+  const eventIndex = DB.Notificaciones.indexOf('evento_id');
+  return values.reduce((rows, row, offset) => {
+    const formula = (formulas[offset] || []).some(value => String(value || '') !== '');
+    const present = row.some(value => value !== '' && value !== null && value !== undefined);
+    if (!String(row[eventIndex] || '').trim() && (present || formula)) rows.push(offset + 2);
+    return rows;
+  }, []);
+}
+
+function notificacionV19RecuperacionAuditIds_(eventId) {
+  return { intent: 'EV19:ADMIN:RECUPERAR_MATERIALIZACION_SALIDA:' + eventId + ':INTENCION',
+    done: 'EV19:ADMIN:RECUPERAR_MATERIALIZACION_SALIDA:' + eventId + ':VERIFICADA' };
+}
+
+function notificacionV19ExigirEsquemaRecuperacion_(ctx) {
+  salidaEfectivaV19ExigirEsquema17_(ctx);
+  ['EventosNotificacion', 'Notificaciones', 'Auditoria', 'Configuracion', 'Personas', 'Operaciones', 'ContinuidadAccesos'].forEach(table => {
+    const headers = ctxCabecerasV18_(ctx, table);
+    if (JSON.stringify(headers) !== JSON.stringify(DB[table]) || JSON.stringify(ctx._physicalHeaders[table] || []) !== JSON.stringify(DB[table])) {
+      throw new Error('Encabezados incompatibles en ' + table + '.');
+    }
+  });
+}
+
+function notificacionV19InsertarEntregaRecuperacion_(ctx, delivery) {
+  ctxLeerTablaV18_(ctx, 'Notificaciones');
+  const sheet = ctxHojaV18_(ctx, 'Notificaciones');
+  const row = Math.max(2, Number(ctx._rowBounds.Notificaciones.lastDataRow || 1) + 1);
+  if (row > Number(sheet.getMaxRows())) throw new Error('No hay fila física disponible para la entrega faltante; no se ampliará la hoja.');
+  const range = sheet.getRange(row, 1, 1, DB.Notificaciones.length);
+  const values = range.getValues()[0] || [], formulas = range.getFormulas()[0] || [];
+  if (values.some(value => value !== '' && value !== null && value !== undefined) || formulas.some(value => String(value || '') !== '')) {
+    throw new Error('La fila física de destino contiene datos o fórmulas; no se sobrescribirá.');
+  }
+  notificacionV19InsertarFilasLogicas_(ctx, 'Notificaciones', [delivery]);
+}
+
+function notificacionV19RecuperacionPlan_(ctx, eventId, profile) {
+  const result = { evento_id: String(eventId || ''), estado: 'BLOQUEADA', recuperable: false,
+    motivo_bloqueo: [], entregas_existentes: 0, entregas_esperadas: 0, entregas_faltantes: 0,
+    entregas_compatibles: 0, evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_ };
+  try {
+    notificacionV19ExigirEsquemaRecuperacion_(ctx);
+    const flags = ctxLeerTablaV18_(ctx, 'Configuracion');
+    const flag = name => flags.filter(row => row.clave === name);
+    const proc = flag('PROCEDIMIENTOS_V19_ACTIVO'), notifications = flag('NOTIFICACIONES_V19_ACTIVAS');
+    if (proc.length !== 1 || String(proc[0].valor || '').trim().toUpperCase() !== 'NO') result.motivo_bloqueo.push('La barrera de procedimientos debe permanecer exactamente en NO.');
+    if (notifications.length !== 1 || String(notifications[0].valor || '').trim().toUpperCase() !== 'NO') result.motivo_bloqueo.push('La barrera de notificaciones debe permanecer exactamente en NO.');
+    if (typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== 'undefined' && SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== false) result.motivo_bloqueo.push('La barrera de código del circuito IT debe permanecer cerrada.');
+    const config = notificacionV19Config_(ctx);
+    if (config.problemas.length || config.modo !== 'PRODUCCION') result.motivo_bloqueo.push('La configuración vigente no permite reconstruir una materialización de producción sin ambigüedad.');
+
+    const allEvents = ctxLeerTablaV18_(ctx, 'EventosNotificacion');
+    const idMatches = allEvents.filter(row => String(row.evento_id || '') === result.evento_id);
+    if (idMatches.length !== 1) throw new Error('El ID exacto no identifica un único evento lógico.');
+    const event = idMatches[0];
+    result.estado_evento = event.estado;
+    if (event.estado === 'ERROR') {
+      result.error_clasificacion = 'ERROR_DE_MATERIALIZACION';
+      result.error_materializacion = notificacionV19SanitizarError_(event.ultimo_error || '');
+    }
+    if (event.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_) throw new Error('El evento no corresponde a SALIDA_EFECTIVA_CONFIRMADA.');
+    if (!['ERROR', 'PROCESADO'].includes(event.estado)) throw new Error('Solo se admite ERROR o el cierre de una recuperación previa verificable.');
+    if (event.estado === 'ERROR' && !String(event.ultimo_error || '').trim()) throw new Error('ERROR carece de evidencia textual del fallo de materialización.');
+    if (event.estado === 'PROCESADO' && !event.procesado_en) throw new Error('PROCESADO no tiene timestamp y no puede atribuirse a una recuperación interrumpida.');
+    if (event.procesado_en && event.estado === 'ERROR') throw new Error('El evento combina ERROR con procesado_en; requiere investigación.');
+    const physicalEvents = notificacionV19SalidaCandidatosFisicos_(ctx, event.movimiento_id, event);
+    if (physicalEvents.length !== 1 || physicalEvents[0].has_formula || physicalEvents[0].data.evento_id !== event.evento_id) {
+      throw new Error('La fila física del evento está duplicada, incompleta o contiene fórmulas.');
+    }
+    const movementRows = ctxFilasPorIndiceV18_(ctx, 'Movimientos', 'movimiento_id', event.movimiento_id);
+    if (movementRows.length !== 1) throw new Error('El movimiento de origen no es único.');
+    const confirmation = notificacionV19SalidaValidarConfirmacionPersistida_(ctx, movementRows[0].data);
+    if (confirmation.estado !== 'CONFIRMACION_COMPLETA') throw new Error('La confirmación explícita y su auditoría no son válidas: ' + confirmation.estado + '.');
+    const expectedEvent = notificacionV19SalidaEventoEsperado_(ctx, confirmation);
+    if (!notificacionV19SalidaCoincideEvento_(event, expectedEvent)) throw new Error('El evento no coincide con la clave determinista y el snapshot confirmado.');
+    result.clave_negocio = expectedEvent.dedupe_key;
+    result.confirmacion_validada = true;
+
+    const related = notificacionV19FilasFisicasEntregaEvento_(ctx, event);
+    result.entregas_existentes = related.length;
+    const unattributedDeliveryRows = notificacionV19FilasEntregaSinEventoFisico_(ctx);
+    if (unattributedDeliveryRows.length) throw new Error('Existen filas físicas de entrega sin evento_id; no se puede descartar que correspondan a la materialización interrumpida.');
+    if (related.some(row => row.has_formula)) throw new Error('Hay fórmulas en filas de entrega relacionadas.');
+    const deliveryRows = ctxLeerTablaV18_(ctx, 'Notificaciones');
+    const resolver = notificacionV19ResolverDestinatarios_(ctx, event);
+    if (!resolver.destinatarios.length || resolver.diagnosticos.length) throw new Error('El resolvedor actual no puede validar inequívocamente la audiencia IT.');
+    const expectedDeliveries = resolver.destinatarios.map(recipient => ({
+      email: notificacionV19Email_(recipient.email), modo: 'PRODUCCION',
+      key: [event.evento_id, 'EMAIL', notificacionV19Email_(recipient.email)].join('|')
+    })).sort((a, b) => a.key.localeCompare(b.key));
+    if (expectedDeliveries.some(row => !row.email) || new Set(expectedDeliveries.map(row => row.email)).size !== expectedDeliveries.length) {
+      throw new Error('Destinatarios esperados vacíos o duplicados.');
+    }
+    result.entregas_esperadas = expectedDeliveries.length;
+    const relatedData = related.map(row => row.data);
+    const ids = relatedData.map(row => String(row.notificacion_id || ''));
+    const keys = relatedData.map(row => String(row.clave_deduplicacion || ''));
+    if (ids.some(id => !id) || new Set(ids).size !== ids.length || new Set(keys).size !== keys.length) throw new Error('IDs o claves de deduplicación duplicados o vacíos en entregas relacionadas.');
+    const byKey = new Map();
+    relatedData.forEach(row => {
+      if (byKey.has(String(row.clave_deduplicacion || ''))) throw new Error('Clave de deduplicación repetida.');
+      byKey.set(String(row.clave_deduplicacion || ''), row);
+    });
+    for (const row of relatedData) {
+      if (!expectedDeliveries.some(expected => expected.key === row.clave_deduplicacion)) throw new Error('Existe una entrega extra o con clave ajena a la resolución actual.');
+      const expectedRow = expectedDeliveries.find(expected => expected.key === row.clave_deduplicacion);
+      if (row.evento_id !== event.evento_id || row.movimiento_id !== event.movimiento_id || row.evento_codigo !== event.evento_codigo ||
+          !expectedRow || notificacionV19Email_(row.destinatario) !== expectedRow.email || row.canal !== 'EMAIL' || row.modo !== 'PRODUCCION') {
+        throw new Error('Una entrega existente contradice el evento o el canal esperado.');
+      }
+      if (deliveryRows.filter(candidate => candidate.notificacion_id === row.notificacion_id).length !== 1) throw new Error('ID de entrega repetido fuera del evento relacionado.');
+      if (row.estado === 'ERROR') throw new Error('Una entrega tiene ERROR propio de envío; no se reintentará como fallo de materialización.');
+      if (row.estado !== 'PENDIENTE' || Number(row.intentos || 0) !== 0 || row.procesando_at || row.enviado_at) {
+        throw new Error('Una entrega está ' + String(row.estado || 'SIN_ESTADO') + ' o tiene intentos; no se reintentará.');
+      }
+    }
+    result.entregas_compatibles = relatedData.length;
+    result.entregas_faltantes = expectedDeliveries.filter(row => !byKey.has(row.key)).length;
+    const allKeys = deliveryRows.filter(row => row.clave_deduplicacion && expectedDeliveries.some(exp => exp.key === row.clave_deduplicacion));
+    if (allKeys.length !== relatedData.length) throw new Error('Hay claves de entrega duplicadas u ocultas en el lector lógico.');
+
+    const auditIds = notificacionV19RecuperacionAuditIds_(event.evento_id);
+    const audits = ctxLeerTablaV18_(ctx, 'Auditoria');
+    const intentRows = audits.filter(row => row.evento_id === auditIds.intent);
+    const doneRows = audits.filter(row => row.evento_id === auditIds.done);
+    if (intentRows.length > 1 || doneRows.length > 1) throw new Error('Auditoría de recuperación duplicada.');
+    const intent = intentRows[0] || null, done = doneRows[0] || null;
+    if (intent && (intent.accion !== NOTIFICACION_V19_RECUPERAR_SALIDA_INTENT_ACTION_ || intent.entidad !== 'EVENTO_NOTIFICACION' || intent.entidad_id !== event.evento_id)) throw new Error('Intención de recuperación contradictoria.');
+    if (done && (done.accion !== NOTIFICACION_V19_RECUPERAR_SALIDA_DONE_ACTION_ || done.entidad !== 'EVENTO_NOTIFICACION' || done.entidad_id !== event.evento_id)) throw new Error('Resultado de recuperación contradictorio.');
+    let intentData = null;
+    if (intent) {
+      try { intentData = JSON.parse(String(intent.valor_nuevo || '{}')); } catch (_) { throw new Error('No se puede leer la intención previa de recuperación.'); }
+      let intentBefore;
+      try { intentBefore = JSON.parse(String(intent.valor_anterior || '{}')); } catch (_) { intentBefore = null; }
+      if (!intent.usuario || !Number.isFinite(new Date(intent.fecha_hora).getTime()) || !intentBefore || intentBefore.estado !== 'ERROR' ||
+          !intentData.actor_usuario_id || intentData.evento_id !== event.evento_id || intentData.clave_negocio !== expectedEvent.dedupe_key ||
+          JSON.stringify((intentData.entregas || []).map(row => row.clave_hash).sort()) !== JSON.stringify(expectedDeliveries.map(row => notificacionV19HashValidacionReglas_(row.key)).sort())) {
+        throw new Error('La intención previa no coincide con la confirmación o los destinatarios actuales.');
+      }
+      const plannedByHash = new Map((intentData.entregas || []).map(row => [row.clave_hash, row.notificacion_id]));
+      if (plannedByHash.size !== expectedDeliveries.length || [...plannedByHash.values()].some(id => !id) || new Set(plannedByHash.values()).size !== plannedByHash.size) {
+        throw new Error('La intención contiene IDs vacíos o duplicados.');
+      }
+      const relatedIds = new Set(relatedData.map(row => row.notificacion_id));
+      for (const id of plannedByHash.values()) {
+        const matches = deliveryRows.filter(row => row.notificacion_id === id);
+        if (matches.length > 1 || matches.length === 1 && !relatedIds.has(id)) throw new Error('Un ID comprometido en la intención colisiona con otra entrega.');
+      }
+      for (const row of relatedData) {
+        if (plannedByHash.get(notificacionV19HashValidacionReglas_(row.clave_deduplicacion)) !== row.notificacion_id) throw new Error('Una entrega física no coincide con el ID comprometido en la intención.');
+      }
+    }
+    if (done) {
+      let doneData;
+      try { doneData = JSON.parse(String(done.valor_nuevo || '{}')); } catch (_) { doneData = null; }
+      let doneBefore;
+      try { doneBefore = JSON.parse(String(done.valor_anterior || '{}')); } catch (_) { doneBefore = null; }
+      if (!intent || !doneData || doneData.intencion_id !== auditIds.intent || doneData.evento_estado !== 'PROCESADO' ||
+          doneData.verificado !== true || doneData.entregas_pendientes_verificadas !== expectedDeliveries.length ||
+          !doneBefore || doneBefore.intencion_id !== auditIds.intent ||
+          !Number.isFinite(new Date(done.fecha_hora).getTime()) || doneData.actor_usuario_id !== intentData.actor_usuario_id ||
+          intent.usuario !== done.usuario || new Date(done.fecha_hora).getTime() < new Date(intent.fecha_hora).getTime() ||
+          event.estado !== 'PROCESADO' || relatedData.length !== expectedDeliveries.length) throw new Error('La auditoría de resultado no demuestra una recuperación completa.');
+      result.estado = 'RECUPERACION_VERIFICADA';
+      result.recuperable = false;
+      result.audit_intencion = true;
+      result.audit_resultado = true;
+      return result;
+    }
+    if (event.estado === 'PROCESADO' && !intent) throw new Error('PROCESADO sin intención no puede atribuirse a una recuperación segura.');
+    if (event.estado === 'PROCESADO' && result.entregas_faltantes) throw new Error('PROCESADO no tiene todas las entregas esperadas.');
+    if (profile && intent && intent.usuario !== authNormalizarEmail_(profile.email || '')) throw new Error('La recuperación iniciada por otra identidad administrativa requiere revisión.');
+    result.audit_intencion = !!intent;
+    result.audit_resultado = false;
+    result.estado = event.estado === 'PROCESADO' ? 'RECUPERACION_AUDITADA_PENDIENTE_DE_CIERRE' : 'RECUPERABLE';
+    result.recuperable = !result.motivo_bloqueo.length && (event.estado === 'ERROR' || !!intent);
+    result.entregas_faltantes = Math.max(0, result.entregas_esperadas - result.entregas_compatibles);
+  } catch (error) {
+    result.motivo_bloqueo.push(notificacionV19SanitizarError_(error));
+  }
+  if (result.motivo_bloqueo.length) { result.estado = 'BLOQUEADA'; result.recuperable = false; }
+  return result;
+}
+
+/** Función pública de lectura. No crea auditorías, entregas ni eventos, y nunca llama al worker. */
+function previsualizarRecuperacionEventosErrorSalidaEfectivaV19() {
+  authExigirAdminGlobal_();
+  const ctx = ctxCrearV18_();
+  const result = { solo_lectura: true, esquema_requerido: '1.7.0', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_,
+    flags_cerrados: false, candidatos_error: 0, recuperables: 0, bloqueados: 0, casos: [], errores: [] };
+  try {
+    notificacionV19ExigirEsquemaRecuperacion_(ctx);
+    const config = ctxLeerTablaV18_(ctx, 'Configuracion');
+    const proc = config.filter(row => row.clave === 'PROCEDIMIENTOS_V19_ACTIVO');
+    const notif = config.filter(row => row.clave === 'NOTIFICACIONES_V19_ACTIVAS');
+    result.flags_cerrados = proc.length === 1 && notif.length === 1 && String(proc[0].valor || '').trim().toUpperCase() === 'NO' && String(notif[0].valor || '').trim().toUpperCase() === 'NO' && SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === false;
+    const events = ctxLeerTablaV18_(ctx, 'EventosNotificacion').filter(event => event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ && event.estado === 'ERROR');
+    result.candidatos_error = events.length;
+    result.casos = events.slice(0, 20).map(event => notificacionV19RecuperacionPlan_(ctx, event.evento_id));
+    result.recuperables = result.casos.filter(item => item.recuperable).length;
+    result.bloqueados = result.casos.filter(item => !item.recuperable).length + Math.max(0, events.length - result.casos.length);
+    result.casos_omitidos = Math.max(0, events.length - result.casos.length);
+    if (!events.length) result.estado = 'SIN_EVENTOS_ERROR';
+    else result.estado = result.bloqueados ? 'REVISION_REQUERIDA' : 'RECUPERACION_PREPARABLE';
+  } catch (error) {
+    result.errores.push(notificacionV19SanitizarError_(error));
+    result.estado = 'DIAGNOSTICO_BLOQUEADO';
+  }
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+/**
+ * Recuperación interna, no endpoint ni función de menú. Solo crea las entregas
+ * PENDIENTE faltantes y cierra el evento tras verificarlas; nunca despacha.
+ */
+function notificacionV19RecuperarEventoErrorSalidaInterno_(eventId) {
+  const initialProfile = authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) notificacionV19Error_('no se pudo adquirir ScriptLock para recuperación.');
+  try {
+    const profile = authExigirAdminGlobal_();
+    if (authNormalizarEmail_(profile.email || '') !== authNormalizarEmail_(initialProfile.email || '') ||
+        String(profile.usuario_id || '') !== String(initialProfile.usuario_id || '')) {
+      notificacionV19Error_('la identidad ADMIN cambió durante la adquisición del lock.');
+    }
+    if (!String(profile.usuario_id || '').trim() || !notificacionV19Email_(profile.email)) notificacionV19Error_('la sesión ADMIN carece de identidad nominativa verificable.');
+    const ctx = ctxCrearV18_();
+    const plan = notificacionV19RecuperacionPlan_(ctx, eventId, profile);
+    if (!plan.recuperable && plan.estado !== 'RECUPERACION_VERIFICADA') notificacionV19Error_('recuperación bloqueada: ' + plan.motivo_bloqueo.join('; '));
+    if (plan.estado === 'RECUPERACION_VERIFICADA') return { ok: true, estado: 'YA_RECUPERADA', evento_id: plan.evento_id };
+    const event = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', String(eventId));
+    const confirmation = notificacionV19SalidaValidarConfirmacionPersistida_(ctx,
+      notificacionV19PorId_(ctx, 'Movimientos', 'movimiento_id', event.movimiento_id));
+    const expected = notificacionV19SalidaEventoEsperado_(ctx, confirmation);
+    const recipients = notificacionV19ResolverDestinatarios_(ctx, event);
+    if (!recipients.destinatarios.length || recipients.diagnosticos.length) notificacionV19Error_('no se pudo resolver destinatario IT bajo lock.');
+    const expectedDeliveries = recipients.destinatarios.map(recipient => {
+      const email = notificacionV19Email_(recipient.email);
+      return { email, key: [event.evento_id, 'EMAIL', email].join('|'), modo: 'PRODUCCION' };
+    }).sort((a, b) => a.key.localeCompare(b.key));
+    const related = notificacionV19FilasFisicasEntregaEvento_(ctx, event).map(row => row.data);
+    const byKey = new Map(related.map(row => [row.clave_deduplicacion, row]));
+    const allDeliveryRows = ctxLeerTablaV18_(ctx, 'Notificaciones');
+    const auditIds = notificacionV19RecuperacionAuditIds_(event.evento_id);
+    let audits = ctxLeerTablaV18_(ctx, 'Auditoria');
+    let intent = audits.find(row => row.evento_id === auditIds.intent);
+    let intentData;
+    if (intent) intentData = JSON.parse(String(intent.valor_nuevo || '{}'));
+    else {
+      const idByKey = new Map();
+      expectedDeliveries.forEach(row => {
+        const existing = byKey.get(row.key);
+        const id = existing ? existing.notificacion_id : dbNuevoId_();
+        if (!existing && allDeliveryRows.some(deliveryRow => deliveryRow.notificacion_id === id)) {
+          notificacionV19Error_('el generador de IDs colisionó con una entrega existente.');
+        }
+        idByKey.set(row.key, id);
+      });
+      if (new Set([...idByKey.values()]).size !== idByKey.size) notificacionV19Error_('el generador de IDs produjo duplicados.');
+      intentData = { evento_id: event.evento_id, movimiento_id: event.movimiento_id, clave_negocio: expected.dedupe_key,
+        confirmacion_id: confirmation.confirmacion_id, actor_usuario_id: profile.usuario_id, entregas: expectedDeliveries.map(row => ({
+          notificacion_id: idByKey.get(row.key), clave_hash: notificacionV19HashValidacionReglas_(row.key)
+        })).sort((a, b) => a.clave_hash.localeCompare(b.clave_hash)) };
+      ctxInsertarFilasV18_(ctx, 'Auditoria', [{ evento_id: auditIds.intent, fecha_hora: new Date(), usuario: profile.email,
+        entidad: 'EVENTO_NOTIFICACION', entidad_id: event.evento_id, accion: NOTIFICACION_V19_RECUPERAR_SALIDA_INTENT_ACTION_,
+        valor_anterior: JSON.stringify({ estado: event.estado, entregas_existentes: related.length }), valor_nuevo: JSON.stringify(intentData),
+        motivo: 'Recuperar únicamente la materialización ERROR; no implica envío de correo.' }]);
+      ctxInvalidarTablaV18_(ctx, 'Auditoria');
+      audits = ctxLeerTablaV18_(ctx, 'Auditoria');
+      const matches = audits.filter(row => row.evento_id === auditIds.intent);
+      if (matches.length !== 1 || matches[0].accion !== NOTIFICACION_V19_RECUPERAR_SALIDA_INTENT_ACTION_ || matches[0].usuario !== profile.email) notificacionV19Error_('no se verificó la intención durable.');
+      intent = matches[0];
+    }
+    const idsByHash = new Map((intentData.entregas || []).map(row => [row.clave_hash, row.notificacion_id]));
+    if (intentData.actor_usuario_id !== profile.usuario_id) notificacionV19Error_('la intención pertenece a otra identidad administrativa.');
+    for (const expectedDelivery of expectedDeliveries) {
+      const keyHash = notificacionV19HashValidacionReglas_(expectedDelivery.key);
+      const plannedId = idsByHash.get(keyHash);
+      if (!plannedId) notificacionV19Error_('la intención no contiene ID para una entrega esperada.');
+      const existing = byKey.get(expectedDelivery.key);
+      if (existing) {
+        if (existing.notificacion_id !== plannedId) notificacionV19Error_('la entrega existente contradice el ID de intención.');
+        continue;
+      }
+      const delivery = notificacionV19CrearEntregaObjeto_(event, expectedDelivery.email, 'PRODUCCION');
+      delivery.notificacion_id = plannedId;
+      if (delivery.clave_deduplicacion !== expectedDelivery.key) notificacionV19Error_('la clave generada no coincide con el plan.');
+      notificacionV19InsertarEntregaRecuperacion_(ctx, delivery);
+      ctxInvalidarTablaV18_(ctx, 'Notificaciones');
+      byKey.set(expectedDelivery.key, notificacionV19PorId_(ctx, 'Notificaciones', 'notificacion_id', plannedId));
+    }
+    const finalDeliveries = notificacionV19FilasFisicasEntregaEvento_(ctx, event).map(row => row.data);
+    const exact = finalDeliveries.length === expectedDeliveries.length && expectedDeliveries.every(exp => {
+      const rows = finalDeliveries.filter(row => row.clave_deduplicacion === exp.key);
+      return rows.length === 1 && rows[0].notificacion_id === idsByHash.get(notificacionV19HashValidacionReglas_(exp.key)) &&
+        rows[0].evento_id === event.evento_id && rows[0].movimiento_id === event.movimiento_id &&
+        rows[0].evento_codigo === event.evento_codigo && notificacionV19Email_(rows[0].destinatario) === exp.email &&
+        rows[0].canal === 'EMAIL' && rows[0].modo === 'PRODUCCION';
+    });
+    if (!exact || finalDeliveries.some(row => row.estado !== 'PENDIENTE' || Number(row.intentos || 0) !== 0)) notificacionV19Error_('materialización posterior incompleta o con estado de entrega no seguro.');
+    ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
+    const currentEvent = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', event.evento_id);
+    if (currentEvent.estado === 'ERROR') notificacionV19ActualizarFila_(ctx, 'EventosNotificacion', 'evento_id', event.evento_id,
+      { estado: 'PROCESADO', procesado_en: new Date(), ultimo_error: '' });
+    ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
+    const verifiedEvent = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', event.evento_id);
+    const finalPlan = notificacionV19RecuperacionPlan_(ctx, event.evento_id, profile);
+    if (!verifiedEvent || verifiedEvent.estado !== 'PROCESADO' || finalPlan.motivo_bloqueo.length) notificacionV19Error_('no se pudo verificar el cierre del evento.');
+    const doneExisting = ctxLeerTablaV18_(ctx, 'Auditoria').filter(row => row.evento_id === auditIds.done);
+    if (!doneExisting.length) {
+      ctxInsertarFilasV18_(ctx, 'Auditoria', [{ evento_id: auditIds.done, fecha_hora: new Date(), usuario: profile.email,
+        entidad: 'EVENTO_NOTIFICACION', entidad_id: event.evento_id, accion: NOTIFICACION_V19_RECUPERAR_SALIDA_DONE_ACTION_,
+        valor_anterior: JSON.stringify({ intencion_id: auditIds.intent }), valor_nuevo: JSON.stringify({ intencion_id: auditIds.intent,
+          evento_estado: 'PROCESADO', entregas_pendientes_verificadas: finalDeliveries.length,
+          actor_usuario_id: profile.usuario_id, verificado: true }),
+        motivo: 'Materialización y evento verificadas; no se realizó despacho.' }]);
+    }
+    ctxInvalidarTablaV18_(ctx, 'Auditoria');
+    const done = ctxLeerTablaV18_(ctx, 'Auditoria').filter(row => row.evento_id === auditIds.done);
+    if (done.length !== 1 || done[0].accion !== NOTIFICACION_V19_RECUPERAR_SALIDA_DONE_ACTION_ || done[0].usuario !== profile.email) notificacionV19Error_('resultado de recuperación no verificable.');
+    return { ok: true, estado: 'RECUPERADA_Y_VERIFICADA', evento_id: event.evento_id, entregas_pendientes: finalDeliveries.length, correo_enviado: false };
+  } finally { lock.releaseLock(); }
+}
+
 function notificacionV19AuditoriaIntervencion_(ctx, intentId, completedId, intentAction, completedAction, entity, entityId) {
   const rows = ctxLeerTablaV18_(ctx, 'Auditoria');
   const get = id => {

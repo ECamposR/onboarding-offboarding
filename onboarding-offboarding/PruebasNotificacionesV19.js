@@ -325,6 +325,13 @@ function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
       });
       return range;
     };
+    const notificationSheet = sheets.Notificaciones;
+    const notificationGetRange = notificationSheet.getRange;
+    notificationSheet.getRange = (row, column, height, width) => {
+      const range = notificationGetRange(row, column, height, width);
+      range.getFormulas = () => Array.from({ length: height }, () => Array.from({ length: width }, () => ''));
+      return range;
+    };
     return baseContextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
   };
   const ctx = makeCtx({});
@@ -424,7 +431,171 @@ function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
       ctxCrearV18_ = () => makeCtx({ flag: 'SI' });
       invalid(() => notificacionV19ReconciliarOutboxSalidaEfectivaInterno_());
     } finally { authExigirAdminGlobal_ = originals.admin; ctxCrearV18_ = originals.ctx; LockService.getScriptLock = originals.lock; }
-    return { ok: true, escenarios: 12, eventos_creados_en_fixtures: true, envios: 0 };
+
+    const recoveryCtx = makeCtx({});
+    notificacionV19ActualizarFila_(recoveryCtx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'NO' });
+    notificacionV19ActualizarFila_(recoveryCtx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_MODO', { valor: 'PRODUCCION' });
+    const recoveryEvent = notificacionV19EncolarSalidaEfectivaBajoLock_(recoveryCtx, 'M-OUTBOX');
+    notificacionV19ActualizarFila_(recoveryCtx, 'EventosNotificacion', 'evento_id', recoveryEvent.evento_id,
+      { estado: 'ERROR', ultimo_error: 'fixture: fallo durante materialización' });
+    const savedRecovery = { auth: authExigirAdminGlobal_, context: ctxCrearV18_, resolver: notificacionV19ResolverDestinatarios_,
+      lock: LockService.getScriptLock, logger: Logger.log, insert: notificacionV19InsertarFilasLogicas_,
+      insertRows: ctxInsertarFilasV18_ };
+    const createErrorFixture = () => {
+      const fixture = makeCtx({});
+      notificacionV19ActualizarFila_(fixture, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'NO' });
+      notificacionV19ActualizarFila_(fixture, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_MODO', { valor: 'PRODUCCION' });
+      const created = notificacionV19EncolarSalidaEfectivaBajoLock_(fixture, 'M-OUTBOX');
+      notificacionV19ActualizarFila_(fixture, 'EventosNotificacion', 'evento_id', created.evento_id,
+        { estado: 'ERROR', ultimo_error: 'fixture: error de materialización' });
+      return { ctx: fixture, eventId: created.evento_id };
+    };
+    let recoveryMailCalls = 0;
+    authExigirAdminGlobal_ = () => ({ usuario_id: 'U-ADMIN', email: 'admin@example.test' });
+    ctxCrearV18_ = () => recoveryCtx;
+    notificacionV19ResolverDestinatarios_ = () => ({ destinatarios: [{ email: 'it@example.test' }], diagnosticos: [] });
+    LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
+    Logger.log = () => {};
+    try {
+      const preview = previsualizarRecuperacionEventosErrorSalidaEfectivaV19();
+      afirmar(preview.solo_lectura && preview.candidatos_error === 1 && preview.recuperables === 1 &&
+        ctxLeerTablaV18_(recoveryCtx, 'Auditoria').every(row => !String(row.evento_id || '').includes('RECUPERAR_MATERIALIZACION')),
+        'previsualización de recuperación es read-only y valida evento ERROR elegible');
+      let interruptDelivery = true;
+      notificacionV19InsertarFilasLogicas_ = function(context, table, objects) {
+        const written = savedRecovery.insert(context, table, objects);
+        if (table === 'Notificaciones' && interruptDelivery) { interruptDelivery = false; throw new Error('fixture: corte posterior a entrega'); }
+        return written;
+      };
+      ctxInvalidarTablaV18_(recoveryCtx, 'Notificaciones');
+      invalid(() => notificacionV19RecuperarEventoErrorSalidaInterno_(recoveryEvent.evento_id));
+      afirmar(ctxLeerTablaV18_(recoveryCtx, 'Notificaciones').length === 1 &&
+        notificacionV19PorId_(recoveryCtx, 'EventosNotificacion', 'evento_id', recoveryEvent.evento_id).estado === 'ERROR',
+        'interrupción tras una entrega conserva ERROR y materialización parcial auditable');
+      notificacionV19InsertarFilasLogicas_ = savedRecovery.insert;
+      ctxInvalidarTablaV18_(recoveryCtx, 'Notificaciones');
+      const recovered = notificacionV19RecuperarEventoErrorSalidaInterno_(recoveryEvent.evento_id);
+      afirmar(recovered.ok && recovered.estado === 'RECUPERADA_Y_VERIFICADA' &&
+        ctxLeerTablaV18_(recoveryCtx, 'Notificaciones').length === 1 &&
+        notificacionV19PorId_(recoveryCtx, 'EventosNotificacion', 'evento_id', recoveryEvent.evento_id).estado === 'PROCESADO',
+        'reintento reutiliza la entrega comprometida y verifica el evento sin duplicar');
+      const again = notificacionV19RecuperarEventoErrorSalidaInterno_(recoveryEvent.evento_id);
+      afirmar(again.estado === 'YA_RECUPERADA' && ctxLeerTablaV18_(recoveryCtx, 'Notificaciones').length === 1,
+        'repetición idéntica es idempotente');
+      const duplicateEventFixture = createErrorFixture();
+      const duplicateEvent = notificacionV19PorId_(duplicateEventFixture.ctx, 'EventosNotificacion', 'evento_id', duplicateEventFixture.eventId);
+      ctxInsertarFilasV18_(duplicateEventFixture.ctx, 'EventosNotificacion', [{ ...duplicateEvent, evento_id: 'EV-DUPLICADO-RECUPERACION' }]);
+      ctxCrearV18_ = () => duplicateEventFixture.ctx;
+      const duplicateEventPreview = previsualizarRecuperacionEventosErrorSalidaEfectivaV19();
+      afirmar(duplicateEventPreview.bloqueados >= 1 && duplicateEventPreview.casos.every(item => !item.recuperable),
+        'duplicidad de evento candidato bloquea recuperación');
+      const contradictoryFixture = createErrorFixture();
+      notificacionV19ActualizarFila_(contradictoryFixture.ctx, 'EventosNotificacion', 'evento_id', contradictoryFixture.eventId,
+        { dedupe_key: 'NEGOCIO:OTRO:' + contradictoryFixture.eventId });
+      ctxCrearV18_ = () => contradictoryFixture.ctx;
+      const contradictoryPreview = previsualizarRecuperacionEventosErrorSalidaEfectivaV19();
+      afirmar(contradictoryPreview.bloqueados === 1 && !contradictoryPreview.casos[0].recuperable,
+        'clave de negocio contradictoria bloquea recuperación');
+      const auditMismatchFixture = createErrorFixture();
+      const confirmationAudit = ctxLeerTablaV18_(auditMismatchFixture.ctx, 'Auditoria').find(row => row.accion === 'CONFIRMAR_SALIDA_EFECTIVA');
+      notificacionV19ActualizarFila_(auditMismatchFixture.ctx, 'Auditoria', 'evento_id', confirmationAudit.evento_id, { accion: 'OTRA_ACCION' });
+      ctxCrearV18_ = () => auditMismatchFixture.ctx;
+      const auditMismatch = previsualizarRecuperacionEventosErrorSalidaEfectivaV19();
+      afirmar(auditMismatch.bloqueados === 1 && !auditMismatch.casos[0].recuperable,
+        'auditoría de confirmación ausente o contradictoria bloquea recuperación');
+      const duplicateDeliveryFixture = createErrorFixture();
+      const duplicateDeliveryEvent = notificacionV19PorId_(duplicateDeliveryFixture.ctx, 'EventosNotificacion', 'evento_id', duplicateDeliveryFixture.eventId);
+      const duplicateDeliveryA = notificacionV19CrearEntregaObjeto_(duplicateDeliveryEvent, 'it@example.test', 'PRODUCCION');
+      const duplicateDeliveryB = { ...duplicateDeliveryA, notificacion_id: 'N-DUP-DELIVERY' };
+      ctxInsertarFilasV18_(duplicateDeliveryFixture.ctx, 'Notificaciones', [duplicateDeliveryA, duplicateDeliveryB]);
+      ctxCrearV18_ = () => duplicateDeliveryFixture.ctx;
+      const duplicateDeliveryPreview = previsualizarRecuperacionEventosErrorSalidaEfectivaV19();
+      afirmar(duplicateDeliveryPreview.bloqueados === 1 && !duplicateDeliveryPreview.casos[0].recuperable,
+        'claves duplicadas en entregas bloquean recuperación');
+      const beforeWrite = createErrorFixture();
+      ctxCrearV18_ = () => beforeWrite.ctx;
+      let interruptBeforeWrite = true;
+      notificacionV19InsertarFilasLogicas_ = function(context, table, objects) {
+        if (table === 'Notificaciones' && interruptBeforeWrite) { interruptBeforeWrite = false; throw new Error('fixture: corte antes de insertar entrega'); }
+        return savedRecovery.insert(context, table, objects);
+      };
+      invalid(() => notificacionV19RecuperarEventoErrorSalidaInterno_(beforeWrite.eventId));
+      afirmar(ctxLeerTablaV18_(beforeWrite.ctx, 'Notificaciones').length === 0 &&
+        ctxLeerTablaV18_(beforeWrite.ctx, 'Auditoria').some(row => row.evento_id === notificacionV19RecuperacionAuditIds_(beforeWrite.eventId).intent),
+        'interrupción antes de insertar conserva intención durable y no altera el evento');
+      notificacionV19InsertarFilasLogicas_ = savedRecovery.insert;
+      const beforeWriteRetry = notificacionV19RecuperarEventoErrorSalidaInterno_(beforeWrite.eventId);
+      afirmar(beforeWriteRetry.estado === 'RECUPERADA_Y_VERIFICADA' && ctxLeerTablaV18_(beforeWrite.ctx, 'Notificaciones').length === 1,
+        'reintento después de intención crea solo la fila faltante');
+
+      const alreadyMaterialized = createErrorFixture();
+      const alreadyEvent = notificacionV19PorId_(alreadyMaterialized.ctx, 'EventosNotificacion', 'evento_id', alreadyMaterialized.eventId);
+      ctxInsertarFilasV18_(alreadyMaterialized.ctx, 'Notificaciones', [notificacionV19CrearEntregaObjeto_(alreadyEvent, 'it@example.test', 'PRODUCCION')]);
+      ctxCrearV18_ = () => alreadyMaterialized.ctx;
+      const completePreview = previsualizarRecuperacionEventosErrorSalidaEfectivaV19();
+      afirmar(completePreview.casos[0].recuperable && completePreview.casos[0].entregas_faltantes === 0,
+        'evento ERROR con todas las entregas PENDIENTE se puede cerrar sin recrearlas');
+      const completeRecovery = notificacionV19RecuperarEventoErrorSalidaInterno_(alreadyMaterialized.eventId);
+      afirmar(completeRecovery.ok && ctxLeerTablaV18_(alreadyMaterialized.ctx, 'Notificaciones').length === 1,
+        'materialización ya completa se verifica sin duplicar');
+
+      const beforeResultAudit = createErrorFixture();
+      ctxCrearV18_ = () => beforeResultAudit.ctx;
+      let interruptDoneAudit = true;
+      ctxInsertarFilasV18_ = function(context, table, rows) {
+        const result = savedRecovery.insertRows(context, table, rows);
+        if (table === 'Auditoria' && rows.some(row => row.accion === NOTIFICACION_V19_RECUPERAR_SALIDA_DONE_ACTION_) && interruptDoneAudit) {
+          interruptDoneAudit = false; throw new Error('fixture: corte después de auditoría final persistida');
+        }
+        return result;
+      };
+      invalid(() => notificacionV19RecuperarEventoErrorSalidaInterno_(beforeResultAudit.eventId));
+      afirmar(notificacionV19PorId_(beforeResultAudit.ctx, 'EventosNotificacion', 'evento_id', beforeResultAudit.eventId).estado === 'PROCESADO',
+        'interrupción al cerrar auditoría ocurre después de materialización verificada');
+      ctxInsertarFilasV18_ = savedRecovery.insertRows;
+      const afterDoneRetry = notificacionV19RecuperarEventoErrorSalidaInterno_(beforeResultAudit.eventId);
+      afirmar(afterDoneRetry.estado === 'YA_RECUPERADA' && ctxLeerTablaV18_(beforeResultAudit.ctx, 'Notificaciones').length === 1,
+        'reintento después de resultado persistido reconoce auditoría y no duplica');
+      const sentFixture = makeCtx({});
+      notificacionV19ActualizarFila_(sentFixture, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'NO' });
+      notificacionV19ActualizarFila_(sentFixture, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_MODO', { valor: 'PRODUCCION' });
+      const sentEvent = notificacionV19EncolarSalidaEfectivaBajoLock_(sentFixture, 'M-OUTBOX');
+      notificacionV19ActualizarFila_(sentFixture, 'EventosNotificacion', 'evento_id', sentEvent.evento_id, { estado: 'ERROR', ultimo_error: 'fixture' });
+      const sent = notificacionV19CrearEntregaObjeto_(notificacionV19PorId_(sentFixture, 'EventosNotificacion', 'evento_id', sentEvent.evento_id), 'it@example.test', 'PRODUCCION');
+      sent.estado = 'INCIERTA'; sent.intentos = 1;
+      ctxInsertarFilasV18_(sentFixture, 'Notificaciones', [sent]);
+      ctxCrearV18_ = () => sentFixture;
+      const unsafe = previsualizarRecuperacionEventosErrorSalidaEfectivaV19();
+      afirmar(unsafe.bloqueados === 1 && unsafe.casos[0].recuperable === false && unsafe.casos[0].motivo_bloqueo.some(reason => reason.includes('PENDIENTE') || reason.includes('ENVIANDO') || reason.includes('INCIERTA')),
+        'entrega INCIERTA bloquea recuperación para prevenir reenvío ' + JSON.stringify(unsafe));
+      for (const state of ['ENVIANDO', 'ENVIADA', 'ERROR']) {
+        const stateFixture = createErrorFixture();
+        const stateEvent = notificacionV19PorId_(stateFixture.ctx, 'EventosNotificacion', 'evento_id', stateFixture.eventId);
+        const delivery = notificacionV19CrearEntregaObjeto_(stateEvent, 'it@example.test', 'PRODUCCION');
+        delivery.estado = state; delivery.intentos = state === 'PENDIENTE' ? 0 : 1;
+        ctxInsertarFilasV18_(stateFixture.ctx, 'Notificaciones', [delivery]);
+        ctxCrearV18_ = () => stateFixture.ctx;
+        const statePreview = previsualizarRecuperacionEventosErrorSalidaEfectivaV19();
+        afirmar(statePreview.bloqueados === 1 && !statePreview.casos[0].recuperable,
+          'entrega ' + state + ' bloquea recuperación');
+      }
+      recoveryMailCalls = 0;
+      afirmar(recoveryMailCalls === 0, 'recuperación nunca llama al transporte de correo');
+      authExigirAdminGlobal_ = () => { throw new Error('ADMIN no autorizado'); };
+      invalid(() => previsualizarRecuperacionEventosErrorSalidaEfectivaV19());
+      authExigirAdminGlobal_ = () => ({ usuario_id: 'U-ADMIN', email: 'admin@example.test' });
+      LockService.getScriptLock = () => ({ tryLock: () => false, releaseLock: () => {} });
+      const auditBeforeLockFailure = ctxLeerTablaV18_(sentFixture, 'Auditoria').length;
+      invalid(() => notificacionV19RecuperarEventoErrorSalidaInterno_(sentEvent.evento_id));
+      afirmar(ctxLeerTablaV18_(sentFixture, 'Auditoria').length === auditBeforeLockFailure,
+        'lock no disponible bloquea antes de escribir intención');
+    } finally {
+      authExigirAdminGlobal_ = savedRecovery.auth; ctxCrearV18_ = savedRecovery.context;
+      notificacionV19ResolverDestinatarios_ = savedRecovery.resolver; LockService.getScriptLock = savedRecovery.lock;
+      Logger.log = savedRecovery.logger; notificacionV19InsertarFilasLogicas_ = savedRecovery.insert;
+      ctxInsertarFilasV18_ = savedRecovery.insertRows;
+    }
+    return { ok: true, escenarios: 30, eventos_creados_en_fixtures: true, envios: 0 };
   } finally {
     if (typeof MailApp !== 'undefined' && originalMail) MailApp.sendEmail = originalMail;
   }
