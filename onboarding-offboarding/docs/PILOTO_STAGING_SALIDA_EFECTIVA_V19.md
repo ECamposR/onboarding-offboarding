@@ -6,6 +6,30 @@ Este documento diseña un piloto sobre infraestructura real de Apps Script y She
 
 El piloto solo podrá empezar después de revisar y aprobar este diseño. El estado productivo confirmado sigue siendo: `PROCEDIMIENTOS_V19_ACTIVO=NO`, `NOTIFICACIONES_V19_ACTIVAS=NO`, `SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_=false` y cero triggers V1.9.
 
+## Revisión previa B2D7 — 2026-10-29
+
+**Resultado: aprovisionamiento detenido antes de crear recursos.** La comprobación encontró dependencias que todavía no permiten demostrar aislamiento automático. No se creó el checkout staging, Spreadsheet ni proyecto Apps Script.
+
+- El directorio de la aplicación está dentro del repositorio Git `/home/jcampos/Documentos/Repos/AppsScript`; el archivo `.clasp.json` activo está en esa raíz, un nivel por encima de `onboarding-offboarding`, y configura `rootDir` como `onboarding-offboarding`. El archivo local no está versionado, pero `clasp` lo descubre al subir desde la carpeta de la aplicación. Un checkout hermano bajo `AppsScript/` también lo heredaría al buscar hacia arriba, salvo que tenga su propio `.clasp.json` antes de cualquier llamada a `clasp`. El Script ID no se copia a esta documentación.
+- El código de aplicación usa `SpreadsheetApp.getActiveSpreadsheet()`; no se encontró `SpreadsheetApp.openById()`, `DriveApp` ni `UrlFetchApp` en los módulos examinados. Eso reduce referencias explícitas a producción, pero no valida en runtime que el Spreadsheet activo coincida con el proyecto staging previsto.
+- No existe actualmente un diagnóstico de aislamiento que compare `ScriptApp.getScriptId()` con el Spreadsheet ID esperado. Las propiedades de Script no sustituyen ese control. Una hoja activa incorrecta puede convertirse en destino de las rutas comunes de lectura/escritura.
+- `SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_` sigue siendo una constante global `false`; tanto la confirmación como la materialización del evento de salida efectiva permanecen bloqueadas. No hay mecanismo de habilitación exclusivo de staging.
+- `NOTIFICACIONES_V19_MODO=PRUEBA` no impide el envío si se llama al worker. `procesarNotificacionesManualV19()` puede invocar el transporte real cuando la configuración lo habilita; el worker interno acepta un callback, pero no hay un wrapper staging que garantice su uso ni un guard que falle si se alcanza `MailApp.sendEmail()`.
+- La sesión Apps Script usa `Session.getActiveUser().getEmail()` para resolver al usuario contra `Usuarios`; no se debe asumir que una fila ficticia basta para autenticar una identidad en una ejecución real. Se necesitan cuentas de prueba controladas y permisos limitados.
+- La creación de Spreadsheet está disponible mediante Drive, pero no se encontró en las herramientas conectadas una capacidad de creación/verificación de un proyecto Apps Script nuevo. Crear solo la hoja produciría un staging incompleto y no aceptable; por eso no se hizo.
+- El manifiesto `appsscript.json` limita una futura Web App a dominio y ejecución como visitante, pero no existe una barrera que impida crear un deployment. La política de esta etapa sigue siendo cero deployments.
+
+### Trabajo requerido antes de reanudar
+
+1. Crear/seleccionar un proyecto Apps Script staging independiente y Spreadsheet vacío staging, ambos con ACL restringida, por un administrador que pueda verificar sus IDs; no vincularlos a recursos productivos.
+2. Preparar un checkout aislado con un `.clasp.json` propio y `rootDir` del proyecto. Antes de subir, verificar ruta efectiva, configuración elegida, Script ID destino y manifiesto de archivos. Un ID faltante o aún no validado debe impedir `clasp push`.
+3. En una rama exclusivamente staging, implementar y probar un guard fail-closed que compare Script ID runtime, Spreadsheet ID activo y propiedades de entorno aprobadas antes de cualquier lectura/mutación operativa. El guard debe rechazar IDs ausentes, mismatch y IDs productivos; no debe cambiar las constantes/flags productivos.
+4. Implementar una ruta de transporte de prueba que no pueda llamar MailApp, con una comprobación negativa que falle si el proveedor real es alcanzado. No usar `procesarNotificacionesManualV19()` durante esas pruebas.
+5. Añadir una habilitación de circuito que solo pueda resolverse como permitida cuando el proyecto y Spreadsheet coincidan con la pareja staging aprobada; no cambiar `SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_` en el código productivo ni habilitar confirmaciones mientras ese mecanismo no haya sido revisado.
+6. Ejecutar diagnóstico de aislamiento en staging y probar deliberadamente mismatch/ID vacío antes de ejecutar cualquier escritura. Recién después de revisar la evidencia se podrá decidir la inicialización 1.7.0.
+
+La revisión no demuestra que las barreras productivas hayan cambiado; no se leyó el Spreadsheet productivo. El estado de sus flags, triggers y datos se conserva como el confirmado al inicio de la tarea, no como una verificación nueva hecha por Codex.
+
 ## Hallazgos del código que condicionan el piloto
 
 - `ctxCrearV18_()` en `BackendDBV18.js` obtiene la base con `SpreadsheetApp.getActiveSpreadsheet()` salvo que una prueba inyecte un `spreadsheetFactory`. No hay llamadas a `SpreadsheetApp.openById()` en los módulos de aplicación examinados. El enlace activo del proyecto determina, por tanto, qué base lee o escribe el código.
