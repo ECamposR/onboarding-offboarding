@@ -749,6 +749,155 @@ function pruebaDiagnosticoRegistrosIncompletosReglasNotificacionV19Pura() {
   } finally { authExigirAdminGlobal_ = originals.auth; ctxCrearV18_ = originals.context; Logger.log = originals.logger; }
 }
 
+/** Pruebas aisladas del preview y recuperación auditada del UUID residual; usa hojas falsas. */
+function pruebaSaneamientoResiduoReglasNotificacionV19Pura() {
+  const baseContextFactory = ctxCrearV18_;
+  const originals = { auth: authExigirAdminGlobal_, context: ctxCrearV18_, log: Logger.log,
+    lock: LockService.getScriptLock, mail: typeof MailApp !== 'undefined' ? MailApp.sendEmail : null };
+  const assert = (ok, message) => { if (!ok) throw new Error('Saneamiento residuo ReglasNotificacion: ' + message); };
+  const id = NOTIFICACION_V19_RESIDUO_REGLA_ID_;
+  const validRules = Array.from({ length: 31 }, (_, i) => ({ regla_id: 'RULE-' + (i + 1), evento_codigo: 'ALTA_CREADA',
+    destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'AUD-1', operacion_id: '', canal: 'EMAIL', activo: i !== 0,
+    comentario: '', creado_en: '', actualizado_en: '' }));
+  const makeEnvironment = options => {
+    const o = options || {};
+    const data = Object.create(null);
+    Object.keys(DB).forEach(table => { data[table] = []; });
+    data.Configuracion = [{ clave: 'VERSION_DB', valor: '1.7.0', descripcion: '' },
+      { clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: o.procedureFlag || 'NO', descripcion: '' },
+      { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: o.notificationsFlag || 'NO', descripcion: '' }];
+    data.Operaciones = [{ operacion_id: 'SV-SS', pais: 'SV', nombre: 'SV-SS', zona_horaria: 'UTC', activa: true, perfil_proceso_id: '' }];
+    data.Audiencias = [{ audiencia_id: 'AUD-1', codigo: 'IT', nombre: 'IT', descripcion: '', activo: true, creado_en: '', actualizado_en: '' }];
+    const rows = validRules.slice(0, 20).concat([{ regla_id: id, evento_codigo: '', destinatario_tipo: '', destinatario_ref: '',
+      operacion_id: '', canal: '', activo: false, comentario: '', creado_en: '', actualizado_en: '' }], validRules.slice(20));
+    if (o.clean) rows[20] = { regla_id: '', evento_codigo: '', destinatario_tipo: '', destinatario_ref: '',
+      operacion_id: '', canal: '', activo: false, comentario: '', creado_en: '', actualizado_en: '' };
+    if (o.duplicate) rows[23] = { ...rows[23], regla_id: id };
+    if (o.shifted) { rows[20] = validRules[20]; rows[21] = { ...rows[20], regla_id: id, activo: false, evento_codigo: '', destinatario_tipo: '', destinatario_ref: '', canal: '' }; }
+    if (o.unexpected) rows[20] = { ...rows[20], comentario: 'contenido ajeno' };
+    if (o.formula) rows[20] = { ...rows[20], comentario: '' };
+    data.ReglasNotificacion = rows;
+    data.Auditoria = (o.audits || []).slice();
+    if (o.functionalReference) data.Auditoria.push({ evento_id: 'AUD-FUNCTIONAL', fecha_hora: new Date(), usuario: 'admin@example.test',
+      entidad: 'MOVIMIENTO', entidad_id: 'M-1', accion: 'ACTUALIZAR', valor_anterior: '', valor_nuevo: '', motivo: 'referencia ' + id });
+    const schemas = Object.fromEntries(Object.keys(DB).map(table => [table, DB[table]]));
+    const sheets = Object.create(null), formulas = { row: o.formula ? 22 : -1, column: DB.ReglasNotificacion.indexOf('comentario') + 1 };
+    let writes = 0, clears = 0, validationWrites = 0, formatWrites = 0, failClear = o.failClear || '', once = true;
+    Object.keys(DB).forEach(table => {
+      const matrix = [DB[table].slice(), ...data[table].map(row => DB[table].map(key => row[key] == null ? '' : row[key]))];
+      const sheet = ctxPruebaHojaDBV18_(matrix);
+      sheet.getMaxRows = () => table === 'ReglasNotificacion' ? 1000 : 100;
+      const getRange = sheet.getRange;
+      sheet.getRange = (r, c, h, w) => {
+        const range = getRange(r, c, h, w), oldGetFormulas = range.getFormulas, oldSetValues = range.setValues;
+        range.getFormulas = () => Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) =>
+          table === 'ReglasNotificacion' && r + y === formulas.row && c + x === formulas.column ? '=IF(1=1,"","")' : ''));
+        range.setValues = values => { writes++; return oldSetValues(values); };
+        range.setValue = value => range.setValues([[value]]);
+        range.clearContent = () => {
+          if (failClear === 'before' && once) { once = false; throw new Error('injected before clear'); }
+          clears++; writes++;
+          const current = range.getValues();
+          range.setValues(current.map(line => line.map(() => '')));
+          if (failClear === 'after' && once) { once = false; throw new Error('injected after clear'); }
+        };
+        range.setDataValidations = () => { validationWrites++; };
+        range.setNumberFormat = () => { formatWrites++; };
+        range.setNumberFormats = () => { formatWrites++; };
+        return range;
+      };
+      sheets[table] = sheet;
+    });
+    const factory = () => baseContextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+    return { factory, sheets, metrics: () => ({ writes, clears, validationWrites, formatWrites }), rows: data, audits: data.Auditoria };
+  };
+  const auditRef = (id, action, before, after) => ({ evento_id: id, fecha_hora: new Date(), usuario: 'admin@example.test',
+    entidad: 'CONFIGURACION', entidad_id: 'ReglasNotificacion!A22', accion: action, valor_anterior: JSON.stringify(before), valor_nuevo: JSON.stringify(after), motivo: 'test usuario_id=U-ADMIN' });
+  const execute = env => {
+    authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', usuario_id: 'U-ADMIN', permisos: [{ rol: 'ADMIN', operacion_id: '*' }] });
+    ctxCrearV18_ = env.factory;
+    Logger.log = () => {};
+    LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock() {} });
+  };
+  try {
+    const env = makeEnvironment(); execute(env);
+    const before = ctxHojaV18_(env.factory(), 'ReglasNotificacion').getRange(22, 1, 1, DB.ReglasNotificacion.length).getValues()[0];
+    const preview = previsualizarSaneamientoResiduoReglasNotificacionV19();
+    assert(preview.apta_para_sanear && preview.celda_unica_a_limpiar === 'ReglasNotificacion!A22' && preview.contenido_actual[0] === id,
+      'previsualiza exactamente A22 con el UUID esperado');
+    assert(env.metrics().writes === 0 && env.metrics().clears === 0 && env.metrics().validationWrites === 0 && env.metrics().formatWrites === 0 && before[6] === false,
+      'preview no escribe y conserva casilla false');
+    const result = sanearResiduoReglasNotificacionV19();
+    assert(result.estado === 'SANEADO_Y_VERIFICADO' && env.metrics().clears === 1, 'limpieza preparada ejecuta solo clearContent de A22 en el fixture');
+    const afterRow = ctxHojaV18_(env.factory(), 'ReglasNotificacion').getRange(22, 1, 1, DB.ReglasNotificacion.length).getValues()[0];
+    assert(afterRow[0] === '' && afterRow[6] === false && env.metrics().validationWrites === 0, 'conserva FALSE y no toca validaciones');
+    const afterDiag = notificacionV19DiagnosticarFilasReglasNotificacion_(env.factory());
+    assert(afterDiag.reglas_validas === 31 && afterDiag.filas_incompletas.length === 0 && afterDiag.duplicados_regla_id.length === 0,
+      'preserva las 31 reglas y elimina la anomalía sin desplazar filas');
+    assert(ctxLeerTablaV18_(env.factory(), 'Auditoria').length === 2, 'registra intención y resultado verificable');
+    const writesAfter = env.metrics().writes;
+    assert(sanearResiduoReglasNotificacionV19().estado === 'YA_SANEADA' && env.metrics().writes === writesAfter,
+      'reintento idempotente no escribe de nuevo');
+    const loggedPreview = previsualizarSaneamientoResiduoReglasNotificacionV19();
+    assert(loggedPreview.estado === 'YA_SANEADA' && loggedPreview.apta_para_sanear && env.metrics().writes === writesAfter,
+      'preview posterior reconoce estado verificado sin escribir');
+    const alreadyClean = makeEnvironment({ clean: true }); execute(alreadyClean);
+    const cleanPreview = previsualizarSaneamientoResiduoReglasNotificacionV19();
+    assert(cleanPreview.estado === 'YA_VACIA_SIN_AUDITORIA' && cleanPreview.apta_para_sanear &&
+      sanearResiduoReglasNotificacionV19().estado === 'YA_VACIA_SIN_AUDITORIA' && alreadyClean.metrics().writes === 0,
+      'fila ya vacía sin anomalías es un reintento no-op idempotente');
+
+    for (const opts of [{ duplicate: true }, { shifted: true }, { unexpected: true }, { formula: true }, { functionalReference: true },
+      { procedureFlag: 'SI' }, { notificationsFlag: 'SI' }]) {
+      const bad = makeEnvironment(opts); execute(bad);
+      if (opts.functionalReference) assert(ctxLeerTablaV18_(bad.factory(), 'Auditoria').some(row => String(row.motivo).includes(id)),
+        'fixture contiene coincidencia de auditoría funcional');
+      const resultBad = previsualizarSaneamientoResiduoReglasNotificacionV19();
+      assert(!resultBad.apta_para_sanear && resultBad.errores.length > 0, 'bloquea patrón incompatible ' + JSON.stringify(opts) + ' resultado=' + JSON.stringify(resultBad));
+      assert(bad.metrics().writes === 0, 'caso bloqueado permanece de solo lectura');
+      let writeBlocked = false; try { sanearResiduoReglasNotificacionV19(); } catch (_) { writeBlocked = true; }
+      assert(writeBlocked && bad.metrics().clears === 0, 'el escritor también bloquea sin limpiar ' + JSON.stringify(opts));
+    }
+    const badUuid = makeEnvironment(); execute(badUuid);
+    ctxHojaV18_(badUuid.factory(), 'ReglasNotificacion').getRange(22, 1, 1, 1).setValue('OTRO-UUID');
+    assert(!previsualizarSaneamientoResiduoReglasNotificacionV19().apta_para_sanear, 'rechaza UUID cambiado');
+    const conflictingIntent = auditRef(NOTIFICACION_V19_RESIDUO_INTENT_ID_, 'OTRA_ACCION', {}, {});
+    const auditConflict = makeEnvironment({ audits: [conflictingIntent] }); execute(auditConflict);
+    assert(!previsualizarSaneamientoResiduoReglasNotificacionV19().apta_para_sanear, 'rechaza auditoría previa contradictoria');
+    let conflictWriteBlocked = false; try { sanearResiduoReglasNotificacionV19(); } catch (_) { conflictWriteBlocked = true; }
+    assert(conflictWriteBlocked && auditConflict.metrics().clears === 0, 'escritor bloquea auditoría contradictoria');
+    const adminAntecedent = auditRef('AUD-DIAGNOSTIC', 'DIAGNOSTICAR_REGLAS_NOTIFICACION', {}, {});
+    adminAntecedent.motivo = 'diagnóstico administrativo; UUID=' + id;
+    const adminHistory = makeEnvironment({ audits: [adminAntecedent] }); execute(adminHistory);
+    const adminHistoryPreview = previsualizarSaneamientoResiduoReglasNotificacionV19();
+    assert(adminHistoryPreview.apta_para_sanear && adminHistoryPreview.antecedentes_auditoria.some(item => item.clase === 'ANTECEDENTE_ADMINISTRATIVO'),
+      'clasifica y conserva una coincidencia de diagnóstico administrativo sin marcarla como uso funcional');
+
+    for (const stage of ['before', 'after']) {
+      const interrupted = makeEnvironment({ failClear: stage }); execute(interrupted);
+      let failed = false; try { sanearResiduoReglasNotificacionV19(); } catch (_) { failed = true; }
+      assert(failed && ctxLeerTablaV18_(interrupted.factory(), 'Auditoria').some(row => row.evento_id === NOTIFICACION_V19_RESIDUO_INTENT_ID_),
+        'interrupción ' + stage + ' conserva intención durable');
+      // Rebuild the context factory over the same physical sheets after the injected failure has fired.
+      const schemas = Object.fromEntries(Object.keys(DB).map(table => [table, DB[table]]));
+      interrupted.factory = () => baseContextFactory({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => interrupted.sheets[name] || null }) });
+      execute(interrupted);
+      assert(sanearResiduoReglasNotificacionV19().estado === 'SANEADO_Y_VERIFICADO', 'reintento recupera interrupción ' + stage);
+      assert(ctxLeerTablaV18_(interrupted.factory(), 'Auditoria').length === 2, 'reintento no duplica auditorías ' + stage);
+    }
+    const denied = makeEnvironment(); execute(denied);
+    authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
+    let accessDenied = false; try { previsualizarSaneamientoResiduoReglasNotificacionV19(); } catch (_) { accessDenied = true; }
+    let writerDenied = false; try { sanearResiduoReglasNotificacionV19(); } catch (_) { writerDenied = true; }
+    assert(accessDenied && writerDenied && denied.metrics().writes === 0 && denied.metrics().clears === 0, 'ADMIN global obligatorio para preview y escritor');
+    return { ok: true, casos: 18, escrituras_solo_en_fixture: true };
+  } finally {
+    authExigirAdminGlobal_ = originals.auth; ctxCrearV18_ = originals.context; Logger.log = originals.log;
+    LockService.getScriptLock = originals.lock;
+    if (originals.mail && typeof MailApp !== 'undefined') MailApp.sendEmail = originals.mail;
+  }
+}
+
 function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {
   const contextFactory = ctxCrearV18_;
   const oldList = NOTIFICACION_V19_EVENTOS.filter(code => code !== NOTIFICACION_V19_SALIDA_EVENTO_);

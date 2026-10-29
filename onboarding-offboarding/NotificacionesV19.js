@@ -17,6 +17,7 @@ const NOTIFICACION_V19_MAX_INTENTOS = 3;
 const NOTIFICACION_V19_MAX_LOTE = 20;
 const NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_ = 3;
 const NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_ = Object.freeze(['SV-SS', 'SV-SA', 'SV-SM', 'MX-AGS', 'MX-GPE', 'MX-01', 'MX-02']);
+const NOTIFICACION_V19_RESIDUO_REGLA_ID_ = '26d34fbf-2c04-42fe-b65b-24da02eac547';
 const NOTIFICACION_V19_UMBRAL_INCIERTA_MS = 20 * 60 * 1000;
 const NOTIFICACION_V19_DATOS = Object.freeze({
   ALTA_CREADA: [], BAJA_CREADA: [],
@@ -1178,6 +1179,261 @@ function diagnosticarRegistrosIncompletosReglasNotificacionV19() {
   const result = notificacionV19DiagnosticarFilasReglasNotificacion_(ctxCrearV18_());
   Logger.log(JSON.stringify(result));
   return result;
+}
+
+const NOTIFICACION_V19_RESIDUO_INTENT_ID_ = 'EV19:ADMIN:REGLAS_NOTIFICACION_RESIDUO:26d34fbf-2c04-42fe-b65b-24da02eac547:INTENCION';
+const NOTIFICACION_V19_RESIDUO_VERIFIED_ID_ = 'EV19:ADMIN:REGLAS_NOTIFICACION_RESIDUO:26d34fbf-2c04-42fe-b65b-24da02eac547:VERIFICADA';
+const NOTIFICACION_V19_RESIDUO_MOTIVO_ = 'Saneamiento excepcional de identificador de regla sin configuración. El historial consultado muestra la fila vacía el 2026-10-07 y el UUID aislado el 2026-10-12; el origen continúa no determinado.';
+
+function notificacionV19LeerAuditoriasResiduo_(ctx) {
+  const auditRows = ctxLeerTablaV18_(ctx, 'Auditoria');
+  const matches = [];
+  auditRows.forEach((row, i) => {
+    ['entidad_id', 'valor_anterior', 'valor_nuevo', 'motivo'].forEach(field => {
+      const raw = String(row[field] == null ? '' : row[field]);
+      let found = raw.indexOf(NOTIFICACION_V19_RESIDUO_REGLA_ID_) >= 0;
+      if (!found && (field === 'valor_anterior' || field === 'valor_nuevo')) {
+        try { found = notificacionV19ContieneValorExacto_(JSON.parse(raw), NOTIFICACION_V19_RESIDUO_REGLA_ID_); } catch (_) {}
+      }
+      if (found) matches.push({ fila: i + 2, evento_id: String(row.evento_id || ''), entidad: String(row.entidad || ''),
+        accion: String(row.accion || ''), campo: field });
+    });
+  });
+  return matches;
+}
+
+function notificacionV19AuditoriaResiduoPorId_(ctx, eventId) {
+  const matches = ctxLeerTablaV18_(ctx, 'Auditoria').filter(row => row.evento_id === eventId);
+  if (matches.length > 1) throw new Error('La auditoría determinista del saneamiento está duplicada.');
+  return matches[0] || null;
+}
+
+function notificacionV19FilaResiduoEsperada_(values, formulas) {
+  if (!Array.isArray(values) || values.length !== DB.ReglasNotificacion.length ||
+      !Array.isArray(formulas) || formulas.length !== DB.ReglasNotificacion.length || formulas.some(value => String(value || '') !== '')) return false;
+  const index = Object.fromEntries(DB.ReglasNotificacion.map((name, i) => [name, i]));
+  return values[index.regla_id] === NOTIFICACION_V19_RESIDUO_REGLA_ID_ &&
+    ['evento_codigo', 'destinatario_tipo', 'destinatario_ref', 'operacion_id', 'canal', 'comentario', 'creado_en', 'actualizado_en']
+      .every(name => values[index[name]] === '' || values[index[name]] == null) && values[index.activo] === false;
+}
+
+function notificacionV19FilaResiduoVacia_(values, formulas) {
+  return Array.isArray(values) && values.length === DB.ReglasNotificacion.length &&
+    Array.isArray(formulas) && formulas.length === DB.ReglasNotificacion.length &&
+    values.every((value, i) => (value === '' || value == null || (DB.ReglasNotificacion[i] === 'activo' && value === false)) && String(formulas[i] || '') === '');
+}
+
+function notificacionV19ContenidoResiduoOriginal_() {
+  return DB.ReglasNotificacion.map(column => column === 'regla_id' ? NOTIFICACION_V19_RESIDUO_REGLA_ID_ :
+    (column === 'activo' ? false : ''));
+}
+
+function notificacionV19ResumenSaneamientoResiduo_(ctx, profile) {
+  const errors = [], warnings = [];
+  const diagnostic = notificacionV19DiagnosticarFilasReglasNotificacion_(ctx);
+  const sheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
+  const targetRow = 22;
+  const targetRange = sheet.getRange(targetRow, 1, 1, DB.ReglasNotificacion.length);
+  const targetValues = targetRange.getValues()[0] || [];
+  const targetFormulas = targetRange.getFormulas()[0] || [];
+  const raw = sheet.getRange(2, 1, Math.max(0, sheet.getMaxRows() - 1), DB.ReglasNotificacion.length);
+  const allValues = raw.getValues(), allFormulas = raw.getFormulas();
+  const unaffectedRows = allValues.map((row, offset) => offset + 2 === targetRow ? null : [row, allFormulas[offset] || []]).filter(Boolean);
+  const unaffectedFingerprint = notificacionV19HashValidacionReglas_(unaffectedRows);
+  const occurrences = [];
+  allValues.forEach((row, offset) => { if (row[0] === NOTIFICACION_V19_RESIDUO_REGLA_ID_) occurrences.push(offset + 2); });
+  const incomplete = diagnostic.filas_incompletas || [];
+  const targetIssue = incomplete.find(issue => issue.fila === targetRow && issue.regla_id === NOTIFICACION_V19_RESIDUO_REGLA_ID_);
+  const validIssueCount = diagnostic.reglas_validas;
+  const intent = notificacionV19AuditoriaResiduoPorId_(ctx, NOTIFICACION_V19_RESIDUO_INTENT_ID_);
+  const completed = notificacionV19AuditoriaResiduoPorId_(ctx, NOTIFICACION_V19_RESIDUO_VERIFIED_ID_);
+  const auditRefs = notificacionV19LeerAuditoriasResiduo_(ctx);
+  const expectedAuditIds = new Set([NOTIFICACION_V19_RESIDUO_INTENT_ID_, NOTIFICACION_V19_RESIDUO_VERIFIED_ID_]);
+  const externalAuditRefs = auditRefs.filter(ref => !expectedAuditIds.has(ref.evento_id));
+  const administrativeAuditRefs = externalAuditRefs.filter(ref => ref.entidad === 'CONFIGURACION' && /DIAGNOSTIC|PREVISUALIZ/i.test(ref.accion));
+  const ambiguousAuditRefs = externalAuditRefs.filter(ref => !administrativeAuditRefs.includes(ref));
+  const functionalRefs = [], relationTablesUnverified = [];
+  // alcance_regla_id guarda el ID del alcance (operación/perfil), no el ID de una regla de notificación.
+  const relationPattern = /^(?:regla_notificacion_id|notificacion_regla_id)$/i;
+  const relationTables = Object.keys(DB).filter(table => table !== 'ReglasNotificacion' && Array.isArray(DB[table]) && DB[table].some(name => relationPattern.test(String(name))));
+  relationTables
+    .forEach(table => {
+      try {
+        const records = ctxLeerTablaV18_(ctx, table);
+        const fields = DB[table].filter(name => relationPattern.test(String(name)));
+        records.forEach(record => fields.forEach(field => {
+          if (String(record[field] == null ? '' : record[field]) === NOTIFICACION_V19_RESIDUO_REGLA_ID_) {
+            functionalRefs.push({ tabla: table, campo: field });
+          }
+        }));
+      } catch (_) { relationTablesUnverified.push(table); }
+    });
+  if (!diagnostic.encabezados_correctos || diagnostic.esquema_instalado !== '1.7.0') errors.push('Esquema o encabezados incompatibles con 1.7.0.');
+  if (occurrences.length > 1) errors.push('El UUID objetivo aparece más de una vez.');
+  if (occurrences.length === 1 && occurrences[0] !== targetRow) errors.push('El UUID objetivo fue desplazado de la fila 22.');
+  const targetClean = notificacionV19FilaResiduoVacia_(targetValues, targetFormulas);
+  const targetExact = notificacionV19FilaResiduoEsperada_(targetValues, targetFormulas);
+  if (occurrences.length === 1 && !targetExact) errors.push('La fila objetivo contiene valores o fórmulas distintos del patrón confirmado.');
+  if (occurrences.length === 0 && !targetClean) errors.push('La fila 22 no contiene el UUID y tampoco está semánticamente vacía.');
+  if (occurrences.length === 0 && incomplete.length) errors.push('Persisten otros registros incompletos; no se puede sanear automáticamente.');
+  if (occurrences.length === 1 && (!targetIssue || incomplete.length !== 1)) errors.push('La fila objetivo no es la única anomalía estructural.');
+  if (validIssueCount !== 31) errors.push('El número de reglas válidas cambió respecto del estado revisado (esperado: 31).');
+  if (diagnostic.duplicados_regla_id.length) errors.push('Hay identificadores duplicados en ReglasNotificacion.');
+  if (diagnostic.referencias_no_verificables.length || relationTablesUnverified.length) errors.push('No se pudieron verificar todas las tablas de referencia.');
+  if (functionalRefs.length) errors.push('Existe una referencia funcional explícita al UUID objetivo.');
+  if (ambiguousAuditRefs.length) errors.push('Hay referencias de auditoría no clasificables como diagnóstico administrativo; requiere revisión.');
+  if (targetIssue && targetIssue.clasificacion === 'REGLA_HISTORICA_RECUPERABLE') errors.push('La auditoría conserva una regla histórica completa asociada al UUID.');
+  if (notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO') !== 'NO') errors.push('PROCEDIMIENTOS_V19_ACTIVO debe ser NO.');
+  if (notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS') !== 'NO') errors.push('NOTIFICACIONES_V19_ACTIVAS debe ser NO.');
+  if (completed && !intent) errors.push('Existe auditoría de resultado sin intención correlacionada.');
+  if (intent && (intent.accion !== 'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_INTENCION' || intent.entidad !== 'CONFIGURACION' ||
+      intent.entidad_id !== 'ReglasNotificacion!A22' || !intent.usuario || !intent.fecha_hora)) errors.push('La intención administrativa previa es incompatible o incompleta.');
+  if (completed && (completed.accion !== 'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_VERIFICADA' || completed.entidad !== 'CONFIGURACION' ||
+      completed.entidad_id !== 'ReglasNotificacion!A22' || !completed.usuario || !completed.fecha_hora)) errors.push('La auditoría final previa es incompatible o incompleta.');
+  if (intent && completed && intent.usuario !== completed.usuario) errors.push('La intención y el resultado final atribuyen actores distintos.');
+  if (intent && profile && intent.usuario !== profile.email) errors.push('La recuperación debe efectuarla el mismo administrador autenticado que registró la intención.');
+  if (completed && !targetClean) errors.push('La auditoría indica saneamiento finalizado pero la fila no está vacía.');
+  if (intent && !completed && occurrences.length === 0 && !targetClean) errors.push('La intención previa existe pero el estado físico no permite recuperar automáticamente.');
+  if (intent && !completed && occurrences.length === 1 && !targetExact) errors.push('La fila cambió después de registrar la intención.');
+  if (intent) {
+    try {
+      const previous = JSON.parse(intent.valor_nuevo || '{}');
+      if (previous.uuid !== NOTIFICACION_V19_RESIDUO_REGLA_ID_ || previous.fila !== targetRow ||
+          previous.valor_anterior !== JSON.stringify(notificacionV19ContenidoResiduoOriginal_()) || previous.celda_a_limpiar !== 'A22' ||
+          previous.valores_preservados.G !== false || previous.motivo !== NOTIFICACION_V19_RESIDUO_MOTIVO_ ||
+          previous.firma_reglas_preservadas !== unaffectedFingerprint ||
+          intent.valor_anterior !== JSON.stringify({ fila: targetRow, uuid: NOTIFICACION_V19_RESIDUO_REGLA_ID_, contenido: notificacionV19ContenidoResiduoOriginal_() })) {
+        errors.push('La intención no coincide con la evidencia y el contenido original esperado.');
+      }
+    } catch (_) { errors.push('No se pudo leer el contenido de la intención administrativa.'); }
+  }
+  if (completed) {
+    const expectedBefore = { intencion_id: NOTIFICACION_V19_RESIDUO_INTENT_ID_ };
+    let expectedFingerprint = '';
+    try { expectedFingerprint = JSON.parse(intent.valor_nuevo || '{}').firma_reglas_preservadas || ''; } catch (_) {}
+    const expectedAfter = { celda: 'ReglasNotificacion!A22', uuid: NOTIFICACION_V19_RESIDUO_REGLA_ID_, fila_semanticamente_vacia: true,
+      reglas_validas: 31, firma_reglas_preservadas: expectedFingerprint };
+    if (completed.valor_anterior !== JSON.stringify(expectedBefore) || completed.valor_nuevo !== JSON.stringify(expectedAfter)) {
+      errors.push('La auditoría final previa no coincide con el saneamiento esperado.');
+    }
+  }
+  const actor = profile ? { usuario_id: profile.usuario_id || null, email: profile.email || null } : null;
+  if (occurrences.length === 0 && !completed && !intent) warnings.push('La fila ya está vacía, pero no hay auditoría de saneamiento; no se atribuye el cambio a esta herramienta.');
+  if (occurrences.length === 1) warnings.push('El origen del UUID continúa no determinado; la revisión histórica solo confirma que la fila estaba vacía el 2026-10-07 y contenía el UUID aislado el 2026-10-12.');
+  if (administrativeAuditRefs.length) warnings.push('Hay coincidencias de auditoría administrativa de diagnóstico; se conservan y no se interpretan como uso funcional.');
+  if (externalAuditRefs.length && !administrativeAuditRefs.length) warnings.push('Se encontraron coincidencias de auditoría; revise su clasificación antes de cualquier saneamiento.');
+  return { solo_lectura: true, esquema_instalado: diagnostic.esquema_instalado, esquema_requerido: '1.7.0', encabezados_correctos: diagnostic.encabezados_correctos,
+    fila_objetivo: targetRow, uuid_objetivo: NOTIFICACION_V19_RESIDUO_REGLA_ID_, apariciones_uuid: occurrences,
+    contenido_actual: targetValues, formulas_presentes: targetFormulas.some(value => String(value || '') !== ''), firma_reglas_preservadas: unaffectedFingerprint,
+    valores_que_se_conservaran: { G: targetValues[DB.ReglasNotificacion.indexOf('activo')] },
+    celda_unica_a_limpiar: occurrences.length ? 'ReglasNotificacion!A22' : null,
+    cambios_no_realizados: ['no eliminar filas', 'no desplazar registros', 'no cambiar validaciones', 'no cambiar formatos', 'no cambiar casillas'],
+    reglas_validas: validIssueCount, reglas_incompletas: incomplete.map(issue => ({ fila: issue.fila, regla_id: issue.regla_id })),
+    duplicados: diagnostic.duplicados_regla_id, referencias_funcionales: functionalRefs,
+    columnas_referenciales_notificacion_declaradas: relationTables.flatMap(table => DB[table]
+      .filter(name => relationPattern.test(String(name))).map(campo => ({ tabla: table, campo }))),
+    antecedentes_auditoria: auditRefs.map(ref => ({ fila: ref.fila, evento_id: ref.evento_id, entidad: ref.entidad, accion: ref.accion, campo: ref.campo,
+      clase: expectedAuditIds.has(ref.evento_id) ? 'AUDITORIA_DE_ESTA_INTERVENCION' : (administrativeAuditRefs.includes(ref) ? 'ANTECEDENTE_ADMINISTRATIVO' : 'REFERENCIA_FUNCIONAL_O_HISTORIAL_REQUIERE_REVISION') })),
+    referencias_no_verificables: [...new Set(diagnostic.referencias_no_verificables.concat(relationTablesUnverified))],
+    historial_aportado: '2026-10-07: fila 22 vacía; 2026-10-12: UUID aislado; origen no determinado.',
+    auditoria_propuesta: { actor, accion_intencion: 'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_INTENCION', accion_resultado: 'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_VERIFICADA', entidad: 'CONFIGURACION', entidad_id: 'ReglasNotificacion!A22', motivo: NOTIFICACION_V19_RESIDUO_MOTIVO_ },
+    intencion_existente: !!intent, resultado_auditado: !!completed, estado: completed && targetClean ? 'YA_SANEADA' : (intent ? 'RECUPERACION_AUDITADA' : (targetClean ? 'YA_VACIA_SIN_AUDITORIA' : 'PENDIENTE')),
+    errores: [...new Set(errors)], advertencias: [...new Set(warnings)], apta_para_sanear: errors.length === 0 };
+}
+
+/** Previsualización ADMIN de solo lectura del saneamiento de A22. */
+function previsualizarSaneamientoResiduoReglasNotificacionV19() {
+  authExigirAdminGlobal_();
+  const result = notificacionV19ResumenSaneamientoResiduo_(ctxCrearV18_());
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+function notificacionV19ValidarAuditoriaSaneamiento_(row, eventId, action, before, after) {
+  if (!row) return false;
+  if (row.accion !== action || row.entidad !== 'CONFIGURACION' || row.entidad_id !== 'ReglasNotificacion!A22' ||
+      row.valor_anterior !== JSON.stringify(before) || row.valor_nuevo !== JSON.stringify(after) || !row.usuario || !row.fecha_hora) {
+    throw new Error('La auditoría determinista ' + eventId + ' existe con contenido incompatible.');
+  }
+  return true;
+}
+
+function notificacionV19RegistrarAuditoriaSaneamiento_(ctx, profile, eventId, action, before, after, reason) {
+  const existing = notificacionV19AuditoriaResiduoPorId_(ctx, eventId);
+  if (existing) { notificacionV19ValidarAuditoriaSaneamiento_(existing, eventId, action, before, after); return false; }
+  notificacionV19InsertarFilasLogicas_(ctx, 'Auditoria', [{ evento_id: eventId, fecha_hora: new Date(), usuario: profile.email,
+    entidad: 'CONFIGURACION', entidad_id: 'ReglasNotificacion!A22', accion: action,
+    valor_anterior: JSON.stringify(before), valor_nuevo: JSON.stringify(after),
+    motivo: reason + (profile.usuario_id ? ' usuario_id=' + profile.usuario_id : '') }]);
+  ctxInvalidarTablaV18_(ctx, 'Auditoria');
+  const verifyCtx = ctxCrearV18_();
+  const written = notificacionV19AuditoriaResiduoPorId_(verifyCtx, eventId);
+  notificacionV19ValidarAuditoriaSaneamiento_(written, eventId, action, before, after);
+  return true;
+}
+
+/** PREPARADA, NO AUTORIZADA: vacía exclusivamente ReglasNotificacion!A22 después de auditar la intención. */
+function sanearResiduoReglasNotificacionV19() {
+  const initialProfile = authExigirAdminGlobal_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) notificacionV19Error_('no se pudo adquirir ScriptLock para sanear el residuo.');
+  try {
+    const profile = authExigirAdminGlobal_();
+    if (!profile || !profile.email || profile.email !== initialProfile.email) notificacionV19Error_('la identidad ADMIN cambió durante la operación.');
+    let ctx = ctxCrearV18_();
+    let plan = notificacionV19ResumenSaneamientoResiduo_(ctx, profile);
+    if (!plan.apta_para_sanear) notificacionV19Error_('preflight bloqueó el saneamiento: ' + plan.errores.join(' '));
+    const intentBefore = { fila: 22, uuid: NOTIFICACION_V19_RESIDUO_REGLA_ID_, contenido: notificacionV19ContenidoResiduoOriginal_() };
+    const intentAfter = { uuid: NOTIFICACION_V19_RESIDUO_REGLA_ID_, fila: 22, valor_anterior: JSON.stringify(notificacionV19ContenidoResiduoOriginal_()),
+      celda_a_limpiar: 'A22', valores_preservados: { G: false }, firma_reglas_preservadas: plan.firma_reglas_preservadas, motivo: NOTIFICACION_V19_RESIDUO_MOTIVO_ };
+    const intent = notificacionV19AuditoriaResiduoPorId_(ctx, NOTIFICACION_V19_RESIDUO_INTENT_ID_);
+    const completed = notificacionV19AuditoriaResiduoPorId_(ctx, NOTIFICACION_V19_RESIDUO_VERIFIED_ID_);
+    if (intent) notificacionV19ValidarAuditoriaSaneamiento_(intent, NOTIFICACION_V19_RESIDUO_INTENT_ID_,
+      'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_INTENCION', intentBefore, intentAfter);
+    if (completed) notificacionV19ValidarAuditoriaSaneamiento_(completed, NOTIFICACION_V19_RESIDUO_VERIFIED_ID_,
+      'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_VERIFICADA', { intencion_id: NOTIFICACION_V19_RESIDUO_INTENT_ID_ },
+      { celda: 'ReglasNotificacion!A22', uuid: NOTIFICACION_V19_RESIDUO_REGLA_ID_, fila_semanticamente_vacia: true,
+        reglas_validas: 31, firma_reglas_preservadas: intentAfter.firma_reglas_preservadas });
+    if (completed) return { ok: true, estado: 'YA_SANEADA', cambios: 0 };
+    if (!plan.intencion_existente && plan.estado === 'YA_VACIA_SIN_AUDITORIA') return { ok: true, estado: 'YA_VACIA_SIN_AUDITORIA', cambios: 0 };
+    if (!intent) {
+      notificacionV19RegistrarAuditoriaSaneamiento_(ctx, profile, NOTIFICACION_V19_RESIDUO_INTENT_ID_,
+        'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_INTENCION', intentBefore, intentAfter, NOTIFICACION_V19_RESIDUO_MOTIVO_);
+      ctx = ctxCrearV18_();
+      plan = notificacionV19ResumenSaneamientoResiduo_(ctx, profile);
+      if (!plan.apta_para_sanear || !plan.intencion_existente || plan.resultado_auditado) notificacionV19Error_('el estado cambió después de registrar la intención; no se modificó la regla.');
+    }
+    const sheet = ctxHojaV18_(ctx, 'ReglasNotificacion');
+    const beforeClearRange = sheet.getRange(2, 1, Math.max(0, sheet.getMaxRows() - 1), DB.ReglasNotificacion.length);
+    const beforeClearValues = beforeClearRange.getValues(), beforeClearFormulas = beforeClearRange.getFormulas();
+    const beforeClearFingerprint = notificacionV19HashValidacionReglas_(beforeClearValues
+      .map((row, offset) => offset + 2 === 22 ? null : [row, beforeClearFormulas[offset] || []]).filter(Boolean));
+    if (beforeClearFingerprint !== intentAfter.firma_reglas_preservadas) notificacionV19Error_('las reglas fuera de A22 cambiaron antes de la limpieza.');
+    const currentRange = sheet.getRange(22, 1, 1, DB.ReglasNotificacion.length);
+    const currentValues = currentRange.getValues()[0], currentFormulas = currentRange.getFormulas()[0];
+    if (notificacionV19FilaResiduoEsperada_(currentValues, currentFormulas)) {
+      const uuidCell = sheet.getRange(22, 1, 1, 1);
+      if (typeof uuidCell.clearContent !== 'function') notificacionV19Error_('la API no permite limpiar solo A22; no se modificó la fila.');
+      uuidCell.clearContent();
+    } else if (!notificacionV19FilaResiduoVacia_(currentValues, currentFormulas)) {
+      notificacionV19Error_('la fila cambió bajo lock; se requiere revisión y no se limpiará contenido.');
+    }
+    const verifyCtx = ctxCrearV18_();
+    const finalPlan = notificacionV19ResumenSaneamientoResiduo_(verifyCtx, profile);
+    if (!notificacionV19FilaResiduoVacia_(ctxHojaV18_(verifyCtx, 'ReglasNotificacion').getRange(22, 1, 1, DB.ReglasNotificacion.length).getValues()[0],
+        ctxHojaV18_(verifyCtx, 'ReglasNotificacion').getRange(22, 1, 1, DB.ReglasNotificacion.length).getFormulas()[0]) ||
+        finalPlan.reglas_validas !== 31 || finalPlan.reglas_incompletas.length || finalPlan.duplicados.length || finalPlan.errores.length) {
+      notificacionV19Error_('la verificación posterior detectó cambios o inconsistencias; revise antes de reintentar.');
+    }
+    notificacionV19RegistrarAuditoriaSaneamiento_(verifyCtx, profile, NOTIFICACION_V19_RESIDUO_VERIFIED_ID_,
+      'SANEAR_RESIDUO_REGLAS_NOTIFICACION_V19_VERIFICADA', { intencion_id: NOTIFICACION_V19_RESIDUO_INTENT_ID_ },
+      { celda: 'ReglasNotificacion!A22', uuid: NOTIFICACION_V19_RESIDUO_REGLA_ID_, fila_semanticamente_vacia: true,
+        reglas_validas: 31, firma_reglas_preservadas: intentAfter.firma_reglas_preservadas },
+      'Resultado verificado tras limpiar exclusivamente A22.');
+    const result = { ok: true, estado: 'SANEADO_Y_VERIFICADO', cambios: 1, celda: 'ReglasNotificacion!A22', filas_eliminadas: 0 };
+    Logger.log(JSON.stringify(result));
+    return result;
+  } finally { lock.releaseLock(); }
 }
 
 function notificacionV19DiagnosticarFilasReglasNotificacion_(ctx) {
