@@ -130,10 +130,112 @@ function pruebaPrevisualizarCierreLoteIncompletoDatosSinteticosV19Pura_() {
   }
 }
 
+function pruebaCerrarPrimerLoteFallidoDatosSinteticosV19Pura_() {
+  const names = ['authExigirAdminGlobal_', 'LockService', 'datosSinteticosV19PreflightCierrePrimerLote_',
+    'datosSinteticosV19PlanLimpieza_', 'datosSinteticosV19Auditar_', 'datosSinteticosV19LeerLotes_', 'dbLeer_', 'Logger'];
+  const originals = Object.fromEntries(names.map(name => [name, globalThis[name]]));
+  const realPreflight = datosSinteticosV19PreflightCierrePrimerLote_;
+  const audits = [];
+  let state = 'INCOMPLETO', blocker = '', interruptOnce = false, lockAcquires = 0, lockReleases = 0;
+  const id = '8e3501d1-4a06-4b32-bde6-73f3ca27dcb2';
+  try {
+    globalThis.authExigirAdminGlobal_ = () => ({ email: 'admin@example.test' });
+    globalThis.LockService = { getScriptLock: () => ({ tryLock: () => { lockAcquires++; return true; }, releaseLock: () => { lockReleases++; } }) };
+    globalThis.Logger = { log: () => {} };
+    globalThis.datosSinteticosV19PlanLimpieza_ = lote => ({ lote_id: lote, estado: state,
+      apto_para_limpiar: true, bloqueos: [], huella: 'empty-manifest-hash', orden_borrado: [],
+      personas: 0, movimientos: 0, tareas: 0, auditorias_relacionadas: 0, eventos: 0, entregas: 0,
+      referencias_externas: [], registros_a_limpiar: [] });
+    globalThis.datosSinteticosV19PreflightCierrePrimerLote_ = lote => {
+      if (lote !== id) throw new Error('Se intentó seleccionar un lote distinto.');
+      if (interruptOnce && audits.some(row => row.accion === 'INTENCION_LIMPIEZA')) {
+        interruptOnce = false;
+        throw new Error('Interrupción simulada tras intención durable.');
+      }
+      return { lote_id: id, estado: state, apto_para_cerrar: !blocker, errores: blocker ? [blocker] : [],
+        intencion_limpieza_existente: audits.some(row => row.accion === 'INTENCION_LIMPIEZA'), huella: 'empty-manifest-hash' };
+    };
+    globalThis.datosSinteticosV19Auditar_ = (_actor, lote, accion, _old, value) => {
+      audits.push({ lote, accion, value });
+      if (accion === 'LIMPIEZA_COMPLETA') state = 'LIMPIEZA_COMPLETA';
+    };
+
+    const success = cerrarPrimerLoteFallidoDatosSinteticosV19();
+    if (success.resultado !== 'CERRADO_ADMINISTRATIVAMENTE' || success.filas_fisicas_eliminadas !== 0 ||
+      success.auditorias_registradas.join(',') !== 'INTENCION_LIMPIEZA,LIMPIEZA_COMPLETA') {
+      throw new Error('El cierre vacío no registró intención y resultado sin eliminar filas.');
+    }
+    const beforeRepeat = audits.length;
+    const repeat = cerrarPrimerLoteFallidoDatosSinteticosV19();
+    if (repeat.resultado !== 'YA_CERRADO' || audits.length !== beforeRepeat || repeat.filas_fisicas_eliminadas !== 0) {
+      throw new Error('La repetición debe ser idempotente y no añadir auditorías.');
+    }
+
+    // Un lote independiente de fixture para comprobar los bloqueos y la recuperación.
+    audits.length = 0; state = 'INCOMPLETO'; blocker = 'Se detectó una persona física vinculada';
+    const beforeBlocked = audits.length;
+    let rejectedRows = false;
+    try { cerrarPrimerLoteFallidoDatosSinteticosV19(); } catch (error) { rejectedRows = /bloqueado/.test(error.message); }
+    if (!rejectedRows || audits.length !== beforeBlocked) throw new Error('No bloqueó registros físicos sin auditar una limpieza.');
+    blocker = 'Hay referencias externas';
+    let rejectedRefs = false;
+    try { cerrarPrimerLoteFallidoDatosSinteticosV19(); } catch (error) { rejectedRefs = /bloqueado/.test(error.message); }
+    if (!rejectedRefs || audits.length !== beforeBlocked) throw new Error('No bloqueó referencias externas.');
+
+    blocker = ''; interruptOnce = true;
+    let interrupted = false;
+    try { cerrarPrimerLoteFallidoDatosSinteticosV19(); } catch (error) { interrupted = /Interrupción simulada/.test(error.message); }
+    if (!interrupted) throw new Error('No simuló interrupción después de la intención.');
+    const intentCount = audits.filter(row => row.accion === 'INTENCION_LIMPIEZA').length;
+    const recovered = cerrarPrimerLoteFallidoDatosSinteticosV19();
+    if (recovered.resultado !== 'CERRADO_ADMINISTRATIVAMENTE' ||
+      audits.filter(row => row.accion === 'INTENCION_LIMPIEZA').length !== intentCount ||
+      audits.filter(row => row.accion === 'LIMPIEZA_COMPLETA').length !== 1) {
+      throw new Error('El reintento no recuperó la intención sin duplicarla.');
+    }
+    if (lockAcquires !== lockReleases || lockAcquires !== 6) throw new Error('El ScriptLock no se liberó en todas las rutas.');
+    globalThis.authExigirAdminGlobal_ = () => { throw new Error('ADMIN requerido'); };
+    let denied = false;
+    try { cerrarPrimerLoteFallidoDatosSinteticosV19(); } catch (error) { denied = /ADMIN requerido/.test(error.message); }
+    if (!denied || lockAcquires !== 6 || audits.length !== intentCount + 1) throw new Error('La autorización se valida antes del lock y de cualquier auditoría.');
+
+    const start = { accion: 'INICIO_LOTE', evento_id: 'START', valor_nuevo: JSON.stringify({ lote_id: id, estado: 'GENERANDO',
+      cantidad_casos: 14, casos: [{ caso_id: 'SV-SS-ALTA', tipo: 'ONBOARDING', operacion_id: 'SV-SS' }] }) };
+    // El manifiesto histórico almacena el plan completo de catorce casos; completamos el fixture sin datos personales.
+    const cases = [{ caso_id: 'SV-SS-ALTA', tipo: 'ONBOARDING', operacion_id: 'SV-SS' }];
+    while (cases.length < 14) cases.push({ caso_id: 'CASE-' + cases.length, tipo: 'OFFBOARDING', operacion_id: 'SV-SS' });
+    start.valor_nuevo = JSON.stringify({ lote_id: id, estado: 'GENERANDO', cantidad_casos: 14, casos: cases });
+    const intent = { accion: 'INTENCION_CASO', evento_id: 'CASE-INTENT', valor_nuevo: JSON.stringify({ caso_id: 'SV-SS-ALTA',
+      tipo: 'ONBOARDING', operacion_id: 'SV-SS', marcador: datosSinteticosV19Marcador_(id, 'SV-SS-ALTA'),
+      nombre_exacto: datosSinteticosV19Nombre_(id, 'SV-SS-ALTA') }) };
+    let manifestState = 'INCOMPLETO';
+    let planState = { personas: 0, movimientos: 0, tareas: 0, auditorias_relacionadas: 0, eventos: 0, entregas: 0,
+      registros_a_limpiar: [], referencias_externas: [], bloqueos: [], apto_para_limpiar: true, huella: datosSinteticosV19FirmaFila_([]) };
+    let physicalAudits = [start, intent];
+    globalThis.dbLeer_ = table => table === 'Auditoria' ? physicalAudits : [];
+    globalThis.datosSinteticosV19LeerLotes_ = () => [{ lote_id: id, estado: manifestState, auditorias: physicalAudits }];
+    globalThis.datosSinteticosV19PlanLimpieza_ = () => ({ lote_id: id, estado: manifestState, ...planState });
+    const realCheck = realPreflight(id);
+    if (!realCheck.apto_para_cerrar || realCheck.estado !== 'INCOMPLETO') throw new Error('El preflight real no acepta el manifiesto vacío válido.');
+    planState = { ...planState, personas: 1, registros_a_limpiar: [{ tabla: 'Personas', id: 'P-ORPHAN' }] };
+    if (realPreflight(id).apto_para_cerrar) throw new Error('El preflight real no bloquea un registro físico.');
+    planState = { ...planState, personas: 0, registros_a_limpiar: [], referencias_externas: [{ tabla: 'Movimientos', id: 'M-OTHER' }] };
+    if (realPreflight(id).apto_para_cerrar) throw new Error('El preflight real no bloquea una referencia externa.');
+    planState = { ...planState, referencias_externas: [] };
+    manifestState = 'COMPLETO';
+    if (realPreflight(id).apto_para_cerrar) throw new Error('El preflight real no bloquea un cambio de estado.');
+    return { ok: true, cierre: true, idempotencia: true, bloqueos_fisicos_y_referencias: true,
+      recuperacion_despues_intencion: true, rechazo_sin_admin: true, preflight_real: true, escrituras_fisicas: 0 };
+  } finally {
+    names.forEach(name => { if (originals[name] === undefined) delete globalThis[name]; else globalThis[name] = originals[name]; });
+  }
+}
+
 function pruebaDatosSinteticosV19Pura() {
   const assert = (ok, message) => { if (!ok) throw new Error('Prueba de datos sintéticos: ' + message); };
   assert(pruebaDatosSinteticosV19RegresionAltaServicio_().ok, 'regresión integrada ejecuta la creación real SV-SS-ALTA hasta las escrituras simuladas');
   assert(pruebaPrevisualizarCierreLoteIncompletoDatosSinteticosV19Pura_().ok, 'previsualización del cierre de lote no escribe y bloquea ambigüedades');
+  assert(pruebaCerrarPrimerLoteFallidoDatosSinteticosV19Pura_().ok, 'cierre de lote fijo: éxito, idempotencia, bloqueos y recuperación tras intención');
   const casos = datosSinteticosV19Casos_(DATOS_SINTETICOS_V19_OPERACIONES_.map(operacion_id => ({ operacion_id, activa: true })), 'DEPTO', 'PUESTO');
   assert(casos.length === 14, 'genera 14 planes, ALTA y BAJA por cada una de siete operaciones');
   assert(new Set(casos.map(c => c.operacion_id)).size === 7 && casos.every(c => casos.filter(x => x.operacion_id === c.operacion_id).length === 2), 'cubre todas las operaciones sin concentrar el lote');
@@ -501,11 +603,64 @@ function limpiarDatosSinteticosV19(loteId) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('No se pudo adquirir ScriptLock para limpiar el lote sintético.');
   try {
+    return datosSinteticosV19LimpiarBajoLock_(id, admin, {});
+  } finally { lock.releaseLock(); }
+}
+
+/** Cierra solo el manifiesto del primer lote fallido, sin autorización para borrar registros. */
+function cerrarPrimerLoteFallidoDatosSinteticosV19() {
+  const admin = authExigirAdminGlobal_();
+  const id = '8e3501d1-4a06-4b32-bde6-73f3ca27dcb2';
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('No se pudo adquirir ScriptLock para cerrar el lote sintético.');
+  try {
+    const check = datosSinteticosV19PreflightCierrePrimerLote_(id);
+    if (check.estado === 'LIMPIEZA_COMPLETA') {
+      if (!check.apto_para_cerrar) throw new Error('El cierre previo es contradictorio: ' + check.errores.join(' | '));
+      const salida = { ok: true, lote_id: id, estado_anterior: 'LIMPIEZA_COMPLETA',
+        resultado: 'YA_CERRADO', auditorias_registradas: [], filas_fisicas_eliminadas: 0 };
+      Logger.log(JSON.stringify(salida));
+      return salida;
+    }
+    if (!check.apto_para_cerrar) throw new Error('Cierre administrativo bloqueado: ' + check.errores.join(' | '));
+    return datosSinteticosV19LimpiarBajoLock_(id, admin, { soloCierreManifiestoVacio: true });
+  } finally { lock.releaseLock(); }
+}
+
+function datosSinteticosV19LimpiarBajoLock_(id, admin, options) {
+    const opts = options || {};
     const plan = datosSinteticosV19PlanLimpieza_(id);
     if (!plan.apto_para_limpiar && plan.estado !== 'LIMPIEZA_COMPLETA') {
       throw new Error('Limpieza bloqueada: ' + plan.bloqueos.join(' | '));
     }
     if (plan.estado === 'LIMPIEZA_COMPLETA') return { ok: true, estado: 'YA_LIMPIO', lote_id: id };
+    let accionesAuditoria = [];
+    if (opts.soloCierreManifiestoVacio) {
+      const antes = datosSinteticosV19PreflightCierrePrimerLote_(id);
+      if (!antes.apto_para_cerrar) throw new Error('Cierre administrativo bloqueado: ' + antes.errores.join(' | '));
+      if (antes.estado !== 'INCOMPLETO') throw new Error('El estado del lote cambió antes del cierre.');
+      if (!antes.intencion_limpieza_existente) {
+        datosSinteticosV19Auditar_(admin.email, id, 'INTENCION_LIMPIEZA', '', {
+          lote_id: id, filas: [], fingerprint: antes.huella
+        }, 'Cierre administrativo del manifiesto vacío; no se autoriza eliminar registros físicos.');
+        accionesAuditoria.push('INTENCION_LIMPIEZA');
+      }
+      // La intención no basta: bajo el mismo lock se vuelven a comprobar estado,
+      // referencias y ausencia física antes de escribir el resultado del cierre.
+      const despues = datosSinteticosV19PreflightCierrePrimerLote_(id);
+      if (!despues.apto_para_cerrar || despues.estado !== 'INCOMPLETO' || !despues.intencion_limpieza_existente) {
+        throw new Error('El lote cambió después de registrar la intención; no se cerró: ' + (despues.errores || []).join(' | '));
+      }
+      datosSinteticosV19Auditar_(admin.email, id, 'LIMPIEZA_COMPLETA', '', {
+        lote_id: id, estado: 'LIMPIEZA_COMPLETA', filas_fisicas_eliminadas: 0
+      }, 'Cierre administrativo verificado del manifiesto vacío; no se eliminaron registros físicos.');
+      accionesAuditoria.push('LIMPIEZA_COMPLETA');
+      const salidaVacia = { ok: true, lote_id: id, estado_anterior: 'INCOMPLETO',
+        resultado: 'CERRADO_ADMINISTRATIVAMENTE', estado: 'LIMPIEZA_COMPLETA',
+        auditorias_registradas: accionesAuditoria, filas_fisicas_eliminadas: 0 };
+      Logger.log(JSON.stringify(salidaVacia));
+      return salidaVacia;
+    }
     datosSinteticosV19Auditar_(admin.email, id, 'INTENCION_LIMPIEZA', '', {
       lote_id: id, filas: plan.orden_borrado, fingerprint: plan.huella
     }, 'Intención previa; se limpiarán únicamente IDs vinculados inequívocamente al lote.');
@@ -541,7 +696,119 @@ function limpiarDatosSinteticosV19(loteId) {
     const salida = { ok: true, lote_id: id, estado: 'LIMPIEZA_COMPLETA' };
     Logger.log(JSON.stringify(salida));
     return salida;
-  } finally { lock.releaseLock(); }
+}
+
+/** Preflight privado; solo permite cerrar el manifiesto fijo cuando no hay nada que borrar. */
+function datosSinteticosV19PreflightCierrePrimerLote_(id) {
+  const expectedId = '8e3501d1-4a06-4b32-bde6-73f3ca27dcb2';
+  const errors = [];
+  if (id !== expectedId) errors.push('El lote no coincide con el identificador autorizado.');
+  const lots = datosSinteticosV19LeerLotes_().filter(lot => lot.lote_id === expectedId);
+  if (lots.length !== 1) return { apto_para_cerrar: false, estado: 'NO_UNICO', errores: errors.concat('El manifiesto objetivo no existe o no es único.') };
+  const lot = lots[0];
+  if (lot.estado === 'LIMPIEZA_COMPLETA') {
+    const audits = lot.auditorias || [];
+    const starts = audits.filter(row => row.accion === 'INICIO_LOTE');
+    const intents = audits.filter(row => row.accion === 'INTENCION_CASO');
+    const cleanupIntents = audits.filter(row => row.accion === 'INTENCION_LIMPIEZA');
+    const completed = audits.filter(row => row.accion === 'LIMPIEZA_COMPLETA');
+    if (starts.length !== 1 || intents.length !== 1 || cleanupIntents.length !== 1 || completed.length !== 1 ||
+      audits.some(row => ['CASO_CREADO','LOTE_COMPLETO','INTENCION_REGISTRO_LIMPIEZA','REGISTRO_LIMPIO'].includes(row.accion))) {
+      errors.push('El historial de cierre no coincide con el cierre administrativo del lote vacío.');
+    }
+    if (starts.length === 1) datosSinteticosV19ValidarInicioCierrePrimerLote_(starts[0], expectedId, errors);
+    if (intents.length === 1) {
+      try {
+        const intent = datosSinteticosV19Parse_(intents[0].valor_nuevo);
+        if (intent.caso_id !== 'SV-SS-ALTA' || intent.tipo !== 'ONBOARDING' || intent.operacion_id !== 'SV-SS' ||
+          intent.marcador !== datosSinteticosV19Marcador_(expectedId, 'SV-SS-ALTA') ||
+          intent.nombre_exacto !== datosSinteticosV19Nombre_(expectedId, 'SV-SS-ALTA')) errors.push('La intención histórica no corresponde al caso autorizado.');
+      } catch (error) { errors.push(datosSinteticosV19Error_(error)); }
+      const eventId = String(intents[0].evento_id || '');
+      if (!eventId || dbLeer_('Auditoria').filter(row => String(row.evento_id || '') === eventId).length !== 1) {
+        errors.push('El evento_id histórico de la intención no es verificable como único.');
+      }
+    }
+    if (cleanupIntents.length === 1) {
+      try {
+        const value = datosSinteticosV19Parse_(cleanupIntents[0].valor_nuevo);
+        if (value.lote_id !== expectedId || !Array.isArray(value.filas) || value.filas.length !== 0 ||
+          value.fingerprint !== datosSinteticosV19FirmaFila_([])) errors.push('La intención histórica no corresponde a un cierre sin borrados.');
+      } catch (error) { errors.push(datosSinteticosV19Error_(error)); }
+    }
+    if (completed.length === 1) {
+      try {
+        const value = datosSinteticosV19Parse_(completed[0].valor_nuevo);
+        if (value.lote_id !== expectedId || value.estado !== 'LIMPIEZA_COMPLETA' || value.filas_fisicas_eliminadas !== 0) {
+          errors.push('El resultado histórico no confirma un cierre sin borrados.');
+        }
+      } catch (error) { errors.push(datosSinteticosV19Error_(error)); }
+    }
+    return { apto_para_cerrar: errors.length === 0, estado: lot.estado, errores: [...new Set(errors)],
+      intencion_limpieza_existente: true, huella: '' };
+  }
+  if (lot.estado !== 'INCOMPLETO') errors.push('El estado actual no es INCOMPLETO.');
+  const audits = lot.auditorias || [];
+  const starts = audits.filter(row => row.accion === 'INICIO_LOTE');
+  const intents = audits.filter(row => row.accion === 'INTENCION_CASO');
+  if (starts.length !== 1) errors.push('Se requiere una única intención INICIO_LOTE.');
+  if (starts.length === 1) datosSinteticosV19ValidarInicioCierrePrimerLote_(starts[0], expectedId, errors);
+  if (intents.length !== 1) errors.push('Se requiere una única intención SV-SS-ALTA.');
+  if (audits.some(row => ['CASO_CREADO','LOTE_COMPLETO','INTENCION_REGISTRO_LIMPIEZA','REGISTRO_LIMPIO'].includes(row.accion))) {
+    errors.push('El manifiesto contiene resultados físicos o acciones incompatibles con un cierre vacío.');
+  }
+  let intent = null;
+  if (intents.length === 1) {
+    try { intent = datosSinteticosV19Parse_(intents[0].valor_nuevo); }
+    catch (error) { errors.push(datosSinteticosV19Error_(error)); }
+    if (!intent || intent.caso_id !== 'SV-SS-ALTA' || intent.tipo !== 'ONBOARDING' || intent.operacion_id !== 'SV-SS' ||
+      intent.marcador !== datosSinteticosV19Marcador_(expectedId, 'SV-SS-ALTA') ||
+      intent.nombre_exacto !== datosSinteticosV19Nombre_(expectedId, 'SV-SS-ALTA')) {
+      errors.push('La intención no coincide exactamente con el caso SV-SS-ALTA esperado.');
+    }
+    const eventId = String(intents[0].evento_id || '');
+    if (!eventId) errors.push('La intención carece de evento_id verificable.');
+    else {
+      const all = dbLeer_('Auditoria').filter(row => String(row.evento_id || '') === eventId);
+      if (all.length !== 1) errors.push('El evento_id de la intención es duplicado o no puede verificarse de forma única.');
+    }
+  }
+  const cleanupIntents = audits.filter(row => row.accion === 'INTENCION_LIMPIEZA');
+  const otherCleanup = audits.filter(row => ['INTENCION_REGISTRO_LIMPIEZA','REGISTRO_LIMPIO','LIMPIEZA_COMPLETA'].includes(row.accion));
+  if (cleanupIntents.length > 1) errors.push('Hay intenciones de limpieza duplicadas.');
+  if (otherCleanup.length) errors.push('Existe auditoría de limpieza/cierre incompatible con el estado incompleto.');
+  const plan = datosSinteticosV19PlanLimpieza_(expectedId);
+  if (!plan.apto_para_limpiar) errors.push(...(plan.bloqueos || ['El plan de integridad bloquea el cierre.']));
+  ['personas','movimientos','tareas','auditorias_relacionadas','eventos','entregas'].forEach(key => {
+    if (Number(plan[key] || 0) !== 0) errors.push('Hay registros físicos vinculados: ' + key + '.');
+  });
+  if ((plan.registros_a_limpiar || []).length) errors.push('El limpiador detecta registros por eliminar; esta operación no los puede borrar.');
+  if ((plan.referencias_externas || []).length) errors.push('Hay referencias externas o no incluidas en el manifiesto.');
+  if (cleanupIntents.length === 1) {
+    let cleanup = null;
+    try { cleanup = datosSinteticosV19Parse_(cleanupIntents[0].valor_nuevo); } catch (error) { errors.push(datosSinteticosV19Error_(error)); }
+    if (!cleanup || cleanup.lote_id !== expectedId || !Array.isArray(cleanup.filas) || cleanup.filas.length !== 0 || cleanup.fingerprint !== plan.huella) {
+      errors.push('La intención de cierre previa no coincide con el manifiesto vacío actual.');
+    }
+  }
+  return { apto_para_cerrar: errors.length === 0, estado: lot.estado, errores: [...new Set(errors)],
+    intencion_limpieza_existente: cleanupIntents.length === 1, huella: plan.huella || '' };
+}
+
+function datosSinteticosV19ValidarInicioCierrePrimerLote_(row, loteId, errors) {
+  try {
+    const value = datosSinteticosV19Parse_(row.valor_nuevo);
+    const first = Array.isArray(value.casos) ? value.casos[0] : null;
+    if (value.lote_id !== loteId || value.estado !== 'GENERANDO' || value.cantidad_casos !== 14 ||
+      !Array.isArray(value.casos) || value.casos.length !== 14 || !first || first.caso_id !== 'SV-SS-ALTA' ||
+      first.tipo !== 'ONBOARDING' || first.operacion_id !== 'SV-SS') {
+      errors.push('La auditoría INICIO_LOTE no coincide con el lote de 14 casos iniciado por SV-SS-ALTA.');
+    }
+  } catch (error) { errors.push(datosSinteticosV19Error_(error)); }
+  const eventId = String(row.evento_id || '');
+  if (!eventId || dbLeer_('Auditoria').filter(audit => String(audit.evento_id || '') === eventId).length !== 1) {
+    errors.push('El evento_id de INICIO_LOTE no es verificable como único.');
+  }
 }
 
 function datosSinteticosV19Planificar_(admin, paraCrear) {
