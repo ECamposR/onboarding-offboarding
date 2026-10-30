@@ -1745,12 +1745,12 @@ function apiCrearOnboardingContextoV18_(ctx, entrada, perfil) {
     const auditorias = [auditoria];
     if (personaNueva && jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot) {
       const assignmentAuditId = dbNuevoId_();
-      person.jefatura_ultima_auditoria_id = assignmentAuditId;
-      person.jefatura_ultima_anterior_id = '';
-      person.jefatura_ultima_motivo = 'Asignación inicial de jefatura verificada por RR. HH. al registrar el onboarding.';
+      persona.jefatura_ultima_auditoria_id = assignmentAuditId;
+      persona.jefatura_ultima_anterior_id = '';
+      persona.jefatura_ultima_motivo = 'Asignación inicial de jefatura verificada por RR. HH. al registrar el onboarding.';
       auditorias.push({ evento_id: assignmentAuditId, fecha_hora: ahora, usuario: datos.creado_por, entidad: 'JEFATURA_PERSONA', entidad_id: personaId,
         accion: 'ASIGNAR_JEFE_INMEDIATO', valor_anterior: JSON.stringify({ usuario_id: '' }), valor_nuevo: JSON.stringify({ usuario_id: jefaturaSnapshot.jefe_inmediato_usuario_id_snapshot }),
-        motivo: person.jefatura_ultima_motivo });
+        motivo: persona.jefatura_ultima_motivo });
     }
     const filas = { Personas: personaNueva ? [persona] : [], Movimientos: [movimiento], Tareas: tareas, Auditoria: auditorias };
     const limites = {};
