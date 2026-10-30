@@ -3415,7 +3415,7 @@
     const admin = user.admin === true;
     const roles = user.roles || [];
     const canRole = role => admin || roles.includes(role);
-    if (movement.estado === 'PENDIENTE_CONFIRMACION') return canRole('RRHH') ? { title: 'Confirmar incorporación', message: 'La fecha programada llegó. Registrá la fecha real o indicá que la persona no se presentó.', action: 'Registrar resultado', destination: 'summary', focus: 'arrivalDateV19', progress: [] } : { title: 'En espera de RR. HH.', message: 'La fecha programada llegó y requiere confirmación de RR. HH.', progress: [] };
+    if (movement.estado === 'PENDIENTE_CONFIRMACION') return canRole('RRHH') ? { title: 'Resultado de incorporación pendiente', message: 'La fecha programada llegó. Registrá la fecha real o la no presentación en el panel de incorporación.', action: 'Ir al resultado de incorporación', action_style: 'secondary', destination: 'summary', focus: 'onboardingLifecycleV19', progress: [] } : { title: 'En espera de RR. HH.', message: 'La fecha programada llegó y requiere confirmación de RR. HH.', progress: [] };
     if (movement.estado === 'INGRESO_NO_REALIZADO') return canRole('RRHH') ? { title: 'Ingreso no realizado', message: 'Reprogramá la fecha o inicia la cancelación controlada.', action: 'Revisar resultado', destination: 'summary', focus: 'arrivalRescheduleDateV19', progress: [] } : { title: 'En espera de RR. HH.', message: 'RR. HH. debe reprogramar o iniciar la cancelación.', progress: [] };
     const tasks = detail.tareas || [];
     const accesses = detail.accesos || [];
@@ -3533,7 +3533,7 @@
       '</span>'
     ).join('');
     const action = guide.action
-      ? '<button type="button" class="btn btn-primary" data-workflow-go="' +
+      ? '<button type="button" class="btn ' + (guide.action_style === 'secondary' ? 'btn-secondary' : 'btn-primary') + '" data-workflow-go="' +
         esc(guide.destination) + '" data-workflow-focus="' + esc(guide.focus || '') + '">' +
         esc(guide.action) + '</button>'
       : '';
@@ -5039,7 +5039,7 @@
     const estado = m.estado_incorporacion || 'PENDIENTE';
     const admin = isAdmin();
     const canHr = admin || hasRole('RRHH', m.operacion_id);
-    let html = '<section class="info-panel onboarding-lifecycle" aria-label="Estado de incorporación"><strong>Incorporación: ' + esc(estado === 'CONFIRMADO' ? 'Confirmada' : estado === 'NO_SE_PRESENTO' ? 'No se presentó' : 'Pendiente de confirmación') + '</strong>';
+    let html = '<section id="onboardingLifecycleV19" class="info-panel onboarding-lifecycle" aria-label="Estado de incorporación"><strong>Incorporación: ' + esc(estado === 'CONFIRMADO' ? 'Confirmada' : estado === 'NO_SE_PRESENTO' ? 'No se presentó' : 'Pendiente de confirmación') + '</strong>';
     if (estado === 'CONFIRMADO') {
       const preparation = onboardingPreparationV19_(detail);
       html += '<small>Programada: ' + esc(formatDate(m.fecha_efectiva)) + ' · Real: ' + esc(formatDate(m.fecha_incorporacion_real)) + '</small>';

@@ -943,6 +943,13 @@ async function testActualMovementDetailRender() {
       pendingSummary.indexOf('aria-label="Siguiente paso"') > pendingSummary.indexOf('aria-label="Estado de incorporación"')) {
     throw new Error('Pending onboarding must prioritize its operational next step and expose one primary confirmation action.');
   }
+  if (!pendingSummary.includes('Resultado de incorporación pendiente') ||
+      !pendingSummary.includes('Ir al resultado de incorporación') ||
+      !pendingSummary.includes('data-workflow-focus="onboardingLifecycleV19"') ||
+      !pendingSummary.includes('id="onboardingLifecycleV19"') ||
+      !pendingSummary.includes('class="btn btn-secondary" data-workflow-go="summary"') || pendingSummary.includes('arrivalDateV19')) {
+    throw new Error('The workflow guide must clearly navigate to the single incorporation result panel using a real focus target.');
+  }
   detailContext.confirmArrivalV19();
   if (!ui.modal.includes('Fecha programada: <strong>16/10/2026</strong>') || !ui.modal.includes('Fecha real propuesta: <strong>16/10/2026</strong>') ||
       ui.modal.includes('id="arrivalConfirmationDateV19"') || !ui.modal.includes('La persona ingresó en otra fecha') ||
