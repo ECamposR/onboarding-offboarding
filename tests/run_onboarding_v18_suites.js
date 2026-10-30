@@ -210,7 +210,7 @@ if (!/STATE\.detalle\s*\.tareas\s*\.find\s*\(/.test(taskHandlerSource) ||
     !/estado_esperado:\s*task\.estado/.test(taskHandlerSource) ||
     !/diag_task_action_seq:\s*requestSeq/.test(taskHandlerSource) ||
     !/const requestSeq\s*=\s*\+\+taskActionSeq/.test(taskHandlerSource) ||
-    !/if\s*\(STATE\.taskMutationPending\)\s*return/.test(taskHandlerSource) ||
+    !/if\s*\(STATE\.taskMutationPending\)\s*\{\s*toast\(/.test(taskHandlerSource) ||
     !/taskMutationTryAcquireV18_\(STATE,\s*taskId,\s*state\)/.test(taskHandlerSource) ||
     !/tareaActual\.estado\s*!==\s*estadoBaseConflicto/.test(taskChangeSource) ||
     !/perfV18RegistrarConflictoTarea_\(/.test(taskChangeSource) ||
@@ -534,9 +534,13 @@ const readyStep = movementNextStep({ ...dashboardMovementsFixture[3], estado_eti
 const blockedStep = movementNextStep(dashboardMovementsFixture[1], dashboardPriority(dashboardTaskFixture, '2026-10-05').filter(entry => entry.task.movimiento_id === 'M-ON-2'));
 const dueStep = movementNextStep(dashboardMovementsFixture[0], dashboardPriority(dashboardTaskFixture, '2026-10-05').filter(entry => entry.task.movimiento_id === 'M-ON-1'));
 if (readyStep.label !== 'Listo' || readyStep.text !== 'Listo para ingreso. Sin acciones pendientes.' ||
-    blockedStep.label !== 'Bloqueado por' || blockedStep.text !== 'Asignar correo' ||
+    blockedStep.label !== 'Motivo del bloqueo' || blockedStep.text !== 'No se registró el motivo.' || blockedStep.task !== 'Asignar correo' ||
     dueStep.label !== 'Siguiente paso' || dueStep.text !== 'Entrega laptop') {
-  throw new Error('Movement next-step derivation should prefer the real prioritized task and identify ready/blocked cases');
+  throw new Error('Movement next-step derivation should identify the task and show a neutral missing-reason message for blocked cases');
+}
+const blockedSummaryFallback = movementNextStep({ bloqueadas: 1, bloqueo_tarea: 'Verificar accesos', bloqueo_motivo: 'Esperando autorización.' }, []);
+if (blockedSummaryFallback.label !== 'Motivo del bloqueo' || blockedSummaryFallback.task !== 'Verificar accesos' || blockedSummaryFallback.text !== 'Esperando autorización.') {
+  throw new Error('Movement summary must expose its grouped blocked-task reason when the task is not in the current user task list');
 }
 if (temporalLabel(dashboardMovementsFixture[4], '2026-10-05') !== 'Fecha efectiva vencida' ||
     temporalLabel(dashboardMovementsFixture[3], '2026-10-05') !== 'En 7 días' ||

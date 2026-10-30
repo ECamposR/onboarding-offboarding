@@ -1330,21 +1330,7 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
     );
 
     const eventos = [
-      tareaCrearEventoAuditoriaV18_(
-        perfil.email,
-        'TAREA',
-        tareaId,
-        'CAMBIAR_ESTADO_TAREA',
-        {
-          estado: tareaActual.estado,
-          motivo_bloqueo: tareaActual.motivo_bloqueo || ''
-        },
-        {
-          estado: nuevoEstado,
-          motivo_bloqueo: cambiosTarea.motivo_bloqueo
-        },
-        motivo
-      ),
+      tareaCrearAuditoriaCambioEstadoV18_(perfil.email, tareaId, tareaActual, nuevoEstado, cambiosTarea, motivo),
       ...perfilCalculo.eventos
     ];
 
@@ -1469,6 +1455,7 @@ function tareaCambiarEstadoContextoV18_(ctx, entrada) {
 
 
 function tareaValidarCambioEstadoV18_(tarea, movimiento, perfil, nuevoEstado, motivo) {
+  const motivoNoVacio = String(motivo == null ? '' : motivo).trim();
   if (movimiento.estado === 'CANCELACION_EN_PROCESO') {
     throw new Error('No se puede modificar un movimiento cancelado o en cancelación.');
   }
@@ -1481,18 +1468,22 @@ function tareaValidarCambioEstadoV18_(tarea, movimiento, perfil, nuevoEstado, mo
     throw new Error('La tarea ya se encuentra en ese estado.');
   }
 
-  if (nuevoEstado === 'BLOQUEADA' && motivo.length < 3) {
+  if (nuevoEstado === 'BLOQUEADA' && motivoNoVacio.length < 3) {
     throw new Error('Debés indicar el motivo del bloqueo.');
   }
 
-  if (nuevoEstado === 'NO_APLICA' && motivo.length < 3) {
+  if (tarea.estado === 'BLOQUEADA' && nuevoEstado === 'EN_PROCESO' && motivoNoVacio.length < 3) {
+    throw new Error('Debés justificar la reanudación de la tarea.');
+  }
+
+  if (nuevoEstado === 'NO_APLICA' && motivoNoVacio.length < 3) {
     throw new Error('Debés justificar por qué la tarea no aplica.');
   }
 
   if (
     tareaEsResuelta_(tarea.estado) &&
     !tareaEsResuelta_(nuevoEstado) &&
-    motivo.length < 3
+    motivoNoVacio.length < 3
   ) {
     throw new Error('Debés indicar el motivo de la reapertura.');
   }
@@ -1541,6 +1532,9 @@ function tareaCalcularCambiosEstadoV18_(actual, nuevoEstado, motivo, observacion
   }
   if (tareaEsResuelta_(actual.estado) && !tareaEsResuelta_(nuevoEstado)) {
     observaciones = tareaAgregarNota_(observaciones, 'REAPERTURA: ' + motivo);
+  }
+  if (actual.estado === 'BLOQUEADA' && nuevoEstado === 'EN_PROCESO') {
+    observaciones = tareaAgregarNota_(observaciones, 'REANUDACIÓN: ' + motivo);
   }
   cambios.observaciones = observaciones;
   return cambios;
@@ -1738,6 +1732,32 @@ function tareaCrearEventoAuditoriaV18_(usuario, entidad, entidadId, accion, ante
     valor_nuevo: nuevo === '' || nuevo == null ? '' : JSON.stringify(nuevo),
     motivo: tareaTexto_(motivo, 1000)
   };
+}
+
+
+function tareaCrearAuditoriaCambioEstadoV18_(usuario, tareaId, anterior, nuevoEstado, cambios, motivo) {
+  const reanudacion = anterior.estado === 'BLOQUEADA' && nuevoEstado === 'EN_PROCESO';
+  return tareaCrearEventoAuditoriaV18_(
+    usuario,
+    'TAREA',
+    tareaId,
+    'CAMBIAR_ESTADO_TAREA',
+    {
+      estado: anterior.estado,
+      motivo_bloqueo: anterior.motivo_bloqueo || ''
+    },
+    reanudacion
+      ? {
+          estado: nuevoEstado,
+          motivo_bloqueo: cambios.motivo_bloqueo,
+          justificacion_reanudacion: motivo
+        }
+      : {
+          estado: nuevoEstado,
+          motivo_bloqueo: cambios.motivo_bloqueo
+        },
+    motivo
+  );
 }
 
 

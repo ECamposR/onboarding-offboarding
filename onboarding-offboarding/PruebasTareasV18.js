@@ -48,6 +48,63 @@ function pruebaCambioTareaV18Pura() {
     motivoBloqueo = /motivo del bloqueo/.test(error.message);
   }
   tareaPruebaAfirmarV18_(motivoBloqueo, 'motivo obligatorio para bloquear');
+  let motivoBloqueoEspacios = false;
+  try {
+    tareaValidarCambioEstadoV18_(pendiente, movimiento, usuario, 'BLOQUEADA', '   ');
+  } catch (error) {
+    motivoBloqueoEspacios = /motivo del bloqueo/.test(error.message);
+  }
+  tareaPruebaAfirmarV18_(motivoBloqueoEspacios, 'motivo de bloqueo compuesto solo por espacios rechazado');
+  tareaValidarCambioEstadoV18_(pendiente, movimiento, usuario, 'BLOQUEADA', 'Bloqueo porque falta verificar un sistema.');
+  const bloqueoEnProceso = tareaCalcularCambiosEstadoV18_(
+    enProceso, 'BLOQUEADA', 'Bloqueo porque falta verificar un sistema.', '', usuario.email, new Date('2026-01-02T12:00:00Z')
+  );
+  tareaPruebaAfirmarV18_(bloqueoEnProceso.estado === 'BLOQUEADA' &&
+    bloqueoEnProceso.motivo_bloqueo === 'Bloqueo porque falta verificar un sistema.',
+    'bloquear desde EN_PROCESO conserva el motivo');
+  const bloqueada = tareaFixtureTareaV18_({ estado: 'BLOQUEADA', motivo_bloqueo: 'Accesos pendientes de confirmar.' });
+  let motivoReanudacion = false;
+  try {
+    tareaValidarCambioEstadoV18_(bloqueada, movimiento, usuario, 'EN_PROCESO', '');
+  } catch (error) {
+    motivoReanudacion = /justificar la reanudación/.test(error.message);
+  }
+  tareaPruebaAfirmarV18_(motivoReanudacion, 'justificación obligatoria para reanudar una tarea bloqueada');
+  let reanudacionEspacios = false;
+  try {
+    tareaValidarCambioEstadoV18_(bloqueada, movimiento, usuario, 'EN_PROCESO', '   ');
+  } catch (error) {
+    reanudacionEspacios = /justificar la reanudación/.test(error.message);
+  }
+  tareaPruebaAfirmarV18_(reanudacionEspacios, 'justificación de reanudación compuesta solo por espacios rechazada');
+  tareaValidarCambioEstadoV18_(bloqueada, movimiento, usuario, 'EN_PROCESO', 'Se confirmó la resolución del impedimento.');
+  const reanudacion = tareaCalcularCambiosEstadoV18_(
+    bloqueada, 'EN_PROCESO', 'Se confirmó la resolución del impedimento.', '', usuario.email, new Date('2026-01-03T12:00:00Z')
+  );
+  tareaPruebaAfirmarV18_(reanudacion.estado === 'EN_PROCESO', 'BLOQUEADA a EN_PROCESO');
+  tareaPruebaAfirmarV18_(reanudacion.motivo_bloqueo === '', 'la reanudación limpia el motivo activo');
+  tareaPruebaAfirmarV18_(reanudacion.observaciones.includes('REANUDACIÓN: Se confirmó la resolución del impedimento.'), 'la justificación queda en el historial de observaciones');
+  const auditoriaReanudacion = tareaCrearAuditoriaCambioEstadoV18_(
+    usuario.email, bloqueada.tarea_id, bloqueada, 'EN_PROCESO', reanudacion, 'Se confirmó la resolución del impedimento.'
+  );
+  tareaPruebaAfirmarV18_(JSON.parse(auditoriaReanudacion.valor_anterior).motivo_bloqueo === bloqueada.motivo_bloqueo &&
+    JSON.parse(auditoriaReanudacion.valor_nuevo).justificacion_reanudacion === 'Se confirmó la resolución del impedimento.' &&
+    auditoriaReanudacion.motivo === 'Se confirmó la resolución del impedimento.' &&
+    auditoriaReanudacion.usuario === usuario.email && auditoriaReanudacion.fecha_hora instanceof Date,
+    'la auditoría conserva causa original y justificación con actor y marca temporal');
+  let repeticionReanudacionRechazada = false;
+  try {
+    tareaValidarCambioEstadoV18_({ ...bloqueada, ...reanudacion }, movimiento, usuario, 'EN_PROCESO', 'Repetición');
+  } catch (error) {
+    repeticionReanudacionRechazada = /ya se encuentra/.test(error.message);
+  }
+  tareaPruebaAfirmarV18_(repeticionReanudacionRechazada, 'repetir la reanudación no crea una segunda transición');
+  const progresoBloqueada = tareaResumenEstados_([bloqueada]);
+  const progresoReanudada = tareaResumenEstados_([{ ...bloqueada, ...reanudacion }]);
+  tareaPruebaAfirmarV18_(progresoBloqueada.progreso === 0 && progresoReanudada.progreso === 0, 'bloquear y reanudar conservan la obligación pendiente y no aumentan progreso');
+  tareaValidarCambioEstadoV18_(bloqueada, movimiento, usuario, 'COMPLETADA', '');
+  tareaValidarCambioEstadoV18_(bloqueada, movimiento, usuario, 'NO_APLICA', 'Obligación revisada y no aplicable.');
+  tareaPruebaAfirmarV18_(true, 'compatibilidad: backend conserva transiciones directas legacy desde BLOQUEADA');
   const noAplica = tareaCalcularCambiosEstadoV18_(
     pendiente, 'NO_APLICA', 'Duplicada', '', usuario.email, new Date('2026-01-02T12:00:00Z')
   );

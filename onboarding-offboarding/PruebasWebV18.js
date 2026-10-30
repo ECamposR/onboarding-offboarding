@@ -36,6 +36,14 @@ function pruebaDashboardBootstrapV18Pura() {
     ' Esperado: ' + JSON.stringify(esperado)
   );
 
+  const movimientoBloqueadoDashboard = respuestaDashboard.dashboard.movimientos.find(m => m.movimiento_id === 'MOV-1');
+  webTestAssertV18_(movimientoBloqueadoDashboard && movimientoBloqueadoDashboard.bloqueo_tarea === 'Preparar acceso' &&
+    movimientoBloqueadoDashboard.bloqueo_motivo === 'Esperando confirmación del sistema.',
+    'Dashboard expone tarea bloqueada y motivo desde la carga agrupada');
+  webTestAssertV18_(respuestaDashboard.dashboard.mis_tareas.some(t => t.movimiento_id === 'MOV-1' &&
+    t.estado === 'BLOQUEADA' && t.motivo_bloqueo === 'Esperando confirmación del sistema.'),
+    'La lista de tareas del dashboard incluye el motivo bloqueado sin consultas individuales');
+
   webTestAssertV18_(
     Object.keys(respuestaDashboard).join(',') ===
       'ok,dashboard,personas_activas',
@@ -659,6 +667,7 @@ function webTestDatosV18_(cantidadMovimientos) {
         obligatoria: true,
         critica_preingreso: i === 1,
         estado: i === 1 ? 'BLOQUEADA' : 'PENDIENTE',
+        motivo_bloqueo: i === 1 ? 'Esperando confirmación del sistema.' : '',
         fecha_limite: new Date('2026-10-02T12:00:00Z')
       })
     );
@@ -804,6 +813,7 @@ function webTestDashboardLegacyV173_(
       );
 
       const resumen = tareaResumenEstados_(tareas);
+      const primeraBloqueada = tareas.find(tarea => tarea.estado === 'BLOQUEADA') || null;
 
       const operacion = operacionesDatos.find(
         op => op.operacion_id === m.operacion_id
@@ -848,6 +858,10 @@ function webTestDashboardLegacyV173_(
         pendientes_obligatorias: resumen.pendientes_obligatorias,
 
         bloqueadas: resumen.bloqueadas,
+
+        bloqueo_tarea: primeraBloqueada ? primeraBloqueada.descripcion || '' : '',
+
+        bloqueo_motivo: primeraBloqueada ? primeraBloqueada.motivo_bloqueo || '' : '',
 
         mis_tareas: tareas.filter(tarea =>
           authNormalizarEmail_(tarea.responsable_email) === perfil.email &&
@@ -910,6 +924,8 @@ function webTestDashboardLegacyV173_(
         descripcion: tarea.descripcion,
 
         estado: tarea.estado,
+
+        motivo_bloqueo: tarea.motivo_bloqueo || '',
 
         fecha_limite: webTestFechaLegacyV173_(
           tarea.fecha_limite,

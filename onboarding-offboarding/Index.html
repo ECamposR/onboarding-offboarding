@@ -1158,6 +1158,8 @@
     .lifecycle-dialog-copy { line-height: 1.55; }
     .lifecycle-dialog-copy .info-panel { margin: 14px 0; }
     .lifecycle-dialog-form { display: grid; gap: 14px; }
+    .task-block-reason { margin: 10px 0 0; padding: 10px 12px; border-left: 4px solid var(--warning, #b7791f); background: var(--surface-soft); overflow-wrap: anywhere; }
+    .dashboard-block-reason { display: block; margin-top: 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
     .lifecycle-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 20px; }
     .lifecycle-dialog-warning { border-left: 4px solid var(--warning, #b7791f); padding: 10px 12px; background: var(--surface-soft); }
     @media (max-width: 600px) {
@@ -3509,9 +3511,10 @@
 
   function onboardingTaskActionsV18_(task) {
     const actions = [];
+    if (task.estado === 'BLOQUEADA') return [{ state: 'EN_PROCESO', label: 'Reanudar' }];
     if (task.estado === 'PENDIENTE') actions.push({ state: 'EN_PROCESO', label: 'Iniciar' });
     if (!isResolved(task.estado)) {
-      if (task.estado !== 'BLOQUEADA') actions.push({ state: 'BLOQUEADA', label: 'Bloquear' });
+      actions.push({ state: 'BLOQUEADA', label: 'Reportar impedimento' });
       actions.push({ state: 'NO_APLICA', label: 'No aplica' });
     } else {
       actions.push({ state: 'PENDIENTE', label: 'Reabrir' });
@@ -3980,7 +3983,16 @@
     const first = entries[0];
     if (movement.equipo_asignacion_ambigua) return { label: 'Revisar', text: 'Hay varios equipos asignados.' };
     if (movement.equipo_identificador_pendiente) return { label: 'Siguiente paso', text: 'Completar el identificador del equipo asignado.' };
-    if (first && first.task.estado === 'BLOQUEADA') return { label: 'Bloqueado por', text: first.task.descripcion };
+    if (first && first.task.estado === 'BLOQUEADA') return {
+      label: 'Motivo del bloqueo',
+      text: first.task.motivo_bloqueo || 'No se registró el motivo.',
+      task: first.task.descripcion
+    };
+    if (Number(movement.bloqueadas || 0) > 0) return {
+      label: 'Motivo del bloqueo',
+      text: movement.bloqueo_motivo || 'No se registró el motivo.',
+      task: movement.bloqueo_tarea || ''
+    };
     if (first) return { label: 'Siguiente paso', text: first.task.descripcion };
     if (Number(movement.bloqueadas || 0) > 0) return { label: 'Bloqueado', text: 'Una tarea requiere resolución.' };
     if (movement.estado === 'LISTO_PARA_INGRESO') return { label: 'Listo', text: 'Listo para ingreso. Sin acciones pendientes.' };
@@ -4106,7 +4118,7 @@
           .map(
             entry => {
               const task = entry.task;
-              const detail = [task.descripcion, task.persona, operationName(task.operacion_id), task.codigo_movimiento, task.estado, entry.urgency].filter(Boolean).join('. ');
+              const detail = [task.descripcion, task.persona, operationName(task.operacion_id), task.codigo_movimiento, task.estado, task.estado === 'BLOQUEADA' ? (task.motivo_bloqueo || 'No se registró el motivo del bloqueo.') : '', entry.urgency].filter(Boolean).join('. ');
               return '<a href="#" ' +
                 'class="dashboard-task-row" ' +
                 'aria-label="' + esc(detail) + '" ' +
@@ -4127,6 +4139,9 @@
                       task.persona + ' · ' + task.codigo_movimiento
                     ) +
                   '</small>' +
+              (task.estado === 'BLOQUEADA'
+                ? '<small class="dashboard-block-reason" title="' + esc(task.motivo_bloqueo || 'No se registró el motivo del bloqueo.') + '"><strong>Motivo del bloqueo:</strong> ' + esc(task.motivo_bloqueo || 'No se registró el motivo.') + '</small>'
+                : '') +
               '<small class="dashboard-urgency ' + (entry.rank <= 2 ? 'urgent' : '') + '">' + esc(entry.urgency) + '</small>' +
                 (entry.plazoAnteriorRegistro ? '<small class="task-deadline-context" title="El plazo planificado ya había pasado cuando se registró este onboarding.">Plazo anterior al registro · El plazo planificado ya había pasado cuando se registró este onboarding.</small>' : '') +
 
@@ -4237,7 +4252,11 @@
                 (ready ? '<span class="badge ' + statusBadge.className + '">' + esc(statusBadge.label) + '</span>' : '') +
               '</div>' +
 
-              '<div class="movement-next"><strong>' + esc(next.label) + '</strong>' + esc(next.text) + '</div>' +
+              '<div class="movement-next"><strong>' + esc(next.label) + '</strong>' +
+                (next.task ? '<span>' + esc(next.task) + '</span>' : '') +
+                (next.label === 'Motivo del bloqueo'
+                  ? '<span class="dashboard-block-reason" title="' + esc(next.text) + '">' + esc(next.text) + '</span>'
+                  : esc(next.text)) + '</div>' +
 
               '<div class="movement-temporal">' + esc(dashboardTemporalLabelV18_(movement, today)) + esc(effectiveDate) + '</div>' +
 
@@ -5673,6 +5692,9 @@
 
               : '<span class="badge">Opcional</span>'
           ) +
+          (task.estado === 'BLOQUEADA'
+            ? '<p class="task-block-reason"><strong>Motivo del bloqueo:</strong><br>' + esc(task.motivo_bloqueo || 'No se registró un motivo para esta tarea bloqueada.') + '</p>'
+            : '') +
           (taskPlazoAnteriorRegistroV19_(task.fecha_limite, STATE.detalle.movimiento.registrado_at)
             ? '<details class="task-deadline-context"><summary>Plazo anterior al registro</summary><small>El plazo planificado ya había pasado cuando se registró este onboarding.</small></details>'
             : '') +
@@ -5694,10 +5716,13 @@
   ) {
     if (!compact) {
       let legacy = '';
+      if (task.estado === 'BLOQUEADA') {
+        return '<div class="task-actions">' + taskButton(task.tarea_id, 'EN_PROCESO', 'Reanudar') + '</div>';
+      }
       if (task.estado === 'PENDIENTE') legacy += taskButton(task.tarea_id, 'EN_PROCESO', 'Iniciar');
       if (!isResolved(task.estado)) {
         legacy += taskButton(task.tarea_id, 'COMPLETADA', 'Completar', 'success');
-        legacy += taskButton(task.tarea_id, 'BLOQUEADA', 'Bloquear', 'warning');
+        legacy += taskButton(task.tarea_id, 'BLOQUEADA', 'Reportar impedimento', 'warning');
         legacy += taskButton(task.tarea_id, 'NO_APLICA', 'No aplica');
       } else {
         legacy += taskButton(task.tarea_id, 'PENDIENTE', 'Reabrir');
@@ -5708,6 +5733,9 @@
       return '<div class="task-actions">' +
         taskButton(task.tarea_id, 'PENDIENTE', 'Reabrir') +
         '</div>';
+    }
+    if (task.estado === 'BLOQUEADA') {
+      return '<div class="task-actions">' + taskButton(task.tarea_id, 'EN_PROCESO', 'Reanudar') + '</div>';
     }
     const more = onboardingTaskActionsV18_(task).map(action =>
       taskButton(task.tarea_id, action.state, action.label, action.state === 'BLOQUEADA' ? 'warning' : '')
@@ -8702,6 +8730,8 @@
     } else if (dialog.kind === 'cancel') {
       dialog.motivo_codigo = value('[data-lifecycle-cancel-reason]');
       dialog.detalle = value('[data-lifecycle-cancel-detail]');
+    } else if (dialog.kind === 'task-block' || dialog.kind === 'task-resume') {
+      dialog.motivo = value('[data-task-dialog-reason]');
     }
   }
 
@@ -8788,9 +8818,24 @@
         ? '<p><strong>' + personName + '</strong> · ' + operation + '</p><p>Activo: <strong>' + esc([asset.tipo_activo, asset.identificador].filter(Boolean).join(' · ') || 'Activo') + '</strong></p><p>Estado actual: <strong>' + esc(asset.estado || '—') + '</strong></p><div class="lifecycle-dialog-warning">' + (recovered ? 'Confirmá que el equipo fue recuperado físicamente. Esta acción no resuelve accesos ni otros activos.' : 'Confirmá que este equipo nunca fue entregado a la persona. No se registrará una devolución física.') + '</div>'
         : '<div class="lifecycle-dialog-warning" role="alert">No se encontró el activo de este movimiento. Actualizá el detalle antes de continuar.</div>';
       submit = '<button type="button" class="btn btn-primary" data-cancel-resolution-submit data-lifecycle-dialog-submit' + (dialog.busy || !asset ? ' disabled' : '') + '>' + (dialog.busy ? 'Registrando…' : recovered ? 'Confirmar recuperación' : 'Confirmar no entregado') + '</button>';
+    } else if (dialog.kind === 'task-block' || dialog.kind === 'task-resume') {
+      const task = (detail.tareas || []).find(item => item.tarea_id === dialog.tarea_id);
+      const resuming = dialog.kind === 'task-resume';
+      title = resuming ? 'Reanudar tarea' : 'Reportar impedimento';
+      content = task
+        ? '<p><strong>' + esc(task.descripcion) + '</strong> · ' + esc(task.codigo_catalogo || 'Tarea') + '</p>' +
+          '<p>' + personName + ' · ' + esc(movement.codigo || '') + ' · ' + operation + '</p>' +
+          '<p>Estado actual: <strong>' + esc(task.estado) + '</strong> · Responsable: <strong>' + esc(task.responsable_rol || 'Sin rol') + '</strong></p>' +
+          (resuming && task.motivo_bloqueo ? '<div class="task-block-reason"><strong>Impedimento registrado:</strong><br>' + esc(task.motivo_bloqueo) + '</div>' : '') +
+          '<div class="lifecycle-dialog-form"><div class="field"><label for="taskDialogReasonV19">' + (resuming ? 'Justificación de la reanudación' : 'Motivo del impedimento') + '</label>' +
+          '<textarea id="taskDialogReasonV19" data-task-dialog-reason data-lifecycle-initial-focus minlength="3" maxlength="1000" required rows="4"' + (dialog.busy ? ' disabled' : '') + '>' + esc(dialog.motivo || '') + '</textarea></div></div>' +
+          (dialog.error ? '<div class="lifecycle-dialog-warning" role="alert">' + esc(dialog.error) + '</div>' : '')
+        : '<div class="lifecycle-dialog-warning" role="alert">No se encontró la tarea. Actualizá el detalle antes de continuar.</div>';
+      submit = '<button type="button" class="btn btn-primary" data-task-state-submit data-lifecycle-dialog-submit' + (dialog.busy || !task ? ' disabled' : '') + '>' + (dialog.busy ? 'Guardando…' : resuming ? 'Reanudar tarea' : 'Confirmar impedimento') + '</button>';
     }
+    const closeLabel = ['task-block', 'task-resume'].includes(dialog.kind) ? 'Cancelar' : 'Volver';
     showModal('<div class="modal-header"><h3 id="lifecycleDialogTitleV19">' + title + '</h3><button type="button" class="btn btn-icon" data-lifecycle-dialog-close aria-label="Cerrar"' + (dialog.busy ? ' disabled' : '') + '>✕</button></div>' +
-      '<div class="modal-body lifecycle-dialog-copy"><div class="lifecycle-dialog-content">' + content + '</div><div class="lifecycle-dialog-actions"><button type="button" class="btn btn-secondary" data-lifecycle-dialog-close' + (dialog.busy ? ' disabled' : '') + '>Volver</button>' + submit + '</div></div>', true);
+      '<div class="modal-body lifecycle-dialog-copy"><div class="lifecycle-dialog-content">' + content + '</div><div class="lifecycle-dialog-actions"><button type="button" class="btn btn-secondary" data-lifecycle-dialog-close' + (dialog.busy ? ' disabled' : '') + '>' + closeLabel + '</button>' + submit + '</div></div>', true);
     lifecycleDialogFocusV19_();
   }
 
@@ -8807,9 +8852,58 @@
       acceso_id: context && context.acceso_id || '',
       asignacion_id: context && context.asignacion_id || '',
       resultado: context && context.resultado || '',
+      tarea_id: context && context.tarea_id || '',
       busy: false
     };
     renderLifecycleDialogV19_();
+  }
+
+  function openTaskStateDialogV19_(kind, taskId) {
+    const detail = STATE.detalle;
+    const task = detail && (detail.tareas || []).find(item => item.tarea_id === taskId);
+    if (!task) return toast('No se encontró la tarea. Actualizá el detalle.', true);
+    if (kind === 'task-block' && !['PENDIENTE', 'EN_PROCESO'].includes(task.estado)) {
+      return toast('Solo se puede reportar un impedimento en una tarea pendiente o en proceso.', true);
+    }
+    if (kind === 'task-resume' && task.estado !== 'BLOQUEADA') {
+      return toast('La tarea ya no está bloqueada. Actualizá el detalle.', true);
+    }
+    openLifecycleDialogV19_(kind, { tarea_id: taskId });
+  }
+
+  async function submitTaskStateDialogV19_() {
+    const dialog = STATE.lifecycleDialogV19;
+    if (!dialog || !['task-block', 'task-resume'].includes(dialog.kind) || dialog.busy || STATE.lifecycleMutationPending) return;
+    if (STATE.taskMutationPending) {
+      dialog.error = 'Otra actualización de tarea está en curso. Esperá a que termine y volvé a intentar.';
+      renderLifecycleDialogV19_();
+      return;
+    }
+    lifecycleDialogCaptureV19_();
+    const reason = String(dialog.motivo || '').trim();
+    if (reason.length < 3) {
+      dialog.error = 'Ingresá un motivo de al menos 3 caracteres.';
+      renderLifecycleDialogV19_();
+      return;
+    }
+    const taskId = dialog.tarea_id;
+    const nextState = dialog.kind === 'task-block' ? 'BLOQUEADA' : 'EN_PROCESO';
+    STATE.lifecycleMutationPending = true;
+    dialog.busy = true;
+    dialog.error = '';
+    renderLifecycleDialogV19_();
+    try {
+      const saved = await changeTask(null, taskId, nextState, reason);
+      if (saved) {
+        STATE.lifecycleDialogV19 = null;
+        renderDetail();
+      } else if (STATE.lifecycleDialogV19) {
+        STATE.lifecycleDialogV19.busy = false;
+        renderLifecycleDialogV19_();
+      }
+    } finally {
+      STATE.lifecycleMutationPending = false;
+    }
   }
 
   function closeLifecycleDialogV19_() {
@@ -8828,6 +8922,7 @@
       else if (kind === 'cancel') trigger = root && root.querySelector('[data-arrival-cancel]');
       else if (kind === 'cancel-access') trigger = root && Array.from(root.querySelectorAll('[data-cancel-access]')).find(node => node.dataset.cancelAccess === dialog.acceso_id);
       else if (kind === 'cancel-asset') trigger = root && Array.from(root.querySelectorAll('[data-cancel-asset]')).find(node => node.dataset.cancelAsset === dialog.asignacion_id && node.dataset.result === dialog.resultado);
+      else if (kind === 'task-block' || kind === 'task-resume') trigger = root && Array.from(root.querySelectorAll('[data-task-id]')).find(node => node.dataset.taskId === dialog.tarea_id);
       if (trigger) trigger.focus();
     });
   }
@@ -8878,7 +8973,7 @@
   function handleLifecycleDialogInputV19_(event) {
     if (!STATE.lifecycleDialogV19 || STATE.lifecycleDialogV19.busy) return;
     const target = event.target;
-    if (!target || !target.matches || !target.matches('[data-lifecycle-new-date], [data-lifecycle-reason], [data-lifecycle-cancel-detail]')) return;
+    if (!target || !target.matches || !target.matches('[data-lifecycle-new-date], [data-lifecycle-reason], [data-lifecycle-cancel-detail], [data-task-dialog-reason]')) return;
     lifecycleDialogCaptureV19_();
     if (target.matches('[data-lifecycle-new-date]')) {
       const preview = document.querySelector('[data-lifecycle-new-date-preview]');
@@ -9260,10 +9355,14 @@
   async function changeTask(
     button,
     taskId,
-    state
+    state,
+    suppliedReason
   ) {
 
-    if (STATE.taskMutationPending) return;
+    if (STATE.taskMutationPending) {
+      toast('Otra actualización de tarea está en curso. Esperá a que termine.', true);
+      return false;
+    }
 
     if (
       button &&
@@ -9285,7 +9384,8 @@
     if (
       !task
     ) {
-      return;
+      toast('No se encontró la tarea. Actualizá el detalle e intentá nuevamente.', true);
+      return false;
     }
 
 
@@ -9305,22 +9405,7 @@
     }
 
 
-    let reason =
-      '';
-
-
-    if (
-      state ===
-      'BLOQUEADA'
-    ) {
-
-      reason =
-        prompt(
-          'Motivo del bloqueo:'
-        ) ||
-        '';
-
-    }
+    let reason = suppliedReason == null ? '' : String(suppliedReason);
 
 
     if (
@@ -9361,9 +9446,23 @@
       ) &&
       !reason.trim()
     ) {
-
+      toast(state === 'BLOQUEADA'
+        ? 'Ingresá el motivo del impedimento.'
+        : state === 'EN_PROCESO' && task.estado === 'BLOQUEADA'
+          ? 'Ingresá una justificación para reanudar la tarea.'
+          : 'Ingresá un motivo para continuar.', true);
       return;
 
+    }
+
+    if (state === 'BLOQUEADA' && reason.trim().length < 3) {
+      toast('El motivo del impedimento debe tener al menos 3 caracteres.', true);
+      return;
+    }
+
+    if (task.estado === 'BLOQUEADA' && state === 'EN_PROCESO' && reason.trim().length < 3) {
+      toast('La justificación de reanudación debe tener al menos 3 caracteres.', true);
+      return;
     }
 
 
@@ -9409,7 +9508,7 @@
       const detalleActual = STATE.detalle;
       if (!detalleActual || !detalleActual.movimiento || detalleActual.movimiento.movimiento_id !== movementId) {
         STATE.dashboardDirty = true;
-        return;
+        return true;
       }
 
       const tareas = detalleActual.tareas || [];
@@ -9449,6 +9548,7 @@
 
     if (errorFinal) toast(errorFinal.message, true);
     else toast('Tarea actualizada.');
+    return !errorFinal;
 
   }
 
@@ -9605,6 +9705,8 @@
         else if (resolution && resolution.kind === 'cancel-asset') await resolveCancelAssetV19(cancelResolutionSubmit);
         return;
       }
+      const taskStateSubmit = target.closest('[data-task-state-submit]');
+      if (taskStateSubmit) { await submitTaskStateDialogV19_(); return; }
 
       const moreSummary = target.closest('.task-more > summary');
       if (moreSummary) {
@@ -9626,6 +9728,16 @@
       if (
         taskButton
       ) {
+
+        const task = (STATE.detalle && STATE.detalle.tareas || []).find(item => item.tarea_id === taskButton.dataset.taskId);
+        if (taskButton.dataset.taskState === 'BLOQUEADA') {
+          openTaskStateDialogV19_('task-block', taskButton.dataset.taskId);
+          return;
+        }
+        if (task && task.estado === 'BLOQUEADA' && taskButton.dataset.taskState === 'EN_PROCESO') {
+          openTaskStateDialogV19_('task-resume', taskButton.dataset.taskId);
+          return;
+        }
 
         await changeTask(
 

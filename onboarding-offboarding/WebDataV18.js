@@ -130,6 +130,7 @@ function webMovimientoResumenV18_(movimiento, perfil, indices) {
   ).map(registro => registro.data);
 
   const resumen = tareaResumenEstados_(tareas);
+  const primeraBloqueada = tareas.find(t => t.estado === 'BLOQUEADA') || null;
 
   const equipo = webEquipoEstadoMovimientoV18_(
     movimiento,
@@ -190,6 +191,10 @@ function webMovimientoResumenV18_(movimiento, perfil, indices) {
     pendientes_obligatorias: resumen.pendientes_obligatorias,
 
     bloqueadas: resumen.bloqueadas,
+
+    bloqueo_tarea: primeraBloqueada ? primeraBloqueada.descripcion || '' : '',
+
+    bloqueo_motivo: primeraBloqueada ? primeraBloqueada.motivo_bloqueo || '' : '',
 
     mis_tareas: misPendientes,
 
@@ -302,6 +307,8 @@ function webDashboardV18_(perfil, indices, operacionesVisibles) {
         descripcion: t.descripcion,
 
         estado: t.estado,
+
+        motivo_bloqueo: t.motivo_bloqueo || '',
 
         fecha_limite: webFechaZonaContextoV18_(
           t.fecha_limite,
