@@ -234,6 +234,7 @@ function pruebaCerrarPrimerLoteFallidoDatosSinteticosV19Pura_() {
 function pruebaDatosSinteticosV19Pura() {
   const assert = (ok, message) => { if (!ok) throw new Error('Prueba de datos sintéticos: ' + message); };
   assert(pruebaDatosSinteticosV19RegresionAltaServicio_().ok, 'regresión integrada ejecuta la creación real SV-SS-ALTA hasta las escrituras simuladas');
+  assert(pruebaDatosSinteticosV19DiagnosticoCompactoPura_().ok, 'resumen diagnóstico compacto, relaciones, anomalías, referencias y lectura por tabla');
   assert(pruebaPrevisualizarCierreLoteIncompletoDatosSinteticosV19Pura_().ok, 'previsualización del cierre de lote no escribe y bloquea ambigüedades');
   assert(pruebaCerrarPrimerLoteFallidoDatosSinteticosV19Pura_().ok, 'cierre de lote fijo: éxito, idempotencia, bloqueos y recuperación tras intención');
   const casos = datosSinteticosV19Casos_(DATOS_SINTETICOS_V19_OPERACIONES_.map(operacion_id => ({ operacion_id, activa: true })), 'DEPTO', 'PUESTO');
@@ -503,6 +504,465 @@ function diagnosticarDatosSinteticosV19() {
   } catch (error) { resultado = { solo_lectura: true, esquema: '1.7.0', lotes: [], errores: [datosSinteticosV19Error_(error)] }; }
   Logger.log(JSON.stringify(resultado));
   return resultado;
+}
+
+/** Diagnóstico administrativo compacto: una lectura por tabla y relaciones indexadas en memoria. */
+function resumirDiagnosticoDatosSinteticosV19() {
+  authExigirAdminGlobal_();
+  const started = Date.now(), timings = {};
+  let schemaError = '', tables = {};
+  const mark = (name, before) => { timings[name] = Date.now() - before; };
+  try {
+    let phase = Date.now();
+    schemaError = datosSinteticosV19VerificarEsquema_();
+    mark('esquema', phase);
+    if (schemaError) throw new Error(schemaError);
+
+    const tableNames = ['Auditoria','Personas','Movimientos','Tareas','Accesos','Activos','SolicitudesBajaExterna',
+      'ContinuidadAccesos','Alertas','EventosNotificacion','Notificaciones'];
+    phase = Date.now();
+    tableNames.forEach(name => { tables[name] = dbLeer_(name); });
+    mark('lecturas_por_lote', phase);
+
+    phase = Date.now();
+    const result = datosSinteticosV19DiagnosticoCompacto_(tables);
+    mark('indices_y_relaciones', phase);
+    result.solo_lectura = true;
+    result.esquema = '1.7.0';
+    result.esquema_valido = true;
+    result.verificaciones_ejecutadas.unshift('Esquema 1.7.0 y encabezados validados.');
+    result.verificaciones_ejecutadas.push('Lectura única por tabla y verificación de relaciones por índices en memoria.');
+    result.verificaciones_omitidas = [
+      'Inspección de fórmulas y firmas de fila para cada registro como la que requiere el limpiador.',
+      'Preflight completo de eliminación y validación física de todas las celdas.',
+      'Reevaluación de plantillas contra el catálogo vigente; el conteo de offboarding se contrasta con el snapshot V1.9 persistido.'
+    ];
+    result.duracion_ms = Date.now() - started;
+    result.tiempos_fase_ms = timings;
+    result.lecturas_tabla = tableNames.length + 1; // Configuracion se lee durante la validación de esquema.
+    result.integridad_para_continuar_pruebas = !!result.lote_completo_actual &&
+      result.lote_completo_actual.manifiesto_completo && result.lote_completo_actual.anomalias_total === 0 &&
+      result.lote_completo_actual.referencias_externas_total === 0 &&
+      result.anomalias_total === result.lote_completo_actual.anomalias_total &&
+      result.referencias_externas_total === result.lote_completo_actual.referencias_externas_total;
+    Logger.log(JSON.stringify(result));
+    return result;
+  } catch (error) {
+    const result = { solo_lectura: true, esquema: '1.7.0', esquema_valido: !schemaError,
+      duracion_ms: Date.now() - started, tiempos_fase_ms: timings, lotes: [], lote_completo_actual: null,
+      anomalias_total: 1, referencias_externas_total: 0, muestras_problemas: [{ codigo: 'DIAGNOSTICO_NO_COMPLETADO', detalle: datosSinteticosV19Error_(error) }],
+      verificaciones_ejecutadas: ['Validación de permisos ADMIN.'], verificaciones_omitidas: ['Relaciones, referencias y conteos de tablas.'],
+      integridad_para_continuar_pruebas: false };
+    Logger.log(JSON.stringify(result));
+    return result;
+  }
+}
+
+/** Implementación pura que recibe tablas ya leídas; no accede a Apps Script ni escribe. */
+function datosSinteticosV19DiagnosticoCompacto_(tables) {
+  const issues = [], references = [], issueLimit = 12;
+  const addIssue = (lotId, code, caseId, detail) => issues.push({ lote_id: lotId || '', codigo: code, caso_id: caseId || '', detalle: detail });
+  const rows = name => Array.isArray(tables[name]) ? tables[name] : [];
+  const auditRows = rows('Auditoria');
+  const lotRows = auditRows.filter(row => row.entidad === DATOS_SINTETICOS_V19_LOTE_ENTIDAD_);
+  const auditsByLot = new Map();
+  lotRows.forEach(row => {
+    const id = String(row.entidad_id || '');
+    if (!id) return;
+    if (!auditsByLot.has(id)) auditsByLot.set(id, []);
+    auditsByLot.get(id).push(row);
+  });
+  const lotIds = [...auditsByLot.keys()];
+  const lotGroups = lotIds.map(id => {
+    const audits = auditsByLot.get(id);
+    const last = audits[audits.length - 1];
+    return { lote_id: id, estado: last && last.accion === 'LIMPIEZA_COMPLETA' ? 'LIMPIEZA_COMPLETA' :
+      last && last.accion === 'LOTE_COMPLETO' ? 'COMPLETO' : 'INCOMPLETO', auditorias: audits, ultima_auditoria: lotRows.indexOf(last) };
+  });
+  const index = (list, key, table) => {
+    const map = new Map();
+    list.forEach(row => {
+      const value = String(row[key] || '');
+      if (!value) return;
+      if (map.has(value)) addIssue('', 'ID_DUPLICADO', '', 'Clave duplicada en ' + table + '.');
+      else map.set(value, row);
+    });
+    return map;
+  };
+  const byId = {
+    Auditoria: index(auditRows, 'evento_id', 'Auditoria'),
+    Personas: index(rows('Personas'), 'persona_id', 'Personas'),
+    Movimientos: index(rows('Movimientos'), 'movimiento_id', 'Movimientos'),
+    Tareas: index(rows('Tareas'), 'tarea_id', 'Tareas'),
+    Accesos: index(rows('Accesos'), 'acceso_id', 'Accesos'),
+    Activos: index(rows('Activos'), 'asignacion_id', 'Activos'),
+    EventosNotificacion: index(rows('EventosNotificacion'), 'evento_id', 'EventosNotificacion'),
+    Notificaciones: index(rows('Notificaciones'), 'notificacion_id', 'Notificaciones'),
+    Alertas: index(rows('Alertas'), 'alerta_id', 'Alertas'),
+    SolicitudesBajaExterna: index(rows('SolicitudesBajaExterna'), 'solicitud_id', 'SolicitudesBajaExterna'),
+    ContinuidadAccesos: index(rows('ContinuidadAccesos'), 'continuidad_id', 'ContinuidadAccesos')
+  };
+  const byName = new Map();
+  rows('Personas').forEach(person => {
+    const name = String(person.nombre_completo || '');
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push(person);
+  });
+  const group = (list, fields) => {
+    const maps = fields.map(() => new Map());
+    list.forEach(row => fields.forEach((field, i) => {
+      const value = String(row[field] || '');
+      if (!value) return;
+      if (!maps[i].has(value)) maps[i].set(value, []);
+      maps[i].get(value).push(row);
+    }));
+    return maps;
+  };
+  const [movementsByPerson] = group(rows('Movimientos'), ['persona_id']);
+  const [accessByPerson, accessByAlta, accessByBaja, accessByCancel] = group(rows('Accesos'),
+    ['persona_id','movimiento_alta_id','movimiento_baja_id','movimiento_cancelacion_id']);
+  const [assetsByPerson, assetsByAlta, assetsByCancel] = group(rows('Activos'),
+    ['persona_id','movimiento_alta_id','movimiento_cancelacion_id']);
+  const [requestsByMovement, requestsByPerson] = group(rows('SolicitudesBajaExterna'), ['movimiento_id','persona_id']);
+  const [continuityByPerson, continuityByMovement] = group(rows('ContinuidadAccesos'), ['persona_id','movimiento_baja_id']);
+  const [alertsByMovement, alertsByTask, alertsByEvent] = group(rows('Alertas'), ['movimiento_id','tarea_id','evento_id']);
+  const [eventsByMovement, eventsByTask, eventsByAlert] = group(rows('EventosNotificacion'), ['movimiento_id','tarea_id','alerta_id']);
+  const [deliveriesByMovement, deliveriesByEvent] = group(rows('Notificaciones'), ['movimiento_id','evento_id']);
+  const auditsByEntityId = new Map();
+  auditRows.forEach(row => {
+    const key = String(row.entidad_id || '');
+    if (!key || row.entidad === DATOS_SINTETICOS_V19_LOTE_ENTIDAD_) return;
+    if (!auditsByEntityId.has(key)) auditsByEntityId.set(key, []);
+    auditsByEntityId.get(key).push(row);
+  });
+  const gather = (maps, keys) => {
+    const found = new Map();
+    maps.forEach(map => keys.forEach(key => (map.get(key) || []).forEach(row => {
+      const id = String(row.evento_id || row.alerta_id || row.notificacion_id || row.acceso_id ||
+        row.asignacion_id || row.solicitud_id || row.continuidad_id || row.movimiento_id || row.tarea_id || '');
+      found.set(id || row, row);
+    })));
+    return [...found.values()];
+  };
+  const peopleByLot = new Map();
+  rows('Personas').forEach(person => {
+    const name = String(person.nombre_completo || ''), prefix = 'SINTETICO V19 ';
+    if (!name.startsWith(prefix)) return;
+    const remainder = name.slice(prefix.length), separator = remainder.indexOf(' ');
+    if (separator <= 0) return;
+    const lotId = remainder.slice(0, separator);
+    if (!peopleByLot.has(lotId)) peopleByLot.set(lotId, []);
+    peopleByLot.get(lotId).push(person);
+  });
+  const movementsByLotCase = new Map();
+  rows('Movimientos').forEach(movement => {
+    const text = String(movement.observaciones || '');
+    let cursor = 0, start;
+    while ((start = text.indexOf(DATOS_SINTETICOS_V19_MARCA_, cursor)) >= 0) {
+      const end = text.indexOf(']]', start);
+      if (end < 0) break;
+      const value = text.slice(start + DATOS_SINTETICOS_V19_MARCA_.length, end), separator = value.indexOf(':');
+      if (separator > 0) {
+        const lotId = value.slice(0, separator), caseId = value.slice(separator + 1), key = lotId + '|' + caseId;
+        if (auditsByLot.has(lotId)) {
+          if (!movementsByLotCase.has(key)) movementsByLotCase.set(key, []);
+          movementsByLotCase.get(key).push(movement);
+        }
+      }
+      cursor = end + 2;
+    }
+  });
+  const tasksByMovement = new Map();
+  rows('Tareas').forEach(task => {
+    const movementId = String(task.movimiento_id || '');
+    if (!tasksByMovement.has(movementId)) tasksByMovement.set(movementId, []);
+    tasksByMovement.get(movementId).push(task);
+  });
+  const summaries = [];
+  const completed = [];
+  lotGroups.forEach(lot => {
+    const lotIssueStart = issues.length, refStart = references.length;
+    const manifestAudits = lot.auditorias;
+    const intents = [], created = [];
+    manifestAudits.filter(row => row.accion === 'INTENCION_CASO').forEach(row => {
+      try { intents.push({ row, value: datosSinteticosV19Parse_(row.valor_nuevo) }); }
+      catch (_) { addIssue(lot.lote_id, 'INTENCION_INVALIDA', '', 'JSON de intención no válido.'); }
+    });
+    manifestAudits.filter(row => row.accion === 'CASO_CREADO').forEach(row => {
+      try { created.push({ row, value: datosSinteticosV19Parse_(row.valor_nuevo) }); }
+      catch (_) { addIssue(lot.lote_id, 'MEMBRESIA_INVALIDA', '', 'JSON del registro creado no válido.'); }
+    });
+    const intentsByCase = new Map();
+    intents.forEach(item => {
+      const caseId = String(item.value.caso_id || '');
+      if (!caseId || intentsByCase.has(caseId)) addIssue(lot.lote_id, 'INTENCION_DUPLICADA', caseId, 'Caso sin identificador único en el manifiesto.');
+      else intentsByCase.set(caseId, item.value);
+    });
+    const createdByCase = new Map(), personIds = new Set(), movementIds = new Set(), taskIds = new Set(),
+      eventIds = new Set(), alertIds = new Set();
+    const countsByOperationType = {}, taskStates = {}, caseTaskCounts = [], snapshotChecks = [];
+    const starts = manifestAudits.filter(row => row.accion === 'INICIO_LOTE');
+    const completionMarks = manifestAudits.filter(row => row.accion === 'LOTE_COMPLETO');
+    let startCaseIds = [];
+    if (lot.estado === 'INCOMPLETO') addIssue(lot.lote_id, 'LOTE_INCOMPLETO', '', 'El manifiesto no tiene un cierre LOTE_COMPLETO ni LIMPIEZA_COMPLETA.');
+    if (lot.estado !== 'LIMPIEZA_COMPLETA') {
+      if (starts.length !== 1) addIssue(lot.lote_id, 'INICIO_LOTE_NO_UNICO', '', 'El manifiesto debe tener una sola auditoría INICIO_LOTE.');
+      else {
+        try {
+          const startValue = datosSinteticosV19Parse_(starts[0].valor_nuevo);
+          startCaseIds = (startValue.casos || []).map(item => String(item.caso_id || ''));
+          if (startValue.lote_id !== lot.lote_id || Number(startValue.cantidad_casos || 0) !== startCaseIds.length ||
+            new Set(startCaseIds).size !== startCaseIds.length) addIssue(lot.lote_id, 'INICIO_LOTE_INCONSISTENTE', '', 'El plan inicial no coincide con su lote o contiene casos repetidos.');
+        } catch (_) { addIssue(lot.lote_id, 'INICIO_LOTE_INVALIDO', '', 'JSON de INICIO_LOTE no válido.'); }
+      }
+      if (lot.estado === 'COMPLETO' && completionMarks.length !== 1) addIssue(lot.lote_id, 'CIERRE_LOTE_NO_UNICO', '', 'El manifiesto COMPLETO debe tener una única auditoría LOTE_COMPLETO.');
+    }
+    created.forEach(item => {
+      const member = item.value, caseId = String(member.caso_id || '');
+      if (!caseId || createdByCase.has(caseId)) addIssue(lot.lote_id, 'CASO_CREADO_DUPLICADO', caseId, 'Caso creado duplicado o sin identificador.');
+      else createdByCase.set(caseId, member);
+      const planned = intentsByCase.get(caseId);
+      if (!planned) addIssue(lot.lote_id, 'CASO_SIN_INTENCION', caseId, 'El registro creado no tiene intención correspondiente.');
+      else if (planned.tipo !== member.tipo || planned.operacion_id !== member.operacion_id) addIssue(lot.lote_id, 'MANIFIESTO_CONTRADICTORIO', caseId, 'Tipo u operación difieren entre intención y resultado.');
+      const personId = String(member.persona_id || ''), movementId = String(member.movimiento_id || '');
+      if (!personId || !movementId) addIssue(lot.lote_id, 'IDS_INCOMPLETOS', caseId, 'Falta persona_id o movimiento_id verificado.');
+      if (personId) personIds.add(personId);
+      if (movementId) movementIds.add(movementId);
+      (member.tarea_ids || []).forEach(id => taskIds.add(String(id)));
+      const person = byId.Personas.get(personId), movement = byId.Movimientos.get(movementId);
+      const exactName = datosSinteticosV19Nombre_(lot.lote_id, caseId);
+      if (!person) addIssue(lot.lote_id, 'PERSONA_AUSENTE', caseId, 'La persona del manifiesto no existe.');
+      else if (person.nombre_completo !== exactName) addIssue(lot.lote_id, 'PERSONA_INCONSISTENTE', caseId, 'El ID de persona no conserva el nombre sintético esperado.');
+      if (!movement) addIssue(lot.lote_id, 'MOVIMIENTO_AUSENTE', caseId, 'El movimiento del manifiesto no existe.');
+      else {
+        if (movement.persona_id !== personId) addIssue(lot.lote_id, 'RELACION_PERSONA_MOVIMIENTO', caseId, 'El movimiento apunta a otra persona.');
+        const marker = String(member.marcador || datosSinteticosV19Marcador_(lot.lote_id, caseId));
+        if (!String(movement.observaciones || '').includes(marker)) addIssue(lot.lote_id, 'MARCADOR_AUSENTE', caseId, 'El movimiento no conserva el marcador del lote.');
+        const op = String(movement.operacion_id || member.operacion_id || 'SIN_OPERACION');
+        const type = String(movement.tipo || member.tipo || 'SIN_TIPO');
+        countsByOperationType[op] = countsByOperationType[op] || {};
+        countsByOperationType[op][type] = (countsByOperationType[op][type] || 0) + 1;
+        if (movement.operacion_id !== member.operacion_id || movement.tipo !== member.tipo) addIssue(lot.lote_id, 'MOVIMIENTO_INCONSISTENTE', caseId, 'Operación o tipo no coinciden con el manifiesto.');
+        const actualTasks = tasksByMovement.get(movementId) || [];
+        const expectedTaskIds = [...new Set((member.tarea_ids || []).map(String))];
+        const actualTaskIds = actualTasks.map(task => String(task.tarea_id || '')).sort();
+        const expectedSorted = expectedTaskIds.slice().sort();
+        if (expectedSorted.join('|') !== actualTaskIds.join('|')) addIssue(lot.lote_id, 'TAREAS_DIFIEREN_DEL_MANIFIESTO', caseId, 'Las tareas reales difieren de los IDs verificados en el manifiesto.');
+        actualTasks.forEach(task => { const state = String(task.estado || 'SIN_ESTADO'); taskStates[state] = (taskStates[state] || 0) + 1; });
+        caseTaskCounts.push({ caso_id: caseId, tipo: type, cantidad: actualTasks.length });
+        const snapshotText = String(movement.procedimiento_snapshot_json || '');
+        if (snapshotText) {
+          try {
+            const snapshot = JSON.parse(snapshotText), snapshotCodes = (snapshot.tareas || []).map(task => String(task.codigo || '')).sort();
+            const actualCodes = actualTasks.map(task => String(task.codigo_catalogo || '')).sort();
+            const consistent = snapshotCodes.length === actualCodes.length && snapshotCodes.join('|') === actualCodes.join('|');
+            snapshotChecks.push({ caso_id: caseId, snapshot: snapshotCodes.length, tareas: actualCodes.length, coincide: consistent });
+            if (!consistent) addIssue(lot.lote_id, 'TAREAS_DIFIEREN_DEL_SNAPSHOT', caseId, 'El snapshot efectivo y las tareas persistidas difieren.');
+          } catch (_) { addIssue(lot.lote_id, 'SNAPSHOT_INVALIDO', caseId, 'No se pudo leer el snapshot de procedimiento.'); }
+        } else if (member.tipo === 'ONBOARDING' || member.tipo === 'OFFBOARDING') {
+          addIssue(lot.lote_id, 'SNAPSHOT_AUSENTE', caseId, 'El movimiento V1.9 no tiene snapshot de procedimiento.');
+        }
+      }
+      const named = byName.get(exactName) || [];
+      if (named.length !== 1 || (person && named[0].persona_id !== personId)) addIssue(lot.lote_id, 'NOMBRE_SINTETICO_NO_UNICO', caseId, 'El nombre sintético no identifica exactamente una persona del manifiesto.');
+      const marked = movementsByLotCase.get(lot.lote_id + '|' + caseId) || [];
+      if (marked.length !== 1 || (movement && marked[0].movimiento_id !== movementId)) addIssue(lot.lote_id, 'MARCADOR_NO_UNICO', caseId, 'El marcador no identifica exactamente un movimiento del manifiesto.');
+    });
+    intents.forEach(item => {
+      const caseId = String(item.value.caso_id || '');
+      if (!createdByCase.has(caseId) && lot.estado !== 'LIMPIEZA_COMPLETA') addIssue(lot.lote_id, 'CASO_SIN_IDS_VERIFICADOS', caseId, 'Hay intención sin resultado CASO_CREADO.');
+    });
+    const lotPersonPrefix = 'SINTETICO V19 ' + lot.lote_id + ' ';
+    (peopleByLot.get(lot.lote_id) || []).filter(person => String(person.nombre_completo || '').startsWith(lotPersonPrefix) && !personIds.has(String(person.persona_id || '')))
+      .forEach(() => addIssue(lot.lote_id, 'PERSONA_SINTETICA_SIN_MANIFIESTO', '', 'Hay persona con prefijo exacto del lote que no está registrada en CASO_CREADO.'));
+    movementsByLotCase.forEach((marked, key) => {
+      if (key.startsWith(lot.lote_id + '|') && !createdByCase.has(key.slice(lot.lote_id.length + 1))) {
+        marked.forEach(() => addIssue(lot.lote_id, 'MOVIMIENTO_SINTETICO_SIN_MANIFIESTO', key.slice(lot.lote_id.length + 1), 'Hay movimiento marcado sin membresía verificada.'));
+      }
+    });
+    if (lot.estado === 'COMPLETO' && (intents.length !== created.length || !created.length ||
+      startCaseIds.length !== created.length || startCaseIds.some(caseId => !createdByCase.has(caseId)))) {
+      addIssue(lot.lote_id, 'MANIFIESTO_INCOMPLETO', '', 'El estado COMPLETO no concuerda con el plan, las intenciones y los casos verificados.');
+    }
+    if (lot.estado === 'LIMPIEZA_COMPLETA') {
+      const prefix = 'SINTETICO V19 ' + lot.lote_id + ' ';
+      if ((peopleByLot.get(lot.lote_id) || []).length ||
+        movementsByLotCase.size && [...movementsByLotCase.keys()].some(key => key.startsWith(lot.lote_id + '|'))) {
+        addIssue(lot.lote_id, 'RESIDUO_TRAS_CIERRE', '', 'Se detectó contenido sintético después del cierre del lote.');
+      }
+    }
+    const linkedMovementIds = movementIds;
+    const linkedTaskIds = new Set();
+    linkedMovementIds.forEach(movementId => (tasksByMovement.get(movementId) || []).forEach(task => linkedTaskIds.add(String(task.tarea_id || ''))));
+    const linkedAccess = gather([accessByPerson, accessByAlta, accessByBaja, accessByCancel], [...personIds, ...linkedMovementIds]);
+    const linkedAssets = gather([assetsByPerson, assetsByAlta, assetsByCancel], [...personIds, ...linkedMovementIds]);
+    const linkedRequests = gather([requestsByMovement, requestsByPerson], [...personIds, ...linkedMovementIds]);
+    const linkedContinuity = gather([continuityByPerson, continuityByMovement], [...personIds, ...linkedMovementIds]);
+    const alertsByMovementOrTask = gather([alertsByMovement, alertsByTask], [...linkedMovementIds, ...linkedTaskIds]);
+    alertsByMovementOrTask.forEach(row => alertIds.add(String(row.alerta_id || '')));
+    let linkedEvents = gather([eventsByMovement, eventsByTask, eventsByAlert], [...linkedMovementIds, ...linkedTaskIds, ...alertIds]);
+    linkedEvents.forEach(row => eventIds.add(String(row.evento_id || '')));
+    const linkedAlerts = [...new Map(alertsByMovementOrTask.concat(gather([alertsByEvent], [...eventIds]))
+      .map((row, i) => [String(row.alerta_id || '') || 'anonymous-' + i, row])).values()];
+    linkedAlerts.forEach(row => alertIds.add(String(row.alerta_id || '')));
+    linkedEvents = [...new Map(linkedEvents.concat(gather([eventsByAlert], [...alertIds]))
+      .map((row, i) => [String(row.evento_id || '') || 'anonymous-' + i, row])).values()];
+    linkedEvents.forEach(row => eventIds.add(String(row.evento_id || '')));
+    const linkedDeliveries = gather([deliveriesByMovement, deliveriesByEvent], [...linkedMovementIds, ...eventIds]);
+    const relatedIds = new Set([...personIds, ...movementIds, ...linkedTaskIds, ...eventIds, ...alertIds,
+      ...linkedAccess.map(row => String(row.acceso_id || '')), ...linkedAssets.map(row => String(row.asignacion_id || '')),
+      ...linkedRequests.map(row => String(row.solicitud_id || '')), ...linkedContinuity.map(row => String(row.continuidad_id || '')),
+      ...linkedDeliveries.map(row => String(row.notificacion_id || ''))]);
+    const businessAudits = [...new Set([...relatedIds].flatMap(id => auditsByEntityId.get(id) || []))];
+    const otherMovements = [...personIds].flatMap(id => (movementsByPerson.get(id) || []).filter(row => !linkedMovementIds.has(String(row.movimiento_id || ''))));
+    otherMovements.forEach(row => {
+      references.push({ lote_id: lot.lote_id, tipo: 'MOVIMIENTO_EXTERNO_A_PERSONA', detalle: 'Otro movimiento referencia a una persona del lote.' });
+      addIssue(lot.lote_id, 'MOVIMIENTO_EXTERNO_A_PERSONA', '', 'Otro movimiento referencia a una persona del lote.');
+    });
+    const undeclaredTasks = [...linkedMovementIds].flatMap(id => (tasksByMovement.get(id) || []).filter(row => !taskIds.has(String(row.tarea_id || ''))));
+    undeclaredTasks.forEach(row => {
+      references.push({ lote_id: lot.lote_id, tipo: 'TAREA_NO_DECLARADA', detalle: 'Tarea asociada no aparece en el manifiesto.' });
+      addIssue(lot.lote_id, 'TAREA_NO_DECLARADA', '', 'Tarea asociada no aparece en el manifiesto.');
+    });
+    const eventDedupe = linkedEvents.map(row => String(row.dedupe_key || '')).filter(Boolean);
+    if (new Set(eventDedupe).size !== eventDedupe.length) addIssue(lot.lote_id, 'EVENTO_DUPLICADO', '', 'Hay eventos relacionados con clave de deduplicación duplicada.');
+    const deliveryDedupe = linkedDeliveries.map(row => String(row.clave_deduplicacion || '')).filter(Boolean);
+    if (new Set(deliveryDedupe).size !== deliveryDedupe.length) addIssue(lot.lote_id, 'ENTREGA_DUPLICADA', '', 'Hay entregas relacionadas con clave de deduplicación duplicada.');
+    const lotIssues = issues.slice(lotIssueStart).filter(issue => issue.lote_id === lot.lote_id).length;
+    const lotReferences = references.slice(refStart).filter(reference => reference.lote_id === lot.lote_id).length;
+    const expectedCount = (() => { const start = manifestAudits.find(row => row.accion === 'INICIO_LOTE'); try { return Number(datosSinteticosV19Parse_(start && start.valor_nuevo).cantidad_casos || 0); } catch (_) { return 0; } })();
+    const summary = { lote_id: lot.lote_id, estado: lot.estado, intenciones: intents.length, casos_verificados: created.length,
+      manifiesto_completo: lot.estado === 'COMPLETO' ? starts.length === 1 && completionMarks.length === 1 && intents.length === created.length &&
+        created.length === expectedCount && startCaseIds.length === expectedCount && startCaseIds.every(caseId => createdByCase.has(caseId)) : lot.estado === 'LIMPIEZA_COMPLETA',
+      personas: personIds.size, movimientos: movementIds.size, tareas: caseTaskCounts.reduce((sum, entry) => sum + entry.cantidad, 0),
+      tareas_por_estado: taskStates, movimientos_por_operacion_tipo: countsByOperationType,
+      auditorias_relacionadas: businessAudits.length, eventos: linkedEvents.length, entregas: linkedDeliveries.length,
+      dependencias: { accesos: linkedAccess.length, activos: linkedAssets.length, solicitudes_baja: linkedRequests.length, continuidades: linkedContinuity.length, alertas: linkedAlerts.length },
+      offboarding_tareas: { casos: caseTaskCounts.filter(entry => entry.tipo === 'OFFBOARDING').length,
+        minimo: caseTaskCounts.some(entry => entry.tipo === 'OFFBOARDING') ? Math.min(...caseTaskCounts.filter(entry => entry.tipo === 'OFFBOARDING').map(entry => entry.cantidad)) : 0,
+        maximo: caseTaskCounts.some(entry => entry.tipo === 'OFFBOARDING') ? Math.max(...caseTaskCounts.filter(entry => entry.tipo === 'OFFBOARDING').map(entry => entry.cantidad)) : 0,
+        snapshots_verificados: snapshotChecks.filter(check => check.coincide && check.caso_id.endsWith('-BAJA')).length,
+        causa_determinada_por_snapshot: snapshotChecks.filter(check => check.caso_id.endsWith('-BAJA')).length === caseTaskCounts.filter(entry => entry.tipo === 'OFFBOARDING').length },
+      anomalias_total: lotIssues, referencias_externas_total: lotReferences };
+    summaries.push(summary);
+    if (lot.estado === 'COMPLETO') completed.push({ ...summary, ultima_auditoria: lot.ultima_auditoria });
+  });
+  const current = completed.sort((a, b) => b.ultima_auditoria - a.ultima_auditoria)[0] || null;
+  summaries.forEach(summary => { summary.es_lote_completo_actual = !!current && summary.lote_id === current.lote_id; });
+  const publicCurrent = current ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== 'ultima_auditoria')) : null;
+  return { cantidad_lotes: summaries.length, lotes: summaries, lote_completo_actual: publicCurrent,
+    anomalias_total: issues.length, referencias_externas_total: references.length,
+    muestras_problemas: issues.concat(references.map(reference => ({ ...reference, codigo: reference.tipo }))).slice(0, issueLimit),
+      verificaciones_ejecutadas: ['IDs de manifiesto y unicidad por tabla.', 'Relaciones persona-movimiento-tarea.',
+        'Marcadores sintéticos y nombres exactos.', 'Consistencia de tareas con snapshot V1.9.',
+        'Dependencias, eventos, entregas y auditorías vinculadas.', 'Referencias desde movimientos o tareas fuera del manifiesto.'] };
+}
+
+function pruebaDatosSinteticosV19DiagnosticoCompactoPura_() {
+  const lotId = 'ff1a3485-df61-4b65-8dfb-69f70494ec84';
+  const closedId = '8e3501d1-4a06-4b32-bde6-73f3ca27dcb2';
+  const tables = { Auditoria: [], Personas: [], Movimientos: [], Tareas: [], Accesos: [], Activos: [],
+    SolicitudesBajaExterna: [], ContinuidadAccesos: [], Alertas: [], EventosNotificacion: [], Notificaciones: [] };
+  const ops = DATOS_SINTETICOS_V19_OPERACIONES_;
+  const onboardingCounts = [10, 11, 12, 10, 11, 11, 11];
+  const caseRows = [];
+  let taskSeq = 0;
+  const start = { lote_id: lotId, estado: 'GENERANDO', cantidad_casos: 14, casos: [] };
+  for (const op of ops) {
+    for (const type of ['ONBOARDING', 'OFFBOARDING']) {
+      const suffix = type === 'ONBOARDING' ? 'ALTA' : 'BAJA';
+      const caseId = op + '-' + suffix, personId = 'P-' + caseId, movementId = 'M-' + caseId;
+      const taskCount = type === 'ONBOARDING' ? onboardingCounts[ops.indexOf(op)] : 1;
+      const taskIds = [], taskCodes = [];
+      tables.Personas.push({ persona_id: personId, nombre_completo: datosSinteticosV19Nombre_(lotId, caseId) });
+      tables.Movimientos.push({ movimiento_id: movementId, persona_id: personId, operacion_id: op, tipo: type,
+        observaciones: datosSinteticosV19Marcador_(lotId, caseId), procedimiento_snapshot_json: '' });
+      for (let i = 0; i < taskCount; i++) {
+        const taskId = 'T-' + (++taskSeq), code = (type === 'ONBOARDING' ? 'ON' : 'OFF') + '-' + caseId + '-' + i;
+        taskIds.push(taskId); taskCodes.push(code);
+        tables.Tareas.push({ tarea_id: taskId, movimiento_id: movementId, codigo_catalogo: code,
+          estado: i % 3 === 0 ? 'PENDIENTE' : i % 3 === 1 ? 'EN_PROCESO' : 'COMPLETADA' });
+      }
+      const snapshot = JSON.stringify({ schema: 1, tareas: taskCodes.map(codigo => ({ codigo })) });
+      tables.Movimientos[tables.Movimientos.length - 1].procedimiento_snapshot_json = snapshot;
+      const member = { lote_id: lotId, caso_id: caseId, tipo: type, operacion_id: op, persona_id: personId,
+        movimiento_id: movementId, tarea_ids: taskIds, acceso_ids: [], activo_ids: [], marcador: datosSinteticosV19Marcador_(lotId, caseId) };
+      start.casos.push({ caso_id: caseId, tipo: type, operacion_id: op });
+      tables.Auditoria.push({ evento_id: 'I-' + caseId, entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: lotId,
+        accion: 'INTENCION_CASO', valor_nuevo: JSON.stringify({ caso_id: caseId, tipo: type, operacion_id: op,
+          marcador: member.marcador, nombre_exacto: datosSinteticosV19Nombre_(lotId, caseId) }) });
+      tables.Auditoria.push({ evento_id: 'C-' + caseId, entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: lotId,
+        accion: 'CASO_CREADO', valor_nuevo: JSON.stringify(member) });
+      caseRows.push({ movementId, caseId });
+    }
+  }
+  tables.Auditoria.unshift({ evento_id: 'START-' + lotId, entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: lotId,
+    accion: 'INICIO_LOTE', valor_nuevo: JSON.stringify(start) });
+  tables.Auditoria.push({ evento_id: 'DONE-' + lotId, entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: lotId,
+    accion: 'LOTE_COMPLETO', valor_nuevo: JSON.stringify({ lote_id: lotId, casos_completados: 14, estado: 'COMPLETO' }) });
+  for (let i = 0; i < 49; i++) tables.Auditoria.push({ evento_id: 'BA-' + i, entidad: 'MOVIMIENTO', entidad_id: caseRows[i % caseRows.length].movementId, accion: 'PRUEBA' });
+  tables.Auditoria.push({ evento_id: 'START-CLOSED', entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: closedId,
+    accion: 'INICIO_LOTE', valor_nuevo: JSON.stringify({ lote_id: closedId, estado: 'GENERANDO', cantidad_casos: 14, casos: [] }) });
+  tables.Auditoria.push({ evento_id: 'INT-CLOSED', entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: closedId,
+    accion: 'INTENCION_CASO', valor_nuevo: JSON.stringify({ caso_id: 'SV-SS-ALTA' }) });
+  tables.Auditoria.push({ evento_id: 'CLOSED', entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: closedId,
+    accion: 'LIMPIEZA_COMPLETA', valor_nuevo: JSON.stringify({ lote_id: closedId }) });
+
+  const result = datosSinteticosV19DiagnosticoCompacto_(tables);
+  const current = result.lote_completo_actual;
+  if (!current || current.lote_id !== lotId || !current.manifiesto_completo || current.personas !== 14 || current.movimientos !== 14 ||
+    current.tareas !== 83 || current.auditorias_relacionadas !== 49 || current.offboarding_tareas.minimo !== 1 ||
+    current.offboarding_tareas.maximo !== 1 || !current.offboarding_tareas.causa_determinada_por_snapshot ||
+    current.anomalias_total !== 0 || current.referencias_externas_total !== 0) throw new Error('El resumen fixture no conservó los conteos o la integridad esperados.');
+  if (!current.movimientos_por_operacion_tipo['SV-SS'] || current.movimientos_por_operacion_tipo['SV-SS'].ONBOARDING !== 1 ||
+    current.movimientos_por_operacion_tipo['SV-SS'].OFFBOARDING !== 1 || !result.lotes.some(lot => lot.lote_id === closedId && lot.estado === 'LIMPIEZA_COMPLETA')) {
+    throw new Error('El resumen no muestra distribución por operación/tipo ni el lote cerrado.');
+  }
+
+  const withReference = JSON.parse(JSON.stringify(tables));
+  withReference.Movimientos.push({ movimiento_id: 'M-EXTERNO', persona_id: 'P-SV-SS-ALTA', operacion_id: 'SV-SS', tipo: 'OFFBOARDING' });
+  const refResult = datosSinteticosV19DiagnosticoCompacto_(withReference);
+  if (refResult.referencias_externas_total !== 1 || refResult.lote_completo_actual.anomalias_total === 0) throw new Error('No detectó referencia externa a persona sintética.');
+
+  const missingTask = JSON.parse(JSON.stringify(tables));
+  missingTask.Tareas.pop();
+  const missingResult = datosSinteticosV19DiagnosticoCompacto_(missingTask);
+  if (missingResult.anomalias_total === 0 || !missingResult.muestras_problemas.some(issue => issue.codigo === 'TAREAS_DIFIEREN_DEL_MANIFIESTO' || issue.codigo === 'TAREAS_DIFIEREN_DEL_SNAPSHOT')) {
+    throw new Error('No detectó tareas faltantes contra manifiesto/snapshot.');
+  }
+
+  const incomplete = JSON.parse(JSON.stringify(tables));
+  incomplete.Auditoria.push({ evento_id: 'START-INCOMPLETE', entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: 'LOT-INCOMPLETE', accion: 'INICIO_LOTE', valor_nuevo: '{}' });
+  incomplete.Auditoria.push({ evento_id: 'INT-INCOMPLETE', entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: 'LOT-INCOMPLETE', accion: 'INTENCION_CASO', valor_nuevo: JSON.stringify({ caso_id: 'SV-SS-ALTA' }) });
+  const incompleteResult = datosSinteticosV19DiagnosticoCompacto_(incomplete);
+  if (!incompleteResult.lotes.some(lot => lot.lote_id === 'LOT-INCOMPLETE' && lot.estado === 'INCOMPLETO' && lot.anomalias_total > 0)) {
+    throw new Error('No marcó el manifiesto incompleto como anómalo.');
+  }
+
+  const names = ['authExigirAdminGlobal_', 'datosSinteticosV19VerificarEsquema_', 'dbLeer_', 'Logger'];
+  const originals = Object.fromEntries(names.map(name => [name, globalThis[name]]));
+  let reads = 0, logs = 0;
+  try {
+    globalThis.authExigirAdminGlobal_ = () => ({ email: 'admin@example.test' });
+    globalThis.datosSinteticosV19VerificarEsquema_ = () => '';
+    globalThis.dbLeer_ = table => { reads++; return tables[table] || []; };
+    globalThis.Logger = { log: line => { logs++; if (String(line).length > 8000) throw new Error('El resumen dejaría un registro grande.'); } };
+    const before = Date.now(), publicResult = resumirDiagnosticoDatosSinteticosV19(), fixtureMs = Date.now() - before;
+    if (!publicResult.solo_lectura || !publicResult.integridad_para_continuar_pruebas || reads !== 11 || logs !== 1 ||
+      !Number.isFinite(fixtureMs) || publicResult.tiempos_fase_ms.lecturas_por_lote < 0 || JSON.stringify(publicResult).includes('P-SV-SS-ALTA')) {
+      throw new Error('El wrapper público no fue compacto, de solo lectura y de una lectura por tabla.');
+    }
+    if (typeof console !== 'undefined' && console.log) console.log('DATOS_SINTETICOS_DIAGNOSTICO_FIXTURE ' + JSON.stringify({ ms_local_no_representativo_de_gas: fixtureMs, lecturas: reads, bytes_json: JSON.stringify(publicResult).length }));
+    globalThis.authExigirAdminGlobal_ = () => { throw new Error('ADMIN requerido'); };
+    const readsBeforeDenied = reads, logsBeforeDenied = logs;
+    let denied = false;
+    try { resumirDiagnosticoDatosSinteticosV19(); } catch (error) { denied = /ADMIN requerido/.test(error.message); }
+    if (!denied || reads !== readsBeforeDenied || logs !== logsBeforeDenied) throw new Error('El diagnóstico exige ADMIN antes de leer tablas o registrar resultado.');
+    return { ok: true, fixture_ms_no_representativo_de_gas: fixtureMs, lecturas_de_tabla: reads,
+      lotes: result.cantidad_lotes, movimientos: current.movimientos, tareas: current.tareas, referencias_detectadas: true };
+  } finally {
+    names.forEach(name => { if (originals[name] === undefined) delete globalThis[name]; else globalThis[name] = originals[name]; });
+  }
 }
 
 /** Revisa si el único lote incompleto puede cerrarse sin borrar registros. */
