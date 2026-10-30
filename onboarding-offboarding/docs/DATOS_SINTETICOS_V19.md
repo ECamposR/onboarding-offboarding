@@ -8,7 +8,9 @@ Las herramientas trabajan sobre el Spreadsheet vinculado al proyecto actual. No 
 
 ## Lote y casos
 
-Cada ejecución autorizada crea un `lote_id` UUID y 14 casos: un onboarding y un offboarding para cada operación activa de la matriz `SV-SS`, `SV-SA`, `SV-SM`, `MX-AGS`, `MX-GPE`, `MX-01` y `MX-02`. Las fechas se distribuyen entre pasadas, actuales y futuras. Los servicios reales validan cada caso antes de permitir la generación. Las tareas empiezan pendientes; el lote cambia algunas a `EN_PROCESO` o `BLOQUEADA`, y completa tareas solamente si queda otra obligación pendiente.
+Cada ejecución autorizada crea un `lote_id` UUID y 14 casos: un onboarding y un offboarding para cada operación activa de la matriz `SV-SS`, `SV-SA`, `SV-SM`, `MX-AGS`, `MX-GPE`, `MX-01` y `MX-02`. Las fechas se distribuyen entre pasadas, actuales y futuras con relación a la fecha local de cada operación (`Operaciones.zona_horaria`). Los servicios reales validan cada caso antes de permitir la generación. Las tareas empiezan pendientes; el lote cambia algunas a `EN_PROCESO` o `BLOQUEADA`, y completa tareas solamente si queda otra obligación pendiente.
+
+Para las bajas, el plan usa la acción efectiva `SOLICITAR_BAJA_EXTERNA`. Si la regla fija un rol, comprueba que exista una identidad activa autorizada para esa operación. Si la regla requiere selección manual (`VARIABLE`), elige el primer rol permitido por el catálogo de offboarding que tenga identidad elegible (`RRHH`, luego `GERENCIA`) y lo pasa mediante el mismo campo `responsable_baja_externa_rol` que usa el formulario normal. La previsualización expone el requisito y el rol resuelto, sin correos. Si no existe una identidad dentro del alcance, el caso se bloquea.
 
 Los nombres y observaciones llevan un marcador sintético exacto que incluye lote y caso. El manifiesto persistente se guarda como filas append-only en `Auditoria` (`entidad=LOTE_SINTETICO_V19`): registra inicio, intención de cada caso antes de invocar el servicio, IDs verificados después, estado completo e intervenciones de limpieza. Esto permite localizar escrituras parciales usando la intención, el marcador exacto y las relaciones del servicio; un prefijo de nombre por sí solo no es suficiente. Los manifiestos no se eliminan al limpiar el lote.
 
@@ -25,6 +27,12 @@ La generación llama directamente a `apiCrearOnboardingContextoV18_()` y `apiCre
 La limpieza bloquea referencias externas, IDs duplicados, fórmulas, estados de entrega desconocidos, y cualquier entrega `ENVIANDO`, `ENVIADA` o `INCIERTA`. También requiere notificaciones y alertas desactivadas y cero triggers. Las intenciones por fila permiten reanudar una interrupción después de limpiar contenido y antes de registrar su resultado; las filas ya ausentes sin intención previa bloquean la operación.
 
 La persistencia de manifiesto e inserción de filas en Sheets no forma una transacción distribuida con los servicios de movimiento. Una interrupción puede dejar el lote `INCOMPLETO`; la generación de otro lote se bloquea hasta que el caso parcial se diagnostique y se limpie. Si el marcador, las auditorías o las relaciones no identifican los registros inequívocamente, la limpieza requiere investigación manual y no elimina esos datos.
+
+## Semántica de fecha y flags
+
+El generador no interpreta `fecha_efectiva` como confirmación. El servicio de offboarding crea movimientos en `EN_BAJA`; los movimientos nuevos con snapshot de procedimiento no activan la transición legacy a `INACTIVO` por alcanzar la fecha prevista. No se crean los cuatro campos de confirmación ni eventos `SALIDA_EFECTIVA_CONFIRMADA`. Los movimientos legacy sin snapshot conservan la semántica V1.8.
+
+La creación requiere que un administrador habilite previamente `PROCEDIMIENTOS_V19_ACTIVO=SI`; esta herramienta no modifica flags. Para ejecutar solo este generador en desarrollo, mantener `NOTIFICACIONES_V19_ACTIVAS`, `ALERTAS_V19_ACTIVAS` y `ESTADOS_LABORALES_V19_AUTO` en `NO`, la barrera de salida efectiva cerrada y cero triggers. El flag de procedimientos cambia la selección de perfiles, snapshots, tareas y responsables para nuevas operaciones V1.9; no equivale por sí mismo a habilitar el despachador, cuyo flag y barreras son independientes. Aun así, mientras permanezca en `SI`, otras funciones que usan el motor pueden resolver responsabilidades o procedimientos configurables. Evitar ejecutar otras mutaciones administrativas u operativas durante esa prueba.
 
 ## Orden manual
 

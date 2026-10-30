@@ -24,7 +24,12 @@ function pruebaDatosSinteticosV19Pura() {
   assert(casos.length === 14, 'genera 14 planes, ALTA y BAJA por cada una de siete operaciones');
   assert(new Set(casos.map(c => c.operacion_id)).size === 7 && casos.every(c => casos.filter(x => x.operacion_id === c.operacion_id).length === 2), 'cubre todas las operaciones sin concentrar el lote');
   const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  assert(casos.some(c => c.fecha < today) && casos.some(c => c.fecha === today) && casos.some(c => c.fecha > today), 'distribuye fechas pasadas, actuales y futuras');
+  assert(casos.some(c => c.fecha < c.fecha_base_local) && casos.some(c => c.fecha === c.fecha_base_local) && casos.some(c => c.fecha > c.fecha_base_local), 'distribuye fechas pasadas, actuales y futuras respecto de la zona horaria de cada operación');
+  const plannedPastMovement = { tipo: 'OFFBOARDING', perfil_proceso_id: 'PP-SINTETICO',
+    procedimiento_snapshot_json: JSON.stringify({ schema: 1, perfil_proceso_id: 'PP-SINTETICO', operacion_id: 'SV-SS', tipo_movimiento: 'OFFBOARDING' }) };
+  assert(!salidaEfectivaV19TransicionLegacyPorFecha_(plannedPastMovement, '2026-10-30', '2026-10-20') &&
+    salidaEfectivaV19TransicionLegacyPorFecha_({ tipo: 'OFFBOARDING' }, '2026-10-30', '2026-10-20'),
+    'fecha prevista vencida no cambia el flujo con snapshot V1.9 y mantiene intacto el comportamiento legacy');
   assert(datosSinteticosV19Nombre_('L1','SV-SS-ALTA') !== datosSinteticosV19Nombre_('L2','SV-SS-ALTA') &&
     datosSinteticosV19Marcador_('L1','SV-SS-ALTA') !== datosSinteticosV19Marcador_('L2','SV-SS-ALTA'), 'el marcador exacto diferencia lotes y casos');
   assert(!datosSinteticosV19PuedeCrearOtroLote_([{ estado: 'INCOMPLETO' }]) &&
@@ -43,13 +48,14 @@ function pruebaDatosSinteticosV19Pura() {
   ]);
   assert(ordered.map(x => x.tabla + '/' + x.id).join(',') === 'Notificaciones/N,EventosNotificacion/E,Tareas/T,Movimientos/M,Personas/P', 'ordena dependencias antes de movimientos y personas y elimina IDs repetidos');
 
-  const names = ['authExigirAdminGlobal_', 'datosSinteticosV19Planificar_', 'LockService', 'MailApp', 'ScriptApp', 'datosSinteticosV19LeerLotes_', 'dbNuevoId_', 'datosSinteticosV19Auditar_', 'datosSinteticosV19PlanLimpieza_', 'datosSinteticosV19Auditorias_', 'datosSinteticosV19EncontrarFila_', 'SpreadsheetApp', 'ctxCrearV18_', 'ctxLeerTablaV18_', 'dbLeer_', 'dbHoja_', 'authPerfilContextoV18_', 'apiPrevisualizarOnboarding', 'apiPrevisualizarOffboarding', 'apiCrearOnboardingContextoV18_', 'apiCrearOffboarding', 'datosSinteticosV19Entrada_', 'datosSinteticosV19DiversificarTareas_', 'datosSinteticosV19CapturarMembresia_', 'Logger'];
+  const names = ['authExigirAdminGlobal_', 'datosSinteticosV19Planificar_', 'LockService', 'MailApp', 'ScriptApp', 'datosSinteticosV19LeerLotes_', 'dbNuevoId_', 'datosSinteticosV19Auditar_', 'datosSinteticosV19PlanLimpieza_', 'datosSinteticosV19Auditorias_', 'datosSinteticosV19EncontrarFila_', 'SpreadsheetApp', 'ctxCrearV18_', 'ctxLeerTablaV18_', 'dbLeer_', 'dbBuscar_', 'dbHoja_', 'authPerfilContextoV18_', 'procedimientosV19FlagActivo_', 'procedimientosV19ResolverResponsableContexto_', 'apiPrevisualizarOnboarding', 'apiPrevisualizarOffboarding', 'apiCrearOnboardingContextoV18_', 'apiCrearOffboarding', 'datosSinteticosV19Entrada_', 'datosSinteticosV19DiversificarTareas_', 'datosSinteticosV19CapturarMembresia_', 'Logger'];
   const originals = Object.fromEntries(names.map(n => [n, globalThis[n]]));
   const written = [], created = [], mail = { count: 0 };
   let sequence = 0, interrupted = false;
   const plan = { apto_para_crear: true, huella_previa: 'same', responsables_internos: { 'SV-SS': { RRHH:'r@example.test', IT:'i@example.test', GERENCIA:'g@example.test' } }, casos: [
     { caso_id: 'SV-SS-ALTA', tipo: 'ONBOARDING', operacion_id: 'SV-SS', fecha: today },
-    { caso_id: 'SV-SS-BAJA', tipo: 'OFFBOARDING', operacion_id: 'SV-SS', fecha: today }
+    { caso_id: 'SV-SS-BAJA', tipo: 'OFFBOARDING', operacion_id: 'SV-SS', fecha: today,
+      responsable_baja_externa_rol: 'RRHH', responsable_baja_externa_seleccion_manual: false, responsable_baja_externa_resuelta: true }
   ] };
   globalThis.authExigirAdminGlobal_ = () => ({ email: 'admin@example.test' });
   const fixtureTables = {
@@ -59,24 +65,77 @@ function pruebaDatosSinteticosV19Pura() {
     Catalogos: [{ tipo: 'DEPARTAMENTO', codigo: 'DEPTO', activo: true }, { tipo: 'PUESTO', codigo: 'PUESTO', codigo_padre: 'DEPTO', activo: true }],
     Usuarios: ['RRHH','IT','GERENCIA'].map(rol => ({ usuario_id: 'U-' + rol, email: rol.toLowerCase() + '@example.test', activo: true })),
     Permisos: DATOS_SINTETICOS_V19_OPERACIONES_.flatMap(operacion_id => ['RRHH','IT','GERENCIA'].map(rol => ({ operacion_id, rol, email: rol.toLowerCase() + '@example.test' }))),
+    ReglasResponsables: DATOS_SINTETICOS_V19_OPERACIONES_.map(operacion_id => ({ operacion_id, accion: 'SOLICITAR_BAJA_EXTERNA',
+      rol_responsable: ['MX-01','MX-02'].includes(operacion_id) ? 'VARIABLE' : (['SV-SA','SV-SM'].includes(operacion_id) ? 'GERENCIA' : 'RRHH'),
+      seleccion_manual: ['MX-01','MX-02'].includes(operacion_id), activo: true })),
     ReglasNotificacion: Array.from({ length: 38 }, (_, i) => ({ regla_id: 'N-' + i })),
-    Plantillas: [], PerfilesProceso: [], ReglasResponsables: [], AjustesPlantillas: []
+    Plantillas: [], PerfilesProceso: [], AjustesPlantillas: []
   };
   globalThis.ctxCrearV18_ = () => ({});
   globalThis.ctxLeerTablaV18_ = (_ctx, table) => fixtureTables[table] || [];
   globalThis.dbLeer_ = table => fixtureTables[table] || [];
+  globalThis.dbBuscar_ = (table, criteria) => (fixtureTables[table] || []).filter(row => Object.keys(criteria || {}).every(key => row[key] === criteria[key]));
   globalThis.dbHoja_ = () => ({ getLastRow: () => 1 });
+  globalThis.procedimientosV19FlagActivo_ = ctx => (ctxLeerTablaV18_(ctx, 'Configuracion').find(row => row.clave === 'PROCEDIMIENTOS_V19_ACTIVO') || {}).valor === 'SI';
+  globalThis.procedimientosV19ResolverResponsableContexto_ = (ctx, op, action) => {
+    const rule = dbBuscar_('ReglasResponsables', { operacion_id: op, accion: action }).find(row => !row.alcance_tipo && !row.alcance_id);
+    if (!rule) throw new Error('No hay regla en fixture para ' + op + '/' + action);
+    return { regla: rule, rol: rule.rol_responsable, seleccion_manual: rule.seleccion_manual === true };
+  };
+  const selectionRule = { rol_responsable: 'VARIABLE', seleccion_manual: true };
+  assert(datosSinteticosV19ResolverRolBajaExterna_(null, 'MX-01', selectionRule, { RRHH: 'rrhh@example.test' }).rol === 'RRHH' &&
+    datosSinteticosV19ResolverRolBajaExterna_(null, 'MX-02', selectionRule, { GERENCIA: 'gerencia@example.test' }).rol === 'GERENCIA',
+    'selecciona solo un rol manual permitido con identidad activa y autorizada para la operación');
+  let missingExternalRole = '', wrongExternalRole = '', fixedRoleOutOfScope = '';
+  try { datosSinteticosV19ResolverRolBajaExterna_(null, 'MX-01', selectionRule, { IT: 'it@example.test' }); } catch (error) { missingExternalRole = error.message; }
+  try { datosSinteticosV19ResolverRolBajaExterna_(null, 'MX-02', selectionRule, { ADMIN: 'admin@example.test' }); } catch (error) { wrongExternalRole = error.message; }
+  try { datosSinteticosV19ResolverRolBajaExterna_(null, 'MX-02', { rol_responsable: 'GERENCIA', seleccion_manual: false }, { RRHH: 'rrhh@example.test' }); } catch (error) { fixedRoleOutOfScope = error.message; }
+  assert(/RRHH o GERENCIA/.test(missingExternalRole) && /RRHH o GERENCIA/.test(wrongExternalRole) && /GERENCIA/.test(fixedRoleOutOfScope),
+    'bloquea ausencia, rol no permitido y rol fijo sin permiso operativo');
   globalThis.ScriptApp = { getProjectTriggers: () => [] };
   globalThis.datosSinteticosV19LeerLotes_ = () => [];
-  globalThis.datosSinteticosV19Entrada_ = () => ({});
   globalThis.apiPrevisualizarOnboarding = () => ({ tareas: [{ obligatoria: true }, { obligatoria: true }] });
-  globalThis.apiPrevisualizarOffboarding = () => ({ tareas: [{ obligatoria: true }, { obligatoria: true }] });
+  const previewOffboardingInputs = [];
+  globalThis.apiPrevisualizarOffboarding = input => {
+    previewOffboardingInputs.push(input);
+    if (!input.responsable_baja_externa_rol) throw new Error('Debés seleccionar RRHH o GERENCIA como responsable de la baja externa.');
+    return { tareas: [{ obligatoria: true }, { obligatoria: true }] };
+  };
   const realPlan = datosSinteticosV19Planificar_({ email: 'admin@example.test' }, false);
   assert(realPlan.casos.length === 14 && realPlan.fechas_distribuidas.pasada > 0 &&
     realPlan.fechas_distribuidas.hoy > 0 && realPlan.fechas_distribuidas.futura > 0,
     'el planificador integrado calcula 14 casos y distribuye fechas sin depender de variables externas');
   assert(realPlan.bloqueos.includes('PROCEDIMIENTOS_V19_ACTIVO debe habilitarse administrativamente antes de crear movimientos V1.9; esta función no cambia flags.'),
     'el planificador informa el flag requerido sin modificarlo');
+  const expectedOffboardingRoles = { 'SV-SS':'RRHH', 'SV-SA':'GERENCIA', 'SV-SM':'GERENCIA', 'MX-AGS':'RRHH', 'MX-GPE':'RRHH', 'MX-01':'RRHH', 'MX-02':'RRHH' };
+  assert(realPlan.casos.filter(c => c.tipo === 'OFFBOARDING').every(c => c.responsable_baja_externa_rol === expectedOffboardingRoles[c.operacion_id] &&
+    c.responsable_baja_externa_resuelta === true) && previewOffboardingInputs.length === 7 &&
+    previewOffboardingInputs.every(input => input.responsable_baja_externa_rol === expectedOffboardingRoles[input.operacion_id]),
+    'las siete bajas usan el campo real esperado; MX-01/MX-02 satisfacen VARIABLE con RRHH autorizado');
+  assert(realPlan.casos.find(c => c.caso_id === 'MX-01-BAJA').responsable_baja_externa_seleccion_manual === true &&
+    realPlan.casos.find(c => c.caso_id === 'SV-SS-BAJA').responsable_baja_externa_seleccion_manual === false &&
+    !JSON.stringify(realPlan.casos).includes('@example.test'), 'el resumen distingue selección manual sin exponer identidades');
+  const rrhhUser = fixtureTables.Usuarios.find(user => user.usuario_id === 'U-RRHH');
+  rrhhUser.activo = false;
+  const inactiveRolePlan = datosSinteticosV19Planificar_({ email: 'admin@example.test' }, false);
+  assert(!inactiveRolePlan.apto_para_crear && inactiveRolePlan.bloqueos.some(message => /MX-01: se requiere exactamente una identidad activa con permiso RRHH/.test(message)) &&
+    inactiveRolePlan.casos.find(c => c.caso_id === 'MX-01-BAJA').responsable_baja_externa_resuelta === false,
+    'un usuario RRHH inactivo bloquea la resolución manual en MX-01');
+  rrhhUser.activo = true;
+  const mx02RrhhPermission = fixtureTables.Permisos.findIndex(permission => permission.operacion_id === 'MX-02' && permission.rol === 'RRHH');
+  fixtureTables.Permisos.splice(mx02RrhhPermission, 1);
+  const outOfScopePlan = datosSinteticosV19Planificar_({ email: 'admin@example.test' }, false);
+  assert(!outOfScopePlan.apto_para_crear && outOfScopePlan.bloqueos.some(message => /MX-02: se requiere exactamente una identidad activa con permiso RRHH/.test(message)) &&
+    outOfScopePlan.casos.find(c => c.caso_id === 'MX-01-BAJA').responsable_baja_externa_resuelta === true &&
+    outOfScopePlan.casos.find(c => c.caso_id === 'MX-02-BAJA').responsable_baja_externa_resuelta === false,
+    'el permiso RRHH de MX-01 no se reutiliza fuera de alcance en MX-02');
+  fixtureTables.Permisos.push({ operacion_id: 'MX-02', rol: 'RRHH', email: 'rrhh@example.test' });
+  fixtureTables.Configuracion.find(row => row.clave === 'PROCEDIMIENTOS_V19_ACTIVO').valor = 'SI';
+  const enabledFixturePlan = datosSinteticosV19Planificar_({ email: 'admin@example.test' }, false);
+  assert(enabledFixturePlan.apto_para_crear && enabledFixturePlan.casos.length === 14 &&
+    enabledFixturePlan.casos.filter(c => c.tipo === 'OFFBOARDING').every(c => c.responsable_baja_externa_resuelta),
+    'con motor habilitado en fixture aislado, resuelve los 14 casos y conserva las 38 reglas de notificación');
+  fixtureTables.Configuracion.find(row => row.clave === 'PROCEDIMIENTOS_V19_ACTIVO').valor = 'NO';
   globalThis.datosSinteticosV19Planificar_ = () => plan;
   globalThis.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) };
   globalThis.MailApp = { sendEmail: () => { mail.count++; throw new Error('MailApp is disabled in this test.'); } };
@@ -86,8 +145,8 @@ function pruebaDatosSinteticosV19Pura() {
   globalThis.ctxCrearV18_ = () => ({});
   globalThis.authPerfilContextoV18_ = () => ({ email: 'admin@example.test' });
   globalThis.apiCrearOnboardingContextoV18_ = () => ({ creado: { ok: true, movimiento_id: 'M-A', persona_id: 'P-A' } });
-  globalThis.apiCrearOffboarding = () => ({ ok: true, movimiento_id: 'M-B', persona_id: 'P-B' });
-  globalThis.datosSinteticosV19Entrada_ = () => ({});
+  const offboardingCreationInputs = [];
+  globalThis.apiCrearOffboarding = input => { offboardingCreationInputs.push(input); return { ok: true, movimiento_id: 'M-B', persona_id: 'P-B' }; };
   globalThis.datosSinteticosV19DiversificarTareas_ = () => [];
   globalThis.datosSinteticosV19CapturarMembresia_ = (lot, c, record) => ({ lote_id: lot, caso_id: c.caso_id, persona_id: record.persona_id, movimiento_id: record.movimiento_id, tarea_ids: [] });
   let previewLogs = 0;
@@ -98,6 +157,8 @@ function pruebaDatosSinteticosV19Pura() {
       'previsualización pública registra un único JSON y no escribe ni envía correo');
     const first = crearDatosSinteticosV19();
     assert(first.casos_creados === 2 && first.lote_id === 'LOT-1', 'el orquestador llama ambos servicios reales con IDs distintos de lote');
+    assert(offboardingCreationInputs.length === 1 && offboardingCreationInputs[0].responsable_baja_externa_rol === 'RRHH',
+      'el creador pasa al servicio offboarding el campo responsable_baja_externa_rol');
     assert(written.filter(x => x.action === 'INTENCION_CASO').length === 2 && written.filter(x => x.action === 'CASO_CREADO').length === 2, 'registra intención durable antes y membresía después de cada servicio');
     const second = crearDatosSinteticosV19();
     assert(second.lote_id === 'LOT-2' && second.lote_id !== first.lote_id, 'repetición deliberada crea un lote independiente con IDs nuevos');
@@ -274,7 +335,6 @@ function limpiarDatosSinteticosV19(loteId) {
 
 function datosSinteticosV19Planificar_(admin, paraCrear) {
   const bloqueos = [];
-  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
   const ctx = ctxCrearV18_({ metricas: false });
   const config = ctxLeerTablaV18_(ctx, 'Configuracion');
   const versiones = config.filter(r => r.clave === 'VERSION_DB');
@@ -309,15 +369,28 @@ function datosSinteticosV19Planificar_(admin, paraCrear) {
       responsables[op][rol] = emails.length === 1 ? emails[0] : '';
     });
   });
-  if (casos.length && departamento && puesto && Object.values(responsables).every(r => r.RRHH && r.IT && r.GERENCIA)) {
+  if (casos.length && departamento && puesto) {
     casos.forEach(c => {
       try {
-        const entrada = datosSinteticosV19Entrada_(c, 'PREVIEW', responsables[c.operacion_id]);
+        const responsablesCaso = responsables[c.operacion_id] || {};
+        if (c.tipo === 'OFFBOARDING') {
+          const rule = datosSinteticosV19ReglaBajaExterna_(ctx, c.operacion_id);
+          const manual = rule.seleccion_manual === true || rule.rol_responsable === 'VARIABLE';
+          c.responsable_baja_externa_requisito = manual ? 'RRHH o GERENCIA' : String(rule.rol_responsable || '');
+          const selection = datosSinteticosV19ResolverRolBajaExterna_(ctx, c.operacion_id, rule, responsablesCaso);
+          c.responsable_baja_externa_rol = selection.rol;
+          c.responsable_baja_externa_seleccion_manual = selection.seleccion_manual;
+          c.responsable_baja_externa_resuelta = true;
+        }
+        const entrada = datosSinteticosV19Entrada_(c, 'PREVIEW', responsablesCaso);
         const preview = c.tipo === 'ONBOARDING' ? apiPrevisualizarOnboarding(entrada) : apiPrevisualizarOffboarding(entrada);
         const tasks = preview && Array.isArray(preview.tareas) ? preview.tareas : [];
         const required = tasks.filter(t => t.obligatoria === true);
         c.completion_safe = tasks.some(t => t.obligatoria !== true) || required.length > 1;
-      } catch (e) { bloqueos.push(c.operacion_id + '/' + c.tipo + ': servicio real de previsualización rechazó el caso: ' + datosSinteticosV19Error_(e)); }
+      } catch (e) {
+        c.responsable_baja_externa_resuelta = false;
+        bloqueos.push(c.operacion_id + '/' + c.tipo + ': servicio real de previsualización rechazó el caso: ' + datosSinteticosV19Error_(e));
+      }
     });
   }
   if (!casos.some(c => c.completion_safe)) bloqueos.push('Las plantillas no ofrecen una tarea cuya finalización deje al menos una obligación pendiente; no se generará estado COMPLETADA inseguro.');
@@ -349,7 +422,9 @@ function datosSinteticosV19Planificar_(admin, paraCrear) {
     notificaciones_inalteradas: notif.length === 38, reglas_notificacion_actuales: notif.length,
     manifest: 'Auditoria append-only, entidad LOTE_SINTETICO_V19; intención durable por caso antes de invocar servicios y IDs verificados después.',
     triggers_v19: triggersV19.length, triggers_proyecto_total: triggers.length, banderas: { procedimientos: flags.PROCEDIMIENTOS_V19_ACTIVO || '', notificaciones: flags.NOTIFICACIONES_V19_ACTIVAS || '', alertas: flags.ALERTAS_V19_ACTIVAS || '', estados_laborales: flags.ESTADOS_LABORALES_V19_AUTO || '', barrera_salida: typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== 'undefined' ? SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ : 'NO_DISPONIBLE' },
-    fechas_distribuidas: { pasada: casos.filter(c => c.fecha < today).length, hoy: casos.filter(c => c.fecha === today).length, futura: casos.filter(c => c.fecha > today).length },
+    fechas_distribuidas: { pasada: casos.filter(c => c.fecha < c.fecha_base_local).length,
+      hoy: casos.filter(c => c.fecha === c.fecha_base_local).length,
+      futura: casos.filter(c => c.fecha > c.fecha_base_local).length },
     huella_previa: digest, bloqueos: [...new Set(bloqueos)], apto_para_crear: bloqueos.length === 0,
     ...(paraCrear ? { responsables_internos: responsables } : {}),
     casos: casos.map(c => ({ ...c, nombre_sintetico: 'SINTETICO V19 ' + c.caso_id, marcador: 'reservado por lote; se completa al crear' })),
@@ -357,13 +432,56 @@ function datosSinteticosV19Planificar_(admin, paraCrear) {
   };
 }
 
+/** Usa las mismas ramas de resolución que offPreparar_ para V1.9 y legacy. */
+function datosSinteticosV19ReglaBajaExterna_(ctx, operacionId) {
+  let regla;
+  if (ctx && procedimientosV19FlagActivo_(ctx)) {
+    const resolucion = procedimientosV19ResolverResponsableContexto_(ctx, operacionId, 'SOLICITAR_BAJA_EXTERNA');
+    regla = resolucion && resolucion.regla;
+  } else {
+    const reglas = dbBuscar_('ReglasResponsables', { operacion_id: operacionId, accion: 'SOLICITAR_BAJA_EXTERNA' })
+      .filter(row => !row.alcance_tipo && !row.alcance_id);
+    if (reglas.length !== 1) throw new Error(operacionId + ': se requiere exactamente una regla legacy de SOLICITAR_BAJA_EXTERNA.');
+    regla = reglas[0];
+  }
+  if (!regla) throw new Error(operacionId + ': no se pudo resolver SOLICITAR_BAJA_EXTERNA.');
+  return regla;
+}
+
+/** Satisface una selección manual solo con una identidad ya validada para el rol y la operación. */
+function datosSinteticosV19ResolverRolBajaExterna_(ctx, operacionId, regla, rolesAutorizados) {
+  if (!regla) regla = datosSinteticosV19ReglaBajaExterna_(ctx, operacionId);
+  const manual = regla.seleccion_manual === true || regla.rol_responsable === 'VARIABLE';
+  if (manual) {
+    if (typeof OFF_ROLES_BAJA_VARIABLE === 'undefined' || !Array.isArray(OFF_ROLES_BAJA_VARIABLE)) {
+      throw new Error('No se pudo leer el catálogo canónico de roles para selección manual de baja externa.');
+    }
+    const allowed = OFF_ROLES_BAJA_VARIABLE;
+    const role = allowed.find(candidate => rolesAutorizados && typeof rolesAutorizados[candidate] === 'string' && rolesAutorizados[candidate].trim());
+    if (!role) throw new Error(operacionId + ': la regla requiere selección manual RRHH o GERENCIA, pero no hay identidad activa autorizada para esos roles.');
+    return { rol: role, seleccion_manual: true };
+  }
+
+  const role = String(regla.rol_responsable || '').trim();
+  if (!['RRHH', 'IT', 'GERENCIA'].includes(role) || !rolesAutorizados || !rolesAutorizados[role]) {
+    throw new Error(operacionId + ': el rol fijo de baja externa (' + (role || 'vacío') + ') no tiene identidad activa autorizada en el alcance.');
+  }
+  return { rol: role, seleccion_manual: false };
+}
+
 function datosSinteticosV19Casos_(ops, depto, puesto) {
   const offset = [-7, 0, 5, -3, 0, 9, -1];
-  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  return DATOS_SINTETICOS_V19_OPERACIONES_.filter(id => ops.some(o => o.operacion_id === id && o.activa === true)).flatMap((op, i) => [
-    { caso_id: op + '-ALTA', operacion_id: op, tipo: 'ONBOARDING', fecha: datosSinteticosV19SumarDias_(today, offset[i]), departamento_id: depto, puesto_id: puesto },
-    { caso_id: op + '-BAJA', operacion_id: op, tipo: 'OFFBOARDING', fecha: datosSinteticosV19SumarDias_(today, offset[(i + 3) % offset.length]), departamento_id: depto, puesto_id: puesto }
-  ]);
+  return DATOS_SINTETICOS_V19_OPERACIONES_.filter(id => ops.some(o => o.operacion_id === id && o.activa === true)).flatMap((op, i) => {
+    const operation = ops.find(row => row.operacion_id === op);
+    const zone = String(operation && operation.zona_horaria || Session.getScriptTimeZone());
+    const today = Utilities.formatDate(new Date(), zone, 'yyyy-MM-dd');
+    return [
+      { caso_id: op + '-ALTA', operacion_id: op, tipo: 'ONBOARDING', fecha: datosSinteticosV19SumarDias_(today, offset[i]),
+        fecha_base_local: today, zona_horaria: zone, departamento_id: depto, puesto_id: puesto },
+      { caso_id: op + '-BAJA', operacion_id: op, tipo: 'OFFBOARDING', fecha: datosSinteticosV19SumarDias_(today, offset[(i + 3) % offset.length]),
+        fecha_base_local: today, zona_horaria: zone, departamento_id: depto, puesto_id: puesto }
+    ];
+  });
 }
 
 function datosSinteticosV19Entrada_(caso, loteId, responsables) {
@@ -389,7 +507,8 @@ function datosSinteticosV19Entrada_(caso, loteId, responsables) {
     departamento_id: caso.departamento_id, puesto_id: caso.puesto_id, rrhh_email: emailFor('RRHH'), it_email: emailFor('IT'), jefatura_email: emailFor('GERENCIA'),
     observaciones: 'Registro ficticio para pruebas V1.9. ' + marker };
   if (caso.tipo === 'ONBOARDING') return { ...common, fecha_ingreso: caso.fecha, condiciones: {} };
-  return { ...common, fecha_salida: caso.fecha, contexto: { extension_asignada: false, tiene_datos_drive: false, informacion_a_transferir: false }, accesos_conocidos: [], activos_conocidos: [] };
+  return { ...common, fecha_salida: caso.fecha, responsable_baja_externa_rol: caso.responsable_baja_externa_rol || '',
+    contexto: { extension_asignada: false, tiene_datos_drive: false, informacion_a_transferir: false }, accesos_conocidos: [], activos_conocidos: [] };
 }
 
 function datosSinteticosV19CapturarMembresia_(loteId, caso, creado, marker) {

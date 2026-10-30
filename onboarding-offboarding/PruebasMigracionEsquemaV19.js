@@ -74,13 +74,13 @@ function pruebaMigracionEsquemaResponsablesV19Pura() {
 
     const beforeRules = JSON.stringify(state.fixture.rules._values.slice(1).map(row => row.slice(0, 7)));
     const migrated = migrarHerenciaResponsablesV19();
-    assert(migrated.ok && migrated.migrado && migrated.version === DB_VERSION && migrated.reglas_preservadas === 66,
+    assert(migrated.ok && migrated.migrado && migrated.version === INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ && migrated.reglas_preservadas === 66,
       'migración normal completa y reporta estructura');
     assert(JSON.stringify(instaladorLeerEncabezados_(state.fixture.rules)) === JSON.stringify(DB.ReglasResponsables) &&
       JSON.stringify(state.fixture.rules._values.slice(1).map(row => row.slice(0, 7))) === beforeRules &&
       JSON.stringify(state.fixture.rules._values.slice(1).map(row => row[7] || '')) === JSON.stringify(Array(66).fill('')),
       'agrega solo el encabezado H y conserva íntegros los 66 registros');
-    assert(state.fixture.config._values[1][1] === DB_VERSION && state.fixture.config.getRange(2, 2).getNumberFormat() === '@',
+    assert(state.fixture.config._values[1][1] === INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_ && state.fixture.config.getRange(2, 2).getNumberFormat() === '@',
       'VERSION_DB se escribe como texto con formato literal @');
     const writesAfterMigration = state.writes, formatsAfterMigration = state.formats;
     const repeated = migrarHerenciaResponsablesV19();
@@ -102,7 +102,7 @@ function pruebaMigracionEsquemaResponsablesV19Pura() {
     assert(recovery.apta_para_migrar && recovery.migracion_parcial_recuperable && recovery.ya_migrada === false,
       '1.5.0 con encabezado nuevo y H2:H vacío reconoce recuperación segura');
     const recoveryResult = migrarHerenciaResponsablesV19();
-    assert(recoveryResult.migrado && state.fixture.config._values[1][1] === DB_VERSION,
+    assert(recoveryResult.migrado && state.fixture.config._values[1][1] === INSTALADOR_VERSION_HERENCIA_RESP_OBJETIVO_V19_,
       'recuperación termina actualizando VERSION_DB sin reescribir filas');
     state.fixture = fixture('1.5.0', DB.ReglasResponsables, ruleRows);
     state.fixture.rules._formulas[0][7] = '="hereda_de_accion"';
