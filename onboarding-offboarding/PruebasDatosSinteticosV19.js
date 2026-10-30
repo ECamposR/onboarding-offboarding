@@ -137,6 +137,18 @@ function pruebaDatosSinteticosV19Pura() {
   const casos = datosSinteticosV19Casos_(DATOS_SINTETICOS_V19_OPERACIONES_.map(operacion_id => ({ operacion_id, activa: true })), 'DEPTO', 'PUESTO');
   assert(casos.length === 14, 'genera 14 planes, ALTA y BAJA por cada una de siete operaciones');
   assert(new Set(casos.map(c => c.operacion_id)).size === 7 && casos.every(c => casos.filter(x => x.operacion_id === c.operacion_id).length === 2), 'cubre todas las operaciones sin concentrar el lote');
+  const generationAudits = [];
+  const generated14 = datosSinteticosV19CrearCasos_(casos, 'LOT-14-MOCK', 'admin@example.test', {
+    audit: (_actor, lote, accion, _old, value) => generationAudits.push({ lote, accion, value }),
+    create: caso => ({ ok: true, persona_id: 'P-' + caso.caso_id, movimiento_id: 'M-' + caso.caso_id }),
+    diversify: () => [],
+    capture: (lote, caso, created) => ({ lote_id: lote, caso_id: caso.caso_id, persona_id: created.persona_id,
+      movimiento_id: created.movimiento_id, tarea_ids: [] })
+  });
+  assert(generated14.length === 14 && generationAudits.filter(row => row.accion === 'INTENCION_CASO').length === 14 &&
+    generationAudits.filter(row => row.accion === 'CASO_CREADO').length === 14 &&
+    generated14.some(row => row.caso_id === 'SV-SS-ALTA') && generated14.some(row => row.caso_id === 'SV-SS-BAJA'),
+    'el bucle de generación completa 14 altas/bajas con intención y membresía simuladas para las siete operaciones');
   const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
   assert(casos.some(c => c.fecha < c.fecha_base_local) && casos.some(c => c.fecha === c.fecha_base_local) && casos.some(c => c.fecha > c.fecha_base_local), 'distribuye fechas pasadas, actuales y futuras respecto de la zona horaria de cada operación');
   const plannedPastMovement = { tipo: 'OFFBOARDING', perfil_proceso_id: 'PP-SINTETICO',
