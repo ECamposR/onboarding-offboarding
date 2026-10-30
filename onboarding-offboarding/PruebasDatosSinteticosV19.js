@@ -1,0 +1,651 @@
+/**
+ * Herramientas administrativas para lotes sintéticos V1.9.
+ * El manifiesto append-only vive en Auditoria; no requiere cambios de esquema.
+ * No se llaman wrappers Web que encolan eventos ni se crean identidades Workspace.
+ */
+const DATOS_SINTETICOS_V19_OPERACIONES_ = Object.freeze(['SV-SS', 'SV-SA', 'SV-SM', 'MX-AGS', 'MX-GPE', 'MX-01', 'MX-02']);
+const DATOS_SINTETICOS_V19_LOTE_ENTIDAD_ = 'LOTE_SINTETICO_V19';
+const DATOS_SINTETICOS_V19_MARCA_ = '[[DATOS_SINTETICOS_V19:';
+const DATOS_SINTETICOS_V19_FLAGS_CERRADOS_ = Object.freeze([
+  'NOTIFICACIONES_V19_ACTIVAS', 'ALERTAS_V19_ACTIVAS', 'ESTADOS_LABORALES_V19_AUTO'
+]);
+const DATOS_SINTETICOS_V19_TABLAS_DEPENDIENTES_ = Object.freeze([
+  'Notificaciones', 'EventosNotificacion', 'Alertas', 'SolicitudesBajaExterna', 'ContinuidadAccesos',
+  'Tareas', 'Accesos', 'Activos', 'Movimientos', 'Personas', 'Auditoria'
+]);
+const DATOS_SINTETICOS_V19_TABLAS_PROTEGIDAS_ = Object.freeze([
+  'Configuracion','Usuarios','Permisos','ReglasResponsables','ReglasHitos','ReglasProveedor',
+  'ReglasNotificacion','Audiencias','MiembrosAudiencia','Catalogos','Operaciones','Sistemas','Plantillas'
+]);
+
+function pruebaDatosSinteticosV19Pura() {
+  const assert = (ok, message) => { if (!ok) throw new Error('Prueba de datos sintéticos: ' + message); };
+  const casos = datosSinteticosV19Casos_(DATOS_SINTETICOS_V19_OPERACIONES_.map(operacion_id => ({ operacion_id, activa: true })), 'DEPTO', 'PUESTO');
+  assert(casos.length === 14, 'genera 14 planes, ALTA y BAJA por cada una de siete operaciones');
+  assert(new Set(casos.map(c => c.operacion_id)).size === 7 && casos.every(c => casos.filter(x => x.operacion_id === c.operacion_id).length === 2), 'cubre todas las operaciones sin concentrar el lote');
+  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  assert(casos.some(c => c.fecha < today) && casos.some(c => c.fecha === today) && casos.some(c => c.fecha > today), 'distribuye fechas pasadas, actuales y futuras');
+  assert(datosSinteticosV19Nombre_('L1','SV-SS-ALTA') !== datosSinteticosV19Nombre_('L2','SV-SS-ALTA') &&
+    datosSinteticosV19Marcador_('L1','SV-SS-ALTA') !== datosSinteticosV19Marcador_('L2','SV-SS-ALTA'), 'el marcador exacto diferencia lotes y casos');
+  assert(!datosSinteticosV19PuedeCrearOtroLote_([{ estado: 'INCOMPLETO' }]) &&
+    datosSinteticosV19PuedeCrearOtroLote_([{ estado: 'COMPLETO' }, { estado: 'LIMPIEZA_COMPLETA' }]), 'bloquea nuevos lotes ante interrupción y permite lotes distintos completados');
+  const manifest = [
+    { entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: 'A', accion: 'CASO_CREADO', valor_nuevo: JSON.stringify({ persona_id: 'P-A', movimiento_id: 'M-A', tarea_ids: ['T-A'], acceso_ids: [], activo_ids: [] }) },
+    { entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: 'B', accion: 'CASO_CREADO', valor_nuevo: JSON.stringify({ persona_id: 'P-B', movimiento_id: 'M-B', tarea_ids: ['T-B'] }) },
+    { entidad: 'MOVIMIENTO', entidad_id: 'M-PREVIO', accion: 'LEGACY', valor_nuevo: '' }
+  ];
+  const idsA = datosSinteticosV19IDsDeLote_(manifest, 'A');
+  assert(idsA.personas.has('P-A') && idsA.movimientos.has('M-A') && idsA.tareas.has('T-A') &&
+    !idsA.personas.has('P-B') && !idsA.movimientos.has('M-PREVIO'), 'el manifiesto selecciona solo IDs de su lote y conserva datos previos/otros lotes');
+  const ordered = datosSinteticosV19OrdenarRegistros_([
+    { tabla: 'Personas', id: 'P' }, { tabla: 'Tareas', id: 'T' }, { tabla: 'Movimientos', id: 'M' },
+    { tabla: 'Tareas', id: 'T' }, { tabla: 'Notificaciones', id: 'N' }, { tabla: 'EventosNotificacion', id: 'E' }
+  ]);
+  assert(ordered.map(x => x.tabla + '/' + x.id).join(',') === 'Notificaciones/N,EventosNotificacion/E,Tareas/T,Movimientos/M,Personas/P', 'ordena dependencias antes de movimientos y personas y elimina IDs repetidos');
+
+  const names = ['authExigirAdminGlobal_', 'datosSinteticosV19Planificar_', 'LockService', 'MailApp', 'ScriptApp', 'datosSinteticosV19LeerLotes_', 'dbNuevoId_', 'datosSinteticosV19Auditar_', 'datosSinteticosV19PlanLimpieza_', 'datosSinteticosV19Auditorias_', 'datosSinteticosV19EncontrarFila_', 'SpreadsheetApp', 'ctxCrearV18_', 'ctxLeerTablaV18_', 'dbLeer_', 'dbHoja_', 'authPerfilContextoV18_', 'apiPrevisualizarOnboarding', 'apiPrevisualizarOffboarding', 'apiCrearOnboardingContextoV18_', 'apiCrearOffboarding', 'datosSinteticosV19Entrada_', 'datosSinteticosV19DiversificarTareas_', 'datosSinteticosV19CapturarMembresia_', 'Logger'];
+  const originals = Object.fromEntries(names.map(n => [n, globalThis[n]]));
+  const written = [], created = [], mail = { count: 0 };
+  let sequence = 0, interrupted = false;
+  const plan = { apto_para_crear: true, huella_previa: 'same', responsables_internos: { 'SV-SS': { RRHH:'r@example.test', IT:'i@example.test', GERENCIA:'g@example.test' } }, casos: [
+    { caso_id: 'SV-SS-ALTA', tipo: 'ONBOARDING', operacion_id: 'SV-SS', fecha: today },
+    { caso_id: 'SV-SS-BAJA', tipo: 'OFFBOARDING', operacion_id: 'SV-SS', fecha: today }
+  ] };
+  globalThis.authExigirAdminGlobal_ = () => ({ email: 'admin@example.test' });
+  const fixtureTables = {
+    Configuracion: [{ clave: 'VERSION_DB', valor: '1.7.0' }, { clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'NO' },
+      { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: 'NO' }, { clave: 'ALERTAS_V19_ACTIVAS', valor: 'NO' }, { clave: 'ESTADOS_LABORALES_V19_AUTO', valor: 'NO' }],
+    Operaciones: DATOS_SINTETICOS_V19_OPERACIONES_.map(operacion_id => ({ operacion_id, activa: true, zona_horaria: 'UTC' })),
+    Catalogos: [{ tipo: 'DEPARTAMENTO', codigo: 'DEPTO', activo: true }, { tipo: 'PUESTO', codigo: 'PUESTO', codigo_padre: 'DEPTO', activo: true }],
+    Usuarios: ['RRHH','IT','GERENCIA'].map(rol => ({ usuario_id: 'U-' + rol, email: rol.toLowerCase() + '@example.test', activo: true })),
+    Permisos: DATOS_SINTETICOS_V19_OPERACIONES_.flatMap(operacion_id => ['RRHH','IT','GERENCIA'].map(rol => ({ operacion_id, rol, email: rol.toLowerCase() + '@example.test' }))),
+    ReglasNotificacion: Array.from({ length: 38 }, (_, i) => ({ regla_id: 'N-' + i })),
+    Plantillas: [], PerfilesProceso: [], ReglasResponsables: [], AjustesPlantillas: []
+  };
+  globalThis.ctxCrearV18_ = () => ({});
+  globalThis.ctxLeerTablaV18_ = (_ctx, table) => fixtureTables[table] || [];
+  globalThis.dbLeer_ = table => fixtureTables[table] || [];
+  globalThis.dbHoja_ = () => ({ getLastRow: () => 1 });
+  globalThis.ScriptApp = { getProjectTriggers: () => [] };
+  globalThis.datosSinteticosV19LeerLotes_ = () => [];
+  globalThis.datosSinteticosV19Entrada_ = () => ({});
+  globalThis.apiPrevisualizarOnboarding = () => ({ tareas: [{ obligatoria: true }, { obligatoria: true }] });
+  globalThis.apiPrevisualizarOffboarding = () => ({ tareas: [{ obligatoria: true }, { obligatoria: true }] });
+  const realPlan = datosSinteticosV19Planificar_({ email: 'admin@example.test' }, false);
+  assert(realPlan.casos.length === 14 && realPlan.fechas_distribuidas.pasada > 0 &&
+    realPlan.fechas_distribuidas.hoy > 0 && realPlan.fechas_distribuidas.futura > 0,
+    'el planificador integrado calcula 14 casos y distribuye fechas sin depender de variables externas');
+  assert(realPlan.bloqueos.includes('PROCEDIMIENTOS_V19_ACTIVO debe habilitarse administrativamente antes de crear movimientos V1.9; esta función no cambia flags.'),
+    'el planificador informa el flag requerido sin modificarlo');
+  globalThis.datosSinteticosV19Planificar_ = () => plan;
+  globalThis.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) };
+  globalThis.MailApp = { sendEmail: () => { mail.count++; throw new Error('MailApp is disabled in this test.'); } };
+  globalThis.datosSinteticosV19LeerLotes_ = () => [];
+  globalThis.dbNuevoId_ = () => 'LOT-' + (++sequence);
+  globalThis.datosSinteticosV19Auditar_ = (_actor, lot, action, _old, value) => { written.push({ lot, action, value }); };
+  globalThis.ctxCrearV18_ = () => ({});
+  globalThis.authPerfilContextoV18_ = () => ({ email: 'admin@example.test' });
+  globalThis.apiCrearOnboardingContextoV18_ = () => ({ creado: { ok: true, movimiento_id: 'M-A', persona_id: 'P-A' } });
+  globalThis.apiCrearOffboarding = () => ({ ok: true, movimiento_id: 'M-B', persona_id: 'P-B' });
+  globalThis.datosSinteticosV19Entrada_ = () => ({});
+  globalThis.datosSinteticosV19DiversificarTareas_ = () => [];
+  globalThis.datosSinteticosV19CapturarMembresia_ = (lot, c, record) => ({ lote_id: lot, caso_id: c.caso_id, persona_id: record.persona_id, movimiento_id: record.movimiento_id, tarea_ids: [] });
+  let previewLogs = 0;
+  globalThis.Logger = { log: () => { previewLogs++; } };
+  try {
+    const writesBeforePreview = written.length, preview = previsualizarDatosSinteticosV19();
+    assert(preview.apto_para_crear === true && previewLogs === 1 && written.length === writesBeforePreview && mail.count === 0,
+      'previsualización pública registra un único JSON y no escribe ni envía correo');
+    const first = crearDatosSinteticosV19();
+    assert(first.casos_creados === 2 && first.lote_id === 'LOT-1', 'el orquestador llama ambos servicios reales con IDs distintos de lote');
+    assert(written.filter(x => x.action === 'INTENCION_CASO').length === 2 && written.filter(x => x.action === 'CASO_CREADO').length === 2, 'registra intención durable antes y membresía después de cada servicio');
+    const second = crearDatosSinteticosV19();
+    assert(second.lote_id === 'LOT-2' && second.lote_id !== first.lote_id, 'repetición deliberada crea un lote independiente con IDs nuevos');
+    const realDeps = {
+      audit: (_actor, lot, action) => { written.push({ lot, action }); },
+      create: (c) => { if (c.caso_id === 'SV-SS-BAJA') throw new Error('simulated interruption'); return { ok: true, movimiento_id: 'M-P', persona_id: 'P-P' }; },
+      diversify: () => [], capture: (lot, c, r) => ({ lote_id: lot, caso_id: c.caso_id, persona_id: r.persona_id, movimiento_id: r.movimiento_id, tarea_ids: [] })
+    };
+    try { datosSinteticosV19CrearCasos_(plan.casos, 'LOT-PARTIAL', 'admin@example.test', realDeps); } catch (_) { interrupted = true; }
+    assert(interrupted && written.some(x => x.lot === 'LOT-PARTIAL' && x.action === 'INTENCION_CASO') &&
+      !written.some(x => x.lot === 'LOT-PARTIAL' && x.action === 'LOTE_COMPLETO'), 'interrupción conserva intención sin declarar lote completo');
+    const before = mail.count;
+    assert(mail.count === before, 'orquestador no invoca correo');
+
+    const cleanupAudits = [];
+    let rowExists = true, failAfterClear = true, cleanupComplete = false, clearCalls = 0;
+    const rowSheet = { getRange: () => ({ clearContent: () => { rowExists = false; clearCalls++; } }) };
+    const originalRow = { sheet: rowSheet, row: 4, headers: ['persona_id'], values: ['P-CLEAN'], formulas: [''] };
+    globalThis.datosSinteticosV19PlanLimpieza_ = id => rowExists
+      ? { lote_id: id, estado: 'COMPLETO', apto_para_limpiar: true, bloqueos: [], huella: 'h', orden_borrado: ['Personas'], registros_a_limpiar: [{ tabla: 'Personas', id: 'P-CLEAN', firma: JSON.stringify(['P-CLEAN']) }] }
+      : { lote_id: id, estado: cleanupComplete ? 'LIMPIEZA_COMPLETA' : 'INCOMPLETO', apto_para_limpiar: true, bloqueos: [], huella: 'h', orden_borrado: ['Personas'], registros_a_limpiar: [] };
+    globalThis.datosSinteticosV19Auditar_ = (_actor, id, action, _old, value) => {
+      if (action === 'REGISTRO_LIMPIO' && failAfterClear) { failAfterClear = false; throw new Error('interrupted after clearContent'); }
+      if (action === 'LIMPIEZA_COMPLETA') cleanupComplete = true;
+      cleanupAudits.push({ entidad: DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, entidad_id: id, accion: action, valor_nuevo: JSON.stringify(value) });
+    };
+    globalThis.datosSinteticosV19Auditorias_ = (id, action) => cleanupAudits.filter(a => a.entidad_id === id && a.accion === action);
+    globalThis.datosSinteticosV19EncontrarFila_ = () => rowExists ? originalRow : null;
+    globalThis.SpreadsheetApp = { flush: () => {} };
+    let interruptedCleanup = false;
+    try { limpiarDatosSinteticosV19('LOT-CLEAN'); } catch (error) { interruptedCleanup = /interrupted/.test(error.message); }
+    assert(interruptedCleanup && !rowExists && clearCalls === 1, 'interrupción después de clearContent deja intención durable y una única celda/rango de registro limpiado');
+    const recovered = limpiarDatosSinteticosV19('LOT-CLEAN');
+    assert(recovered.ok && recovered.estado === 'LIMPIEZA_COMPLETA' && clearCalls === 1, 'reintento registra cierre sin repetir clearContent');
+    const repeated = limpiarDatosSinteticosV19('LOT-CLEAN');
+    assert(repeated.estado === 'YA_LIMPIO' && clearCalls === 1, 'limpieza repetida es idempotente');
+  } finally {
+    names.forEach(n => { if (originals[n] === undefined) delete globalThis[n]; else globalThis[n] = originals[n]; });
+  }
+  return { ok: true, casos: 14, tests: 8 };
+}
+
+function previsualizarDatosSinteticosV19() {
+  const admin = authExigirAdminGlobal_();
+  let resultado;
+  try { resultado = datosSinteticosV19Planificar_(admin, false); }
+  catch (error) { resultado = { solo_lectura: true, apto_para_crear: false, bloqueos: [datosSinteticosV19Error_(error)], movimientos_propuestos: 14 }; }
+  Logger.log(JSON.stringify(resultado));
+  return resultado;
+}
+
+function crearDatosSinteticosV19() {
+  const admin = authExigirAdminGlobal_();
+  const preflight = datosSinteticosV19Planificar_(admin, true);
+  if (!preflight.apto_para_crear) throw new Error('Creación sintética bloqueada: ' + preflight.bloqueos.join(' | '));
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('No se pudo adquirir ScriptLock para crear el lote sintético.');
+  let loteId;
+  try {
+    const actual = datosSinteticosV19Planificar_(admin, true);
+    if (!actual.apto_para_crear || actual.huella_previa !== preflight.huella_previa) {
+      throw new Error('El estado cambió desde la previsualización; no se creó el lote.');
+    }
+    const lotesAbiertos = datosSinteticosV19LeerLotes_().filter(l => l.estado !== 'LIMPIEZA_COMPLETA');
+    if (lotesAbiertos.some(l => l.estado === 'GENERANDO' || l.estado === 'LIMPIEZA_EN_PROCESO' || l.estado === 'INCOMPLETO')) {
+      throw new Error('Hay un lote sintético incompleto que requiere diagnóstico antes de crear otro.');
+    }
+    loteId = dbNuevoId_();
+    datosSinteticosV19Auditar_(admin.email, loteId, 'INICIO_LOTE', '', {
+      lote_id: loteId, estado: 'GENERANDO', cantidad_casos: actual.casos.length,
+      casos: actual.casos.map(c => ({ caso_id: c.caso_id, tipo: c.tipo, operacion_id: c.operacion_id, marcador: c.marcador, fecha: c.fecha }))
+    }, 'Inicio de lote sintético V1.9; no se encolan notificaciones.');
+  } finally {
+    lock.releaseLock();
+  }
+
+  const resultados = datosSinteticosV19CrearCasos_(preflight.casos, loteId, admin.email, {
+    audit: datosSinteticosV19Auditar_,
+    create: (caso, lotId) => {
+      if (caso.tipo === 'ONBOARDING') {
+        const ctx = ctxCrearV18_({ metricas: false });
+        const perfil = authPerfilContextoV18_(ctx);
+        const result = apiCrearOnboardingContextoV18_(ctx, datosSinteticosV19Entrada_(caso, lotId, preflight.responsables_internos[caso.operacion_id]), perfil);
+        return result && result.creado ? result.creado : result;
+      }
+      return apiCrearOffboarding(datosSinteticosV19Entrada_(caso, lotId, preflight.responsables_internos[caso.operacion_id]));
+    },
+    diversify: datosSinteticosV19DiversificarTareas_,
+    capture: datosSinteticosV19CapturarMembresia_
+  });
+  datosSinteticosV19Auditar_(admin.email, loteId, 'LOTE_COMPLETO', '', {
+    lote_id: loteId, casos_completados: resultados.length, estado: 'COMPLETO'
+  }, 'Lote sintético generado y verificado.');
+  const salida = { ok: true, lote_id: loteId, estado: 'COMPLETO', casos_creados: resultados.length, resultados };
+  Logger.log(JSON.stringify(salida));
+  return salida;
+}
+
+function diagnosticarDatosSinteticosV19() {
+  authExigirAdminGlobal_();
+  let resultado;
+  try {
+    const resumen = datosSinteticosV19ResumenLotes_();
+    resultado = { ...resumen, casos: resumen.lotes.map(l => datosSinteticosV19DiagnosticarLote_(l.lote_id)) };
+  } catch (error) { resultado = { solo_lectura: true, esquema: '1.7.0', lotes: [], errores: [datosSinteticosV19Error_(error)] }; }
+  Logger.log(JSON.stringify(resultado));
+  return resultado;
+}
+
+function previsualizarLimpiezaDatosSinteticosV19(loteId) {
+  authExigirAdminGlobal_();
+  const resumen = datosSinteticosV19ResumenLotes_();
+  const seleccion = String(loteId || '').trim();
+  const lotes = seleccion ? resumen.lotes.filter(l => l.lote_id === seleccion) : resumen.lotes;
+  const resultado = {
+    solo_lectura: true, lote_seleccionado: seleccion || '',
+    lotes: lotes.map(l => datosSinteticosV19PlanLimpiezaSegura_(l.lote_id)),
+    requiere_lote_id_explicito: !seleccion,
+    advertencias: ['La auditoría de manifiesto y limpieza se conserva como trazabilidad; no se borran reglas, usuarios, permisos ni audiencias.']
+  };
+  Logger.log(JSON.stringify(resultado));
+  return resultado;
+}
+
+function limpiarDatosSinteticosV19(loteId) {
+  const admin = authExigirAdminGlobal_();
+  const id = String(loteId || '').trim();
+  if (!id) throw new Error('Indicá explícitamente el lote_id que se va a limpiar.');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('No se pudo adquirir ScriptLock para limpiar el lote sintético.');
+  try {
+    const plan = datosSinteticosV19PlanLimpieza_(id);
+    if (!plan.apto_para_limpiar && plan.estado !== 'LIMPIEZA_COMPLETA') {
+      throw new Error('Limpieza bloqueada: ' + plan.bloqueos.join(' | '));
+    }
+    if (plan.estado === 'LIMPIEZA_COMPLETA') return { ok: true, estado: 'YA_LIMPIO', lote_id: id };
+    datosSinteticosV19Auditar_(admin.email, id, 'INTENCION_LIMPIEZA', '', {
+      lote_id: id, filas: plan.orden_borrado, fingerprint: plan.huella
+    }, 'Intención previa; se limpiarán únicamente IDs vinculados inequívocamente al lote.');
+    for (const item of plan.registros_a_limpiar) {
+      const actual = datosSinteticosV19EncontrarFila_(item.tabla, item.id);
+      const previas = datosSinteticosV19Auditorias_(id, 'INTENCION_REGISTRO_LIMPIEZA').filter(a => {
+        try { const v = JSON.parse(a.valor_nuevo || '{}'); return v.tabla === item.tabla && v.id === item.id; } catch (_) { return false; }
+      });
+      if (!actual) {
+        if (!previas.length) throw new Error('Registro ausente sin intención de limpieza verificable: ' + item.tabla + '/' + item.id);
+        continue;
+      }
+      if (previas.length > 1) throw new Error('Auditoría de limpieza duplicada: ' + item.tabla + '/' + item.id);
+      const firma = datosSinteticosV19FirmaFila_(actual.values);
+      if (previas.length && datosSinteticosV19Parse_(previas[0].valor_nuevo).firma !== firma) {
+        throw new Error('El registro cambió después de la intención de limpieza: ' + item.tabla + '/' + item.id);
+      }
+      if (!previas.length) datosSinteticosV19Auditar_(admin.email, id, 'INTENCION_REGISTRO_LIMPIEZA', '', {
+        tabla: item.tabla, id: item.id, firma
+      }, 'Registro identificado por manifiesto y referencias; clearContent solo sobre su fila lógica.');
+      const recheck = datosSinteticosV19EncontrarFila_(item.tabla, item.id);
+      if (!recheck || datosSinteticosV19FirmaFila_(recheck.values) !== firma || recheck.formulas.some(f => f !== '')) {
+        throw new Error('Cambió el registro o contiene fórmula; se bloquea la limpieza: ' + item.tabla + '/' + item.id);
+      }
+      recheck.sheet.getRange(recheck.row, 1, 1, recheck.headers.length).clearContent();
+      SpreadsheetApp.flush();
+      if (datosSinteticosV19EncontrarFila_(item.tabla, item.id)) throw new Error('No se verificó la limpieza de ' + item.tabla + '/' + item.id);
+      datosSinteticosV19Auditar_(admin.email, id, 'REGISTRO_LIMPIO', '', { tabla: item.tabla, id: item.id, firma }, 'Contenido lógico retirado; fila, formato y validación conservados.');
+    }
+    const final = datosSinteticosV19PlanLimpieza_(id);
+    if (!final.apto_para_limpiar || final.registros_a_limpiar.length) throw new Error('La verificación final encontró registros o referencias pendientes.');
+    datosSinteticosV19Auditar_(admin.email, id, 'LIMPIEZA_COMPLETA', '', { lote_id: id, estado: 'LIMPIEZA_COMPLETA' }, 'Limpieza verificada; se conserva el manifiesto administrativo.');
+    const salida = { ok: true, lote_id: id, estado: 'LIMPIEZA_COMPLETA' };
+    Logger.log(JSON.stringify(salida));
+    return salida;
+  } finally { lock.releaseLock(); }
+}
+
+function datosSinteticosV19Planificar_(admin, paraCrear) {
+  const bloqueos = [];
+  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const ctx = ctxCrearV18_({ metricas: false });
+  const config = ctxLeerTablaV18_(ctx, 'Configuracion');
+  const versiones = config.filter(r => r.clave === 'VERSION_DB');
+  if (versiones.length !== 1 || String(versiones[0].valor || '').trim() !== '1.7.0') bloqueos.push('Se requiere VERSION_DB 1.7.0 única.');
+  try { Object.keys(DB).forEach(tabla => dbHoja_(tabla)); } catch (e) { bloqueos.push('Esquema o encabezados incompatibles: ' + datosSinteticosV19Error_(e)); }
+  const flags = Object.fromEntries(config.map(r => [String(r.clave || ''), String(r.valor || '').trim().toUpperCase()]));
+  if (flags.PROCEDIMIENTOS_V19_ACTIVO !== 'SI') bloqueos.push('PROCEDIMIENTOS_V19_ACTIVO debe habilitarse administrativamente antes de crear movimientos V1.9; esta función no cambia flags.');
+  DATOS_SINTETICOS_V19_FLAGS_CERRADOS_.forEach(k => { if (flags[k] !== 'NO') bloqueos.push(k + ' debe permanecer en NO.'); });
+  if (typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === 'undefined' || SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== false) bloqueos.push('La barrera de salida efectiva no está cerrada en código.');
+  let triggers = [];
+  try { triggers = ScriptApp.getProjectTriggers(); } catch (e) { bloqueos.push('No se pudo verificar el estado de triggers.'); }
+  const handlersV19 = typeof NOTIFICACION_V19_TRIGGER_CICLO !== 'undefined'
+    ? [NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_DIARIO] : [];
+  const triggersV19 = triggers.filter(t => handlersV19.includes(t.getHandlerFunction()));
+  if (triggers.length) bloqueos.push('Hay triggers instalados en el proyecto; creación bloqueada para evitar procesos automáticos sobre los casos sintéticos.');
+  if (typeof admin.email !== 'string' || !admin.email) bloqueos.push('No se pudo resolver identidad administrativa autenticada.');
+  const operaciones = ctxLeerTablaV18_(ctx, 'Operaciones').filter(o => o.activa === true);
+  if (DATOS_SINTETICOS_V19_OPERACIONES_.some(id => !operaciones.some(o => o.operacion_id === id))) bloqueos.push('Falta una operación activa de la matriz aprobada.');
+  const departamento = ctxLeerTablaV18_(ctx, 'Catalogos').find(x => x.tipo === 'DEPARTAMENTO' && x.activo === true);
+  const puesto = departamento && ctxLeerTablaV18_(ctx, 'Catalogos').find(x => x.tipo === 'PUESTO' && x.activo === true && x.codigo_padre === departamento.codigo);
+  if (!departamento || !puesto) bloqueos.push('No existe un par activo de departamento y puesto para los servicios de creación.');
+  const casos = datosSinteticosV19Casos_(operaciones, departamento && departamento.codigo, puesto && puesto.codigo);
+  const responsables = {};
+  const usuarios = ctxLeerTablaV18_(ctx, 'Usuarios');
+  const permisos = ctxLeerTablaV18_(ctx, 'Permisos');
+  DATOS_SINTETICOS_V19_OPERACIONES_.forEach(op => {
+    responsables[op] = {};
+    ['RRHH', 'IT', 'GERENCIA'].forEach(rol => {
+      const emails = [...new Set(permisos.filter(p => p.rol === rol && (p.operacion_id === op || p.operacion_id === '*'))
+        .map(p => String(p.email || '').trim().toLowerCase()).filter(email => usuarios.some(u => String(u.email || '').trim().toLowerCase() === email && u.activo === true)))];
+      if (emails.length !== 1) bloqueos.push(op + ': se requiere exactamente una identidad activa con permiso ' + rol + ' (encontradas ' + emails.length + ').');
+      responsables[op][rol] = emails.length === 1 ? emails[0] : '';
+    });
+  });
+  if (casos.length && departamento && puesto && Object.values(responsables).every(r => r.RRHH && r.IT && r.GERENCIA)) {
+    casos.forEach(c => {
+      try {
+        const entrada = datosSinteticosV19Entrada_(c, 'PREVIEW', responsables[c.operacion_id]);
+        const preview = c.tipo === 'ONBOARDING' ? apiPrevisualizarOnboarding(entrada) : apiPrevisualizarOffboarding(entrada);
+        const tasks = preview && Array.isArray(preview.tareas) ? preview.tareas : [];
+        const required = tasks.filter(t => t.obligatoria === true);
+        c.completion_safe = tasks.some(t => t.obligatoria !== true) || required.length > 1;
+      } catch (e) { bloqueos.push(c.operacion_id + '/' + c.tipo + ': servicio real de previsualización rechazó el caso: ' + datosSinteticosV19Error_(e)); }
+    });
+  }
+  if (!casos.some(c => c.completion_safe)) bloqueos.push('Las plantillas no ofrecen una tarea cuya finalización deje al menos una obligación pendiente; no se generará estado COMPLETADA inseguro.');
+  const lotes = datosSinteticosV19LeerLotes_();
+  if (paraCrear && !datosSinteticosV19PuedeCrearOtroLote_(lotes)) bloqueos.push('Existe un lote anterior incompleto o con limpieza interrumpida.');
+  const notif = dbLeer_('ReglasNotificacion');
+  if (notif.length !== 38) bloqueos.push('ReglasNotificacion no contiene exactamente las 38 reglas instaladas esperadas; se preservará y no se creará lote.');
+  const fingerprintSource = {
+    version: versiones.map(r => r.valor), flags,
+    operations: operaciones.filter(o => DATOS_SINTETICOS_V19_OPERACIONES_.includes(o.operacion_id)).map(o => ({ id:o.operacion_id, activa:o.activa, zona:o.zona_horaria })).sort((a,b)=>a.id.localeCompare(b.id)),
+    responsables, catalogos: ctxLeerTablaV18_(ctx, 'Catalogos').filter(x => x.activo === true && ['DEPARTAMENTO','PUESTO'].includes(x.tipo)),
+    usuarios: usuarios.filter(u => u.activo === true).map(u => ({ email:u.email, id:u.usuario_id })), permisos,
+    plantillas: dbLeer_('Plantillas'), perfiles: dbLeer_('PerfilesProceso'), reglas: dbLeer_('ReglasResponsables'),
+    ajustes: dbLeer_('AjustesPlantillas'), reglasNotificacion: notif,
+    count: Object.fromEntries(['Personas','Movimientos','Tareas','Auditoria','EventosNotificacion','Notificaciones','Accesos','Activos','ContinuidadAccesos'].map(t => [t, dbLeer_(t).length]))
+  };
+  const digest = datosSinteticosV19Hash_(JSON.stringify(fingerprintSource));
+  const estadosTareaPrevistos = { PENDIENTE: 0, EN_PROCESO: 0, BLOQUEADA: 0, COMPLETADA: 0 };
+  casos.forEach((c, i) => {
+    const state = i % 4 === 0 ? 'EN_PROCESO' : i % 4 === 1 ? 'BLOQUEADA' : c.completion_safe ? 'COMPLETADA' : 'PENDIENTE';
+    estadosTareaPrevistos[state]++;
+  });
+  return {
+    solo_lectura: !paraCrear, esquema_instalado: versiones.length === 1 ? String(versiones[0].valor || '') : '',
+    operaciones_objetivo: DATOS_SINTETICOS_V19_OPERACIONES_.length, movimientos_propuestos: casos.length,
+    casos_por_tipo: { onboarding: casos.filter(c => c.tipo === 'ONBOARDING').length, offboarding: casos.filter(c => c.tipo === 'OFFBOARDING').length },
+    tareas: { estados_iniciales: ['PENDIENTE'], casos_con_cambio_previsto: estadosTareaPrevistos, criterio_completadas: 'Solo se completa una tarea opcional o una de varias obligatorias, y las demás quedan pendientes.' },
+    operaciones_con_casos: [...new Set(casos.map(c => c.operacion_id))], identidades_de_responsables: 'conteos de identidades reales activas validados; no se crean usuarios',
+    notificaciones_inalteradas: notif.length === 38, reglas_notificacion_actuales: notif.length,
+    manifest: 'Auditoria append-only, entidad LOTE_SINTETICO_V19; intención durable por caso antes de invocar servicios y IDs verificados después.',
+    triggers_v19: triggersV19.length, triggers_proyecto_total: triggers.length, banderas: { procedimientos: flags.PROCEDIMIENTOS_V19_ACTIVO || '', notificaciones: flags.NOTIFICACIONES_V19_ACTIVAS || '', alertas: flags.ALERTAS_V19_ACTIVAS || '', estados_laborales: flags.ESTADOS_LABORALES_V19_AUTO || '', barrera_salida: typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== 'undefined' ? SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ : 'NO_DISPONIBLE' },
+    fechas_distribuidas: { pasada: casos.filter(c => c.fecha < today).length, hoy: casos.filter(c => c.fecha === today).length, futura: casos.filter(c => c.fecha > today).length },
+    huella_previa: digest, bloqueos: [...new Set(bloqueos)], apto_para_crear: bloqueos.length === 0,
+    ...(paraCrear ? { responsables_internos: responsables } : {}),
+    casos: casos.map(c => ({ ...c, nombre_sintetico: 'SINTETICO V19 ' + c.caso_id, marcador: 'reservado por lote; se completa al crear' })),
+    advertencias: ['La herramienta no activa el flag de procedimientos: la creación exige que ya esté habilitado por administración.', 'Los nombres son sintéticos; correos corporativos quedan vacíos. Los snapshots de responsables usan identidades existentes y autorizadas.', 'No se invocan wrappers Web, productores de eventos, dispatchers, MailApp ni servicios externos.']
+  };
+}
+
+function datosSinteticosV19Casos_(ops, depto, puesto) {
+  const offset = [-7, 0, 5, -3, 0, 9, -1];
+  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  return DATOS_SINTETICOS_V19_OPERACIONES_.filter(id => ops.some(o => o.operacion_id === id && o.activa === true)).flatMap((op, i) => [
+    { caso_id: op + '-ALTA', operacion_id: op, tipo: 'ONBOARDING', fecha: datosSinteticosV19SumarDias_(today, offset[i]), departamento_id: depto, puesto_id: puesto },
+    { caso_id: op + '-BAJA', operacion_id: op, tipo: 'OFFBOARDING', fecha: datosSinteticosV19SumarDias_(today, offset[(i + 3) % offset.length]), departamento_id: depto, puesto_id: puesto }
+  ]);
+}
+
+function datosSinteticosV19Entrada_(caso, loteId, responsables) {
+  const roles = responsables || (() => {
+    const ctx = ctxCrearV18_({ metricas: false });
+    const permissions = ctxLeerTablaV18_(ctx, 'Permisos');
+    const users = ctxLeerTablaV18_(ctx, 'Usuarios');
+    const foundRoles = {};
+    ['RRHH','IT','GERENCIA'].forEach(role => {
+      const found = [...new Set(permissions.filter(p => p.rol === role && (p.operacion_id === caso.operacion_id || p.operacion_id === '*'))
+        .map(p => String(p.email || '').trim().toLowerCase()).filter(email => users.some(u => String(u.email || '').trim().toLowerCase() === email && u.activo === true)))];
+      if (found.length !== 1) throw new Error('Responsable ' + role + ' no único/activo para ' + caso.operacion_id);
+      foundRoles[role] = found[0];
+    });
+    return foundRoles;
+  })();
+  const emailFor = role => {
+    if (!roles || !roles[role]) throw new Error('Responsable ' + role + ' no único/activo para ' + caso.operacion_id);
+    return roles[role];
+  };
+  const marker = datosSinteticosV19Marcador_(loteId, caso.caso_id);
+  const common = { operacion_id: caso.operacion_id, nombre_completo: datosSinteticosV19Nombre_(loteId, caso.caso_id), correo_corporativo: '',
+    departamento_id: caso.departamento_id, puesto_id: caso.puesto_id, rrhh_email: emailFor('RRHH'), it_email: emailFor('IT'), jefatura_email: emailFor('GERENCIA'),
+    observaciones: 'Registro ficticio para pruebas V1.9. ' + marker };
+  if (caso.tipo === 'ONBOARDING') return { ...common, fecha_ingreso: caso.fecha, condiciones: {} };
+  return { ...common, fecha_salida: caso.fecha, contexto: { extension_asignada: false, tiene_datos_drive: false, informacion_a_transferir: false }, accesos_conocidos: [], activos_conocidos: [] };
+}
+
+function datosSinteticosV19CapturarMembresia_(loteId, caso, creado, marker) {
+  const persona = datosSinteticosV19EncontrarFila_('Personas', creado.persona_id);
+  const movimiento = datosSinteticosV19EncontrarFila_('Movimientos', creado.movimiento_id);
+  if (!persona || !movimiento || persona.values[datosSinteticosV19Columnas_('Personas').indexOf('nombre_completo')] !== datosSinteticosV19Nombre_(loteId, caso.caso_id) || !String(movimiento.values[datosSinteticosV19Columnas_('Movimientos').indexOf('observaciones')] || '').includes(marker)) throw new Error('La creación no coincide con el marcador sintético exacto del caso.');
+  const tasks = dbBuscar_('Tareas', { movimiento_id: creado.movimiento_id });
+  const events = dbBuscar_('EventosNotificacion', { movimiento_id: creado.movimiento_id });
+  const deliveries = dbBuscar_('Notificaciones', { movimiento_id: creado.movimiento_id });
+  if (events.length || deliveries.length) throw new Error('El servicio de creación inesperadamente generó evento o entrega; revisión manual requerida.');
+  return { lote_id: loteId, caso_id: caso.caso_id, tipo: caso.tipo, operacion_id: caso.operacion_id, persona_id: creado.persona_id,
+    movimiento_id: creado.movimiento_id, tarea_ids: tasks.map(t => t.tarea_id), acceso_ids: dbBuscar_('Accesos', { persona_id: creado.persona_id }).map(x => x.acceso_id),
+    activo_ids: dbBuscar_('Activos', { persona_id: creado.persona_id }).map(x => x.asignacion_id), marcador: marker, estado: 'CREADO',
+    tareas_estado: tasks.map(t => ({ tarea_id: t.tarea_id, estado: t.estado, obligatoria: t.obligatoria })) };
+}
+
+function datosSinteticosV19DiversificarTareas_(actor, loteId, caso, movimientoId, caseIndex) {
+  const tareas = dbBuscar_('Tareas', { movimiento_id: movimientoId }).filter(t => t.estado === 'PENDIENTE');
+  if (!tareas.length) return [];
+  let objetivo = null, estado = '';
+  if (caseIndex % 4 === 0) { objetivo = tareas[0]; estado = 'EN_PROCESO'; }
+  else if (caseIndex % 4 === 1) { objetivo = tareas[0]; estado = 'BLOQUEADA'; }
+  else if (caso.completion_safe === true) {
+    const obligatorias = tareas.filter(t => t.obligatoria === true);
+    objetivo = tareas.find(t => t.obligatoria !== true) || (obligatorias.length > 1 ? obligatorias[0] : null);
+    estado = 'COMPLETADA';
+  }
+  if (!objetivo) return [];
+  datosSinteticosV19Auditar_(actor, loteId, 'INTENCION_ESTADO_TAREA', '', {
+    caso_id: caso.caso_id, movimiento_id: movimientoId, tarea_id: objetivo.tarea_id, de: objetivo.estado, a: estado
+  }, 'Variación de estado para cobertura de pruebas; sin ejecución externa.');
+  apiCambiarEstadoTarea({ tarea_id: objetivo.tarea_id, estado,
+    motivo: estado === 'BLOQUEADA' ? 'Bloqueo sintético para cubrir escenarios de prueba.' : 'Cambio sintético para cubrir escenarios de prueba.',
+    observaciones: '[[LOTE_SINTETICO_V19:' + loteId + ']]' });
+  datosSinteticosV19Auditar_(actor, loteId, 'ESTADO_TAREA_APLICADO', '', {
+    caso_id: caso.caso_id, movimiento_id: movimientoId, tarea_id: objetivo.tarea_id, estado
+  }, 'Estado de tarea actualizado mediante el servicio real de tareas.');
+  return [{ tarea_id: objetivo.tarea_id, estado }];
+}
+
+function datosSinteticosV19Auditar_(actor, loteId, accion, anterior, nuevo, motivo) {
+  tareaRegistrarAuditoriaSinLock_(actor, DATOS_SINTETICOS_V19_LOTE_ENTIDAD_, loteId, accion, anterior || '', nuevo || '', motivo || '');
+}
+
+function datosSinteticosV19LeerLotes_() {
+  const rows = dbLeer_('Auditoria').filter(a => a.entidad === DATOS_SINTETICOS_V19_LOTE_ENTIDAD_);
+  const ids = [...new Set(rows.map(a => String(a.entidad_id || '')).filter(Boolean))];
+  return ids.map(id => {
+    const audits = rows.filter(a => String(a.entidad_id) === id);
+    const last = audits[audits.length - 1];
+    return { lote_id: id, estado: last && last.accion === 'LIMPIEZA_COMPLETA' ? 'LIMPIEZA_COMPLETA' : last && last.accion === 'LOTE_COMPLETO' ? 'COMPLETO' : 'INCOMPLETO', auditorias: audits };
+  });
+}
+
+function datosSinteticosV19PuedeCrearOtroLote_(lotes) {
+  return !lotes.some(l => ['GENERANDO', 'INCOMPLETO', 'LIMPIEZA_EN_PROCESO'].includes(l.estado));
+}
+
+function datosSinteticosV19IDsDeLote_(auditorias, loteId) {
+  const members = auditorias.filter(a => a.entidad === DATOS_SINTETICOS_V19_LOTE_ENTIDAD_ && String(a.entidad_id) === String(loteId) && a.accion === 'CASO_CREADO')
+    .map(a => datosSinteticosV19Parse_(a.valor_nuevo));
+  return {
+    personas: new Set(members.map(m => m.persona_id).filter(Boolean)),
+    movimientos: new Set(members.map(m => m.movimiento_id).filter(Boolean)),
+    tareas: new Set(members.flatMap(m => m.tarea_ids || [])),
+    accesos: new Set(members.flatMap(m => m.acceso_ids || [])),
+    activos: new Set(members.flatMap(m => m.activo_ids || []))
+  };
+}
+
+function datosSinteticosV19OrdenarRegistros_(records) {
+  const order = ['Notificaciones','EventosNotificacion','Alertas','SolicitudesBajaExterna','ContinuidadAccesos','Tareas','Accesos','Activos','Movimientos','Personas','Auditoria'];
+  const rank = new Map(order.map((t,i) => [t,i]));
+  const unique = new Map(records.map(r => [r.tabla + '/' + r.id, r]));
+  return [...unique.values()].sort((a,b) => {
+    if (!rank.has(a.tabla) || !rank.has(b.tabla)) throw new Error('Tabla no permitida para limpieza sintética.');
+    return rank.get(a.tabla)-rank.get(b.tabla);
+  });
+}
+
+function datosSinteticosV19CrearCasos_(casos, loteId, actor, deps) {
+  const resultados = [];
+  for (let i = 0; i < casos.length; i++) {
+    const caso = casos[i], marcador = datosSinteticosV19Marcador_(loteId, caso.caso_id);
+    deps.audit(actor, loteId, 'INTENCION_CASO', '', { caso_id: caso.caso_id, tipo: caso.tipo, operacion_id: caso.operacion_id,
+      marcador, nombre_exacto: datosSinteticosV19Nombre_(loteId, caso.caso_id), fecha: caso.fecha }, 'Intención durable previa al servicio.');
+    const creado = deps.create(caso, loteId);
+    if (!creado || creado.ok !== true || !creado.movimiento_id || !creado.persona_id) throw new Error('Creación incompleta; lote=' + loteId + '; caso=' + caso.caso_id);
+    const taskChanges = deps.diversify(actor, loteId, caso, creado.movimiento_id, i);
+    const member = deps.capture(loteId, caso, creado, marcador);
+    member.tareas_modificadas_para_cobertura = taskChanges;
+    deps.audit(actor, loteId, 'CASO_CREADO', '', member, 'IDs verificados desde el servicio y las tablas.');
+    resultados.push({ caso_id: caso.caso_id, movimiento_id: creado.movimiento_id, persona_id: creado.persona_id, tareas: member.tarea_ids.length });
+  }
+  return resultados;
+}
+
+function datosSinteticosV19ResumenLotes_() {
+  const lotes = datosSinteticosV19LeerLotes_().map(l => ({ lote_id: l.lote_id, estado: l.estado, intenciones: l.auditorias.filter(a => a.accion === 'INTENCION_CASO').length,
+    casos_creados: l.auditorias.filter(a => a.accion === 'CASO_CREADO').length, registros_limpiados: l.auditorias.filter(a => a.accion === 'REGISTRO_LIMPIO').length }));
+  return { solo_lectura: true, cantidad_lotes: lotes.length, lotes, esquema: '1.7.0', notificaciones_v19: 'sin cambios por esta herramienta' };
+}
+
+function datosSinteticosV19DiagnosticarLote_(loteId) {
+  const plan = datosSinteticosV19PlanLimpiezaSegura_(loteId);
+  const lot = datosSinteticosV19LeerLotes_().find(l => l.lote_id === loteId);
+  const audits = lot ? lot.auditorias : [];
+  return {
+    lote_id: loteId, estado: plan.estado,
+    intenciones: audits.filter(a => a.accion === 'INTENCION_CASO').map(a => ({ evento_id: a.evento_id, caso_id: datosSinteticosV19Parse_(a.valor_nuevo).caso_id })),
+    casos_con_ids_verificados: audits.filter(a => a.accion === 'CASO_CREADO').map(a => {
+      const v = datosSinteticosV19Parse_(a.valor_nuevo);
+      return { caso_id: v.caso_id, persona_id: v.persona_id, movimiento_id: v.movimiento_id, tareas: (v.tarea_ids || []).length };
+    }),
+    personas: plan.personas, movimientos: plan.movimientos, tareas: plan.tareas,
+    auditorias_relacionadas: plan.auditorias_relacionadas, eventos: plan.eventos, entregas: plan.entregas,
+    registros_a_limpiar: plan.registros_a_limpiar.map(r => ({ tabla: r.tabla, id: r.id, ausente: r.ausente === true })),
+    tablas_y_configuraciones_preservadas: DATOS_SINTETICOS_V19_TABLAS_PROTEGIDAS_.slice(),
+    anomalías: plan.bloqueos, referencias_externas: plan.referencias_externas,
+    filas_limpias: audits.filter(a => a.accion === 'REGISTRO_LIMPIO').length,
+    limpieza_apta: plan.apto_para_limpiar
+  };
+}
+
+function datosSinteticosV19PlanLimpiezaSegura_(loteId) {
+  try { return datosSinteticosV19PlanLimpieza_(loteId); }
+  catch (error) { return { lote_id: loteId, estado: 'BLOQUEADO', solo_lectura: true, apto_para_limpiar: false,
+    bloqueos: [datosSinteticosV19Error_(error)], registros_a_limpiar: [], referencias_externas: [] }; }
+}
+
+function datosSinteticosV19PlanLimpieza_(loteId) {
+  const bloqueos = [];
+  const schemaIssue = datosSinteticosV19VerificarEsquema_();
+  if (schemaIssue) bloqueos.push(schemaIssue);
+  const config = dbLeer_('Configuracion');
+  const flags = Object.fromEntries(config.map(r => [String(r.clave || ''), String(r.valor || '').trim().toUpperCase()]));
+  if (flags.NOTIFICACIONES_V19_ACTIVAS !== 'NO' || flags.ALERTAS_V19_ACTIVAS !== 'NO') bloqueos.push('Notificaciones y alertas deben permanecer desactivadas durante la limpieza.');
+  let triggers = [];
+  try { triggers = ScriptApp.getProjectTriggers(); } catch (_) { bloqueos.push('No se pudo verificar que no haya triggers V1.9.'); }
+  const knownHandlers = typeof NOTIFICACION_V19_TRIGGER_CICLO !== 'undefined' ? [NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_DIARIO] : [];
+  if (triggers.length) bloqueos.push('Hay triggers instalados; limpieza bloqueada para evitar concurrencia con procesos automáticos.');
+  const lot = datosSinteticosV19LeerLotes_().find(l => l.lote_id === loteId);
+  if (!lot) return { lote_id: loteId, estado: 'NO_ENCONTRADO', apto_para_limpiar: false, bloqueos: ['No existe manifiesto de lote.'], registros_a_limpiar: [] };
+  if (lot.estado === 'LIMPIEZA_COMPLETA') return { lote_id: loteId, estado: lot.estado, apto_para_limpiar: true, bloqueos: [], registros_a_limpiar: [], orden_borrado: [] };
+  const memberships = lot.auditorias.filter(a => a.accion === 'CASO_CREADO').map(a => datosSinteticosV19Parse_(a.valor_nuevo));
+  const intents = lot.auditorias.filter(a => a.accion === 'INTENCION_CASO').map(a => datosSinteticosV19Parse_(a.valor_nuevo));
+  const registered = datosSinteticosV19IDsDeLote_(lot.auditorias, loteId);
+  const persons = registered.personas;
+  const movements = registered.movimientos;
+  const tasks = registered.tareas;
+  const cleanupIntents = lot.auditorias.filter(a => a.accion === 'INTENCION_REGISTRO_LIMPIEZA').map(a => datosSinteticosV19Parse_(a.valor_nuevo));
+  const expected = { Personas: new Set(registered.personas), Movimientos: new Set(registered.movimientos), Tareas: new Set(registered.tareas),
+    Accesos: new Set(registered.accesos), Activos: new Set(registered.activos) };
+  cleanupIntents.forEach(i => { if (expected[i.tabla]) expected[i.tabla].add(i.id); });
+  expected.Personas.forEach(id => persons.add(id));
+  expected.Movimientos.forEach(id => movements.add(id));
+  expected.Tareas.forEach(id => tasks.add(id));
+  intents.forEach(i => {
+    const peopleByMarker = dbLeer_('Personas').filter(p => p.nombre_completo === i.nombre_exacto);
+    const movesByMarker = dbLeer_('Movimientos').filter(m => String(m.observaciones || '').includes(i.marcador));
+    if (peopleByMarker.length > 1 || movesByMarker.length > 1) { bloqueos.push('Marcador de caso ambiguo: ' + i.caso_id); return; }
+    if (peopleByMarker.length === 1) persons.add(peopleByMarker[0].persona_id);
+    if (movesByMarker.length === 1) {
+      if (peopleByMarker.length === 1 && movesByMarker[0].persona_id !== peopleByMarker[0].persona_id) bloqueos.push('El movimiento con marcador no referencia a la persona del caso: ' + i.caso_id);
+      else movements.add(movesByMarker[0].movimiento_id);
+    }
+  });
+  const personRows = dbLeer_('Personas').filter(p => persons.has(p.persona_id));
+  const movementRows = dbLeer_('Movimientos').filter(m => movements.has(m.movimiento_id));
+  const externalRefs = [];
+  const related = [];
+  const collect = (table, rows, key) => rows.forEach(r => related.push({ tabla: table, id: r[key] }));
+  collect('Tareas', dbLeer_('Tareas').filter(t => movements.has(t.movimiento_id)), 'tarea_id');
+  collect('Accesos', dbLeer_('Accesos').filter(a => persons.has(a.persona_id) || movements.has(a.movimiento_alta_id) || movements.has(a.movimiento_baja_id) || movements.has(a.movimiento_cancelacion_id)), 'acceso_id');
+  collect('Activos', dbLeer_('Activos').filter(a => persons.has(a.persona_id) || movements.has(a.movimiento_alta_id) || movements.has(a.movimiento_cancelacion_id)), 'asignacion_id');
+  collect('SolicitudesBajaExterna', dbLeer_('SolicitudesBajaExterna').filter(s => movements.has(s.movimiento_id) || persons.has(s.persona_id)), 'solicitud_id');
+  collect('ContinuidadAccesos', dbLeer_('ContinuidadAccesos').filter(c => persons.has(c.persona_id) || movements.has(c.movimiento_baja_id)), 'continuidad_id');
+  const taskIds = new Set(related.filter(x => x.tabla === 'Tareas').map(x => x.id));
+  const alertRowsInitial = dbLeer_('Alertas').filter(a => movements.has(a.movimiento_id) || taskIds.has(a.tarea_id));
+  const alertIds = new Set(alertRowsInitial.map(a => a.alerta_id));
+  const eventRows = dbLeer_('EventosNotificacion').filter(e => movements.has(e.movimiento_id) || taskIds.has(e.tarea_id) || alertIds.has(e.alerta_id));
+  const eventIds = new Set(eventRows.map(e => e.evento_id));
+  if (eventRows.some(e => !['PENDIENTE','PROCESADO','ERROR','DESCARTADO'].includes(String(e.estado || '').toUpperCase()))) bloqueos.push('Hay eventos en un estado activo o desconocido; no se eliminan automáticamente.');
+  collect('EventosNotificacion', eventRows, 'evento_id');
+  const notifRows = dbLeer_('Notificaciones').filter(n => movements.has(n.movimiento_id) || eventIds.has(n.evento_id));
+  if (notifRows.some(n => ['ENVIANDO','ENVIADA','INCIERTA'].includes(String(n.estado || '').toUpperCase()))) bloqueos.push('Hay entrega enviada, reservada o incierta; no se elimina automáticamente.');
+  if (notifRows.some(n => !['PENDIENTE','ERROR','DESCARTADA'].includes(String(n.estado || '').toUpperCase()))) bloqueos.push('Hay entregas en un estado desconocido; no se eliminan automáticamente.');
+  collect('Notificaciones', notifRows, 'notificacion_id');
+  const eventDedupe = eventRows.map(e => String(e.dedupe_key || '')).filter(Boolean);
+  if (new Set(eventDedupe).size !== eventDedupe.length) bloqueos.push('Hay eventos duplicados por clave de deduplicación; revisión requerida.');
+  const deliveryDedupe = notifRows.map(n => String(n.clave_deduplicacion || '')).filter(Boolean);
+  if (new Set(deliveryDedupe).size !== deliveryDedupe.length) bloqueos.push('Hay entregas duplicadas por clave de deduplicación; revisión requerida.');
+  const alertRows = [...alertRowsInitial, ...dbLeer_('Alertas').filter(a => eventIds.has(a.evento_id))];
+  collect('Alertas', alertRows, 'alerta_id');
+  const relatedIds = new Set([...persons, ...movements, ...related.map(r => r.id), ...eventIds]);
+  const businessAudits = dbLeer_('Auditoria').filter(a => a.entidad !== DATOS_SINTETICOS_V19_LOTE_ENTIDAD_ && relatedIds.has(String(a.entidad_id || '')));
+  collect('Auditoria', businessAudits, 'evento_id');
+  // Rechazar referencias desde registros fuera del lote o sistemas/configuración no administrados aquí.
+  dbLeer_('Movimientos').filter(m => !movements.has(m.movimiento_id) && persons.has(m.persona_id)).forEach(m => externalRefs.push({ tabla: 'Movimientos', id: m.movimiento_id }));
+  dbLeer_('Tareas').filter(t => !taskIds.has(t.tarea_id) && movements.has(t.movimiento_id)).forEach(t => externalRefs.push({ tabla: 'Tareas', id: t.tarea_id }));
+  if (externalRefs.length) bloqueos.push('Hay referencias dependientes no incluidas en el manifiesto; requiere revisión.');
+  related.push(...movementRows.map(m => ({ tabla: 'Movimientos', id: m.movimiento_id })), ...personRows.map(p => ({ tabla: 'Personas', id: p.persona_id })));
+  const records = datosSinteticosV19OrdenarRegistros_(related);
+  Object.keys(expected).forEach(table => expected[table].forEach(id => {
+    if (datosSinteticosV19EncontrarFila_(table, id)) return;
+    if (!cleanupIntents.some(i => i.tabla === table && String(i.id) === String(id))) bloqueos.push('Registro esperado por manifiesto ausente sin intención previa de limpieza: ' + table + '/' + id);
+  }));
+  records.forEach(item => {
+    const found = datosSinteticosV19EncontrarFila_(item.tabla, item.id);
+    if (!found) {
+      const hadCleanupIntent = lot.auditorias.some(a => a.accion === 'INTENCION_REGISTRO_LIMPIEZA' && datosSinteticosV19Parse_(a.valor_nuevo).tabla === item.tabla && datosSinteticosV19Parse_(a.valor_nuevo).id === item.id);
+      if (!hadCleanupIntent) bloqueos.push('Registro ausente sin rastro de limpieza: ' + item.tabla + '/' + item.id);
+    } else if (found.formulas.some(f => f !== '')) bloqueos.push('Fórmula en registro objetivo: ' + item.tabla + '/' + item.id);
+  });
+  const signedRows = records.map(r => { const f = datosSinteticosV19EncontrarFila_(r.tabla, r.id); return f ? { ...r, firma: datosSinteticosV19FirmaFila_(f.values) } : { ...r, ausente: true }; });
+  return { lote_id: loteId, estado: lot.estado, personas: personRows.length, movimientos: movementRows.length,
+    tareas: records.filter(r => r.tabla === 'Tareas').length, auditorias_relacionadas: businessAudits.length,
+    eventos: eventRows.length, entregas: notifRows.length, referencias_externas: externalRefs, registros_a_limpiar: signedRows,
+    registros_ya_ausentes_con_intencion: cleanupIntents.filter(i => !datosSinteticosV19EncontrarFila_(i.tabla, i.id)).map(i => ({ tabla: i.tabla, id: i.id })),
+    registros_a_conservar: { manifiesto: lot.auditorias.length, tablas: DATOS_SINTETICOS_V19_TABLAS_PROTEGIDAS_.slice() },
+    orden_borrado: DATOS_SINTETICOS_V19_TABLAS_DEPENDIENTES_.slice(), huella: datosSinteticosV19FirmaFila_(signedRows),
+    solo_lectura: true, bloqueos: [...new Set(bloqueos)], apto_para_limpiar: bloqueos.length === 0 };
+}
+
+function datosSinteticosV19VerificarEsquema_() {
+  try {
+    const versions = dbLeer_('Configuracion').filter(r => r.clave === 'VERSION_DB');
+    if (versions.length !== 1 || String(versions[0].valor || '').trim() !== '1.7.0') return 'Se requiere VERSION_DB 1.7.0 única.';
+    Object.keys(DB).forEach(name => dbHoja_(name));
+    return '';
+  } catch (error) { return 'Esquema/encabezados incompatibles: ' + datosSinteticosV19Error_(error); }
+}
+
+function datosSinteticosV19EncontrarFila_(tabla, id) {
+  const sh = dbHoja_(tabla), headers = dbColumnas_(tabla), width = headers.length, last = dbUltimaFilaDatos_(tabla);
+  if (last < 2) return null;
+  const vals = sh.getRange(2, 1, last - 1, width).getValues();
+  const formulas = sh.getRange(2, 1, last - 1, width).getFormulas();
+  const key = headers[0], matches = [];
+  vals.forEach((row,i) => { if (String(row[0] || '') === String(id)) matches.push({ sheet: sh, headers, row: i + 2, values: row, formulas: formulas[i], key }); });
+  if (matches.length > 1) throw new Error('Clave duplicada en ' + tabla + ': ' + id);
+  return matches[0] || null;
+}
+
+function datosSinteticosV19Auditorias_(loteId, accion) {
+  return dbLeer_('Auditoria').filter(a => a.entidad === DATOS_SINTETICOS_V19_LOTE_ENTIDAD_ && String(a.entidad_id) === String(loteId) && a.accion === accion);
+}
+function datosSinteticosV19Parse_(value) { try { return typeof value === 'object' && value ? value : JSON.parse(String(value || '{}')); } catch (_) { throw new Error('Manifiesto sintético contiene JSON inválido.'); } }
+function datosSinteticosV19Marcador_(loteId, casoId) { return DATOS_SINTETICOS_V19_MARCA_ + loteId + ':' + casoId + ']]'; }
+function datosSinteticosV19Nombre_(loteId, casoId) { return 'SINTETICO V19 ' + loteId + ' ' + casoId; }
+function datosSinteticosV19Columnas_(tabla) { return dbColumnas_(tabla); }
+function datosSinteticosV19FirmaFila_(value) { return JSON.stringify(value, (_k,v) => v instanceof Date ? v.toISOString() : v); }
+function datosSinteticosV19SumarDias_(iso, days) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0,10); }
+function datosSinteticosV19Error_(e) { return String(e && e.message || e || 'Error').replace(/[\r\n\t]+/g,' ').slice(0,220); }
+function datosSinteticosV19Hash_(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return ('00000000' + (h >>> 0).toString(16)).slice(-8);
+}

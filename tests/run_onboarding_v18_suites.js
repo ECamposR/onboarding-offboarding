@@ -105,6 +105,7 @@ const files = [
   'WebBatchV173.js',
   'WebApp.js',
   'PerfDiagnosticoV18.js',
+  'SalidaEfectivaV19.js',
   'PruebasDBV18.js',
   'PruebasWebV18.js',
   'PruebasTareasV18.js',
@@ -113,6 +114,7 @@ const files = [
   'PruebasCreacionV18.js',
   'PruebasEquipoV18.js',
   'NotificacionesV19.js',
+  'PruebasSalidaEfectivaV19.js',
   'OnboardingLifecycleV19.js',
   'CalendarioAlertasV19.js',
   'EstadosFechaV19.js',
@@ -120,6 +122,7 @@ const files = [
   'PruebasCalendarioAlertasV19.js',
   'PruebasEstadosFechaV19.js',
   'PruebasLimpiezaDatosV19.js',
+  'PruebasDatosSinteticosV19.js',
   'PruebasOnboardingV19E.js',
   'PruebasCancelacionV19.js',
   'PruebasProcedimientosV19.js',
@@ -152,11 +155,15 @@ const suites = [
   'pruebaRegistroTicketV18Pura',
   'pruebaCreacionOnboardingV18Pura',
   'pruebaRegistroEquipoV18Pura',
+  'pruebaSalidaEfectivaV19Pura',
+  'pruebaSalidaEfectivaV19ServicioContextoPura',
+  'pruebaSalidaEfectivaV19RecalculoOffboardingPura',
   'pruebaNotificacionesV19Pura',
   'pruebaNotificacionesV19BPura',
   'pruebaCalendarioAlertasV19Pura',
   'pruebaSincronizacionEstadosV19Pura',
   'pruebaLimpiezaDatosV19Pura',
+  'pruebaDatosSinteticosV19Pura',
   'pruebaOnboardingV19EPura',
   'pruebaCancelacionProcesoBackendV19Pura',
   'pruebaHistorialMovimientosV19Pura',
@@ -173,7 +180,12 @@ const suites = [
   'pruebaMigracionHerenciaResponsablesV19Pura'
 ];
 const requestedSuite = process.env.ONB_SUITE || '';
-const suitesToRun = requestedSuite ? suites.filter(suite => suite === requestedSuite) : suites;
+const requestedSuites = (process.env.ONB_SUITES || '').split(',').map(value => value.trim()).filter(Boolean);
+const suiteLimit = Number(process.env.ONB_SUITE_LIMIT || 0);
+let suitesToRun = requestedSuites.length
+  ? suites.filter(suite => requestedSuites.includes(suite))
+  : requestedSuite ? suites.filter(suite => suite === requestedSuite) : suites;
+if (suiteLimit > 0) suitesToRun = suitesToRun.slice(0, suiteLimit);
 if (requestedSuite && !suitesToRun.length) throw new Error('Unknown suite: ' + requestedSuite);
 for (const suite of suitesToRun) {
   if (typeof context[suite] !== 'function') throw new Error('Missing suite: ' + suite);
