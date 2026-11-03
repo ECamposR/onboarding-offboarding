@@ -951,6 +951,21 @@ function apiWebCambiarEstadoTarea(
 
 }
 
+/** Confirmación nominativa V1.9; la identidad se reconstruye dentro del servicio y el circuito mantiene su barrera propia. */
+function apiWebConfirmarSalidaEfectivaV19(entrada) {
+  if (!entrada || typeof entrada !== 'object' || Array.isArray(entrada)) throw new Error('Datos de confirmación inválidos.');
+  const movimientoId = String(entrada.movimiento_id || '').trim();
+  const fecha = String(entrada.fecha_salida_real || '').trim();
+  if (!movimientoId || movimientoId.length > 100 || !salidaEfectivaV19FechaISOValida_(fecha)) {
+    throw new Error('Indicá el movimiento y una fecha real válida.');
+  }
+  return perfV18Ejecutar_('apiWebConfirmarSalidaEfectivaV19', () => {
+    const resultado = salidaEfectivaV19ConfirmarInterno_(movimientoId, fecha);
+    const detalle = apiWebDetalleMovimientoInternoV18_(movimientoId, null);
+    return { ok: true, resultado: resultado, detalle: detalle };
+  });
+}
+
 
 function apiWebCambiarEstadoTareaInternoV18_(
   entrada,

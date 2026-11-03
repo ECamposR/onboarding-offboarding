@@ -329,3 +329,53 @@ function pruebaSalidaEfectivaV19RecalculoOffboardingPura() {
     names.forEach(name => { globalThis[name] = saved[name]; });
   }
 }
+
+function pruebaSalidaEfectivaV19EstadoUIYWebAdapterPura() {
+  const assert = (ok, message) => { if (!ok) throw new Error('Salida efectiva V1.9 UI/API: ' + message); };
+  const managed = { tipo: 'OFFBOARDING', estado: 'EN_BAJA', movimiento_id: 'M-UI', operacion_id: 'MX-01',
+    perfil_proceso_id: 'PP-MX-01', procedimiento_snapshot_json: JSON.stringify({ schema: 1, perfil_proceso_id: 'PP-MX-01', operacion_id: 'MX-01', tipo_movimiento: 'OFFBOARDING' }) };
+  assert(salidaEfectivaV19EstadoResumen_({ ...managed }).estado === 'PENDIENTE', 'salida prevista vencida no se interpreta como confirmación');
+  assert(salidaEfectivaV19EstadoResumen_({ tipo: 'OFFBOARDING', fecha_efectiva: '2020-01-01' }).estado === 'LEGACY', 'movimiento legacy no recibe estado V1.9');
+  assert(salidaEfectivaV19EstadoResumen_({ ...managed, fecha_salida_real_confirmada: '2026-10-30' }).estado === 'INTEGRIDAD_PENDIENTE', 'cuatro campos incompletos requieren revisión');
+  assert(salidaEfectivaV19EstadoResumen_({ ...managed, fecha_salida_real_confirmada: '2026-10-30', salida_efectiva_confirmada_por_usuario_id: 'U1',
+    salida_efectiva_confirmada_por_email: 'hr@example.test', salida_efectiva_confirmada_at: '2026-10-30T18:00:00Z' }).estado === 'CONFIRMADA', 'confirmación se deriva del conjunto de campos explícitos');
+
+  const names = ['ctxFilasPorIndiceV18_', 'salidaEfectivaV19ExigirResponsableYPermiso_', 'procedimientosV19FlagActivo_', 'Utilities', 'Session'];
+  const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
+  try {
+    globalThis.ctxFilasPorIndiceV18_ = (_ctx, table, key, value) => {
+      if (table === 'Usuarios' && key === 'email' && value === 'hr@example.test') return [{ data: { usuario_id: 'U1', activo: true } }];
+      if (table === 'Usuarios' && key === 'usuario_id' && value === 'U1') return [{ data: { usuario_id: 'U1', activo: true } }];
+      if (table === 'Operaciones' && key === 'operacion_id' && value === 'MX-01') return [{ data: { operacion_id: 'MX-01', activa: true, zona_horaria: 'America/Mexico_City' } }];
+      return [];
+    };
+    globalThis.salidaEfectivaV19ExigirResponsableYPermiso_ = (_ctx, profile, operation) => {
+      if (profile.permisos.some(permission => permission.rol === 'RRHH' && permission.operacion_id === operation)) return { rol: 'RRHH' };
+      throw new Error('sin responsabilidad/permiso');
+    };
+    globalThis.procedimientosV19FlagActivo_ = () => true;
+    globalThis.Utilities = { formatDate: () => '2026-10-30' };
+    globalThis.Session = { getScriptTimeZone: () => 'America/El_Salvador' };
+    const authorized = { usuario_id: 'U1', email: 'hr@example.test', permisos: [{ rol: 'RRHH', operacion_id: 'MX-01' }] };
+    const ui = salidaEfectivaV19EstadoAccionUI_({}, managed, authorized);
+    assert(ui.visible && ui.autorizada && !ui.habilitada && ui.motivo && ui.fecha_hoy_operacion === '2026-10-30', 'actor autorizado ve acción deshabilitada y barrera explicada');
+    const denied = salidaEfectivaV19EstadoAccionUI_({}, managed, { ...authorized, permisos: [] });
+    assert(!denied.visible && !denied.autorizada, 'no se muestra confirmación a usuario fuera del rol/alcance');
+  } finally { names.forEach(name => { globalThis[name] = saved[name]; }); }
+
+  const apiNames = ['perfV18Ejecutar_', 'salidaEfectivaV19ConfirmarInterno_', 'apiWebDetalleMovimientoInternoV18_'];
+  const apiSaved = Object.fromEntries(apiNames.map(name => [name, globalThis[name]]));
+  try {
+    let args;
+    globalThis.perfV18Ejecutar_ = (_name, callback) => callback();
+    globalThis.salidaEfectivaV19ConfirmarInterno_ = (...values) => { args = values; return { decision: 'CONFIRMADA' }; };
+    globalThis.apiWebDetalleMovimientoInternoV18_ = movementId => ({ movimiento: { movimiento_id: movementId } });
+    const response = apiWebConfirmarSalidaEfectivaV19({ movimiento_id: 'M-API', fecha_salida_real: '2026-10-30', usuario_id: 'spoof', rol: 'ADMIN' });
+    assert(args.length === 2 && args[0] === 'M-API' && args[1] === '2026-10-30' && response.ok && response.detalle.movimiento.movimiento_id === 'M-API',
+      'adaptador acepta solo movimiento/fecha y delega autoridad al servicio autenticado');
+    let invalid = false;
+    try { apiWebConfirmarSalidaEfectivaV19({ movimiento_id: 'M-API', fecha_salida_real: '30-10-2026' }); } catch (_) { invalid = true; }
+    assert(invalid && args[0] === 'M-API', 'fecha mal formada se rechaza antes de invocar el servicio');
+  } finally { apiNames.forEach(name => { globalThis[name] = apiSaved[name]; }); }
+  return { ok: true, escenarios: 8, barrera_real_cerrada: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === false };
+}

@@ -2333,6 +2333,10 @@
     taskMutationPending:
       null,
 
+    exitConfirmationDialogV19: null,
+
+    exitConfirmationReturnFocusV19: null,
+
     lifecycleDialogV19:
       null,
 
@@ -3995,6 +3999,14 @@
     };
     if (first) return { label: 'Siguiente paso', text: first.task.descripcion };
     if (Number(movement.bloqueadas || 0) > 0) return { label: 'Bloqueado', text: 'Una tarea requiere resolución.' };
+    if (movement.tipo === 'OFFBOARDING' && movement.flujo_v19_gestionado === true) {
+      const exitState = movement.salida_efectiva_v19_estado && movement.salida_efectiva_v19_estado.estado;
+      return exitState === 'CONFIRMADA'
+        ? { label: 'Tareas resueltas', text: 'Salida efectiva confirmada; el movimiento sigue en proceso.' }
+        : exitState === 'INTEGRIDAD_PENDIENTE'
+          ? { label: 'Revisión requerida', text: 'La información de confirmación de salida está incompleta.' }
+          : { label: 'Salida efectiva', text: 'Tareas resueltas · pendiente de confirmar.' };
+    }
     if (movement.estado === 'LISTO_PARA_INGRESO') return { label: 'Listo', text: 'Listo para ingreso. Sin acciones pendientes.' };
     if (Number(movement.progreso || 0) >= 100) return { label: 'Listo', text: 'Sin tareas pendientes.' };
     return { label: 'Siguiente paso', text: movement.estado_etiqueta || 'Continuar el proceso.' };
@@ -4002,6 +4014,7 @@
 
 
   function dashboardMovementStatusBadgeV19_(movement) {
+    if (movement.tipo === 'OFFBOARDING' && movement.flujo_v19_gestionado === true) return { label: 'Offboarding en proceso', className: 'badge-warning' };
     if (movement.estado === 'PENDIENTE_CONFIRMACION') return { label: 'Confirmación pendiente', className: 'badge-warning' };
     if (movement.estado === 'INGRESO_NO_REALIZADO') return { label: 'Ingreso no realizado', className: 'badge-warning' };
     if (movement.estado === 'CANCELACION_EN_PROCESO') return { label: 'Cancelación en proceso', className: 'badge-warning' };
@@ -4208,7 +4221,8 @@
           const next = dashboardMovementNextStepV18_(movement, movementTasks);
           const hasBlocked = Number(movement.bloqueadas || 0) > 0;
           const needsAttention = attentionIds.includes(movement.movimiento_id);
-          const ready = Number(movement.progreso || 0) >= 100 || movement.estado === 'LISTO_PARA_INGRESO';
+          const managedOffboarding = movement.tipo === 'OFFBOARDING' && movement.flujo_v19_gestionado === true;
+          const ready = !managedOffboarding && (Number(movement.progreso || 0) >= 100 || movement.estado === 'LISTO_PARA_INGRESO');
           const statusBadge = dashboardMovementStatusBadgeV19_(movement);
           const effectiveDate = movement.fecha_efectiva ? ' · ' + formatDate(movement.fecha_efectiva) : '';
           const position = [
@@ -4249,7 +4263,9 @@
               '<div class="movement-tags">' +
                 '<span class="badge ' + (movement.tipo === 'ONBOARDING' ? 'badge-primary' : 'badge-danger') + '">' + (movement.tipo === 'ONBOARDING' ? 'Ingreso' : 'Baja') + '</span>' +
                 (hasBlocked ? '<span class="badge badge-danger">Bloqueado</span>' : needsAttention ? '<span class="badge badge-warning">Atención</span>' : '') +
-                (ready ? '<span class="badge ' + statusBadge.className + '">' + esc(statusBadge.label) + '</span>' : '') +
+                (ready || managedOffboarding ? '<span class="badge ' + statusBadge.className + '">' + esc(statusBadge.label) + '</span>' : '') +
+                (managedOffboarding ? '<span class="badge">Tareas: ' + Math.min(100, Number(movement.progreso || 0)) + '%</span>' : '') +
+                (managedOffboarding ? '<span class="badge">Salida: ' + esc(movement.salida_efectiva_v19_estado && movement.salida_efectiva_v19_estado.estado === 'CONFIRMADA' ? 'Confirmada' : movement.salida_efectiva_v19_estado && movement.salida_efectiva_v19_estado.estado === 'INTEGRIDAD_PENDIENTE' ? 'Revisión requerida' : 'Pendiente de confirmar') + '</span>' : '') +
               '</div>' +
 
               '<div class="movement-next"><strong>' + esc(next.label) + '</strong>' +
@@ -4957,7 +4973,7 @@
           ? renderWorkflowGuideV18_(detail) + renderOnboardingSummary(detail) + renderOnboardingLifecycleV19_(detail)
           : renderOffboardingSummary(
               detail
-            )
+            ) + renderSalidaEfectivaResumenV19_(detail)
       ) +
 
       '<div class="responsibility-grid">' +
@@ -5486,6 +5502,34 @@
 
     );
 
+  }
+
+  function renderSalidaEfectivaResumenV19_(detail) {
+    const movement = detail && detail.movimiento;
+    if (!movement || movement.tipo !== 'OFFBOARDING' || movement.flujo_v19_gestionado !== true) return '';
+    const state = movement.salida_efectiva_v19_estado || { estado: 'PENDIENTE' };
+    const action = movement.salida_efectiva_v19_accion || {};
+    const pending = (detail.tareas || []).filter(task => !isResolved(task.estado)).length;
+    let label = 'Pendiente de confirmar';
+    let hint = 'La fecha prevista no confirma la salida.';
+    if (state.estado === 'CONFIRMADA') {
+      label = 'Confirmada' + (state.fecha_real ? ' · ' + formatDate(state.fecha_real) : '');
+      hint = 'La confirmación no completa tareas, no desactiva sistemas externos y no cierra el movimiento.';
+    } else if (state.estado === 'INTEGRIDAD_PENDIENTE') {
+      label = 'Revisión administrativa requerida';
+      hint = 'Los campos de confirmación no están completos. No se debe reintentar desde la interfaz.';
+    }
+    const actionMarkup = action.visible === true
+      ? (action.habilitada === true
+        ? '<button type="button" class="btn btn-primary" data-open-exit-confirmation-v19>Confirmar salida efectiva</button>'
+        : '<button type="button" class="btn btn-primary" disabled aria-disabled="true">Confirmar salida efectiva</button><small>' + esc(action.motivo || 'Circuito IT cerrado; no se permiten escrituras.') + '</small>')
+      : '';
+    return '<section class="info-panel exit-effective-v19" aria-label="Salida efectiva">' +
+      '<div class="info-panel-header"><div><strong>Salida efectiva</strong><small>Movimiento: ' + esc(movement.estado_etiqueta || 'Offboarding en proceso') +
+      ' · Tareas: ' + esc(String(detail.resumen && detail.resumen.progreso || 0)) + '% resueltas</small></div><span class="badge ' +
+      (state.estado === 'CONFIRMADA' ? 'badge-success' : 'badge-warning') + '">' + esc(label) + '</span></div>' +
+      '<small>' + esc(hint) + (pending ? ' · ' + pending + ' tarea(s) siguen pendientes; se pueden mantener pendientes al confirmar.' : '') + '</small>' +
+      actionMarkup + '</section>';
   }
 
 
@@ -9016,6 +9060,125 @@
     }
   }
 
+  function openExitConfirmationDialogV19_(trigger) {
+    const detail = STATE.detalle;
+    const movement = detail && detail.movimiento;
+    const action = movement && movement.salida_efectiva_v19_accion;
+    if (!movement || !action || action.visible !== true || action.autorizada !== true) return;
+    if (action.habilitada !== true) return toast(action.motivo || 'El circuito de aviso a IT está cerrado.', true);
+    STATE.exitConfirmationReturnFocusV19 = trigger || null;
+    STATE.exitConfirmationDialogV19 = {
+      movimiento_id: movement.movimiento_id,
+      fecha_salida_real: action.fecha_hoy_operacion || '',
+      max_fecha: action.fecha_hoy_operacion || '',
+      busy: false,
+      error: ''
+    };
+    renderExitConfirmationDialogV19_();
+  }
+
+  function renderExitConfirmationDialogV19_() {
+    const draft = STATE.exitConfirmationDialogV19;
+    const detail = STATE.detalle;
+    if (!draft || !detail || draft.movimiento_id !== detail.movimiento.movimiento_id) return;
+    const movement = detail.movimiento;
+    const operation = (STATE.bootstrap && STATE.bootstrap.operaciones || []).find(item => item.operacion_id === movement.operacion_id);
+    const pending = (detail.tareas || []).filter(task => !isResolved(task.estado)).length;
+    const html = '<div class="modal-header"><h3 id="exitConfirmTitleV19">Confirmar salida efectiva</h3>' +
+      '<button type="button" class="btn btn-icon" data-exit-confirm-close aria-label="Cerrar"' + (draft.busy ? ' disabled' : '') + '>✕</button></div>' +
+      '<div class="modal-body" role="dialog" aria-modal="true" aria-labelledby="exitConfirmTitleV19">' +
+      '<p><strong>' + esc(detail.persona && detail.persona.nombre_completo || movement.persona || 'Persona') + '</strong> · ' +
+      esc(movement.codigo) + ' · ' + esc(operation && operation.nombre || movement.operacion_id) + '</p>' +
+      '<p>Fecha prevista: <strong>' + esc(formatDate(movement.fecha_salida || movement.fecha_efectiva)) + '</strong></p>' +
+      '<p>Tareas operativas: ' + esc(String(detail.resumen && detail.resumen.resueltas || 0)) + '/' + esc(String(detail.resumen && detail.resumen.total || 0)) + ' resueltas.</p>' +
+      (pending ? '<div class="info-panel"><strong>Hay ' + pending + ' tarea(s) pendientes.</strong><p>La confirmación laboral no las completa; seguirán visibles para su ejecución.</p></div>' : '') +
+      '<p>Esta acción registra la separación laboral. No desactiva cuentas ni sistemas externos y no cierra el movimiento.</p>' +
+      '<label for="exitRealDateV19">Fecha real de salida</label><input id="exitRealDateV19" type="date" required max="' + esc(draft.max_fecha) + '" value="' + esc(draft.fecha_salida_real) + '"' + (draft.busy ? ' disabled' : '') + '>' +
+      (draft.error ? '<p class="form-error" role="alert">' + esc(draft.error) + '</p>' : '') +
+      '<div class="modal-actions"><button type="button" class="btn btn-secondary" data-exit-confirm-close' + (draft.busy ? ' disabled' : '') + '>Cancelar</button>' +
+      '<button type="button" class="btn btn-primary" data-exit-confirm-submit' + (draft.busy ? ' disabled aria-disabled="true"' : '') + '>' +
+      (draft.busy ? 'Guardando…' : 'Confirmar salida efectiva') + '</button></div></div>';
+    showModal(html, true, 'exit-confirmation-v19');
+    const date = document.getElementById('exitRealDateV19');
+    if (date && !draft.busy) date.focus();
+  }
+
+  function closeExitConfirmationDialogV19_() {
+    if (!STATE.exitConfirmationDialogV19 || STATE.exitConfirmationDialogV19.busy) return;
+    STATE.exitConfirmationDialogV19 = null;
+    closeModal();
+    const trigger = STATE.exitConfirmationReturnFocusV19;
+    STATE.exitConfirmationReturnFocusV19 = null;
+    if (trigger && trigger.isConnected) trigger.focus();
+  }
+
+  async function submitExitConfirmationDialogV19_() {
+    const draft = STATE.exitConfirmationDialogV19;
+    const detail = STATE.detalle;
+    if (!draft || draft.busy || !detail || detail.movimiento.movimiento_id !== draft.movimiento_id) return;
+    const action = detail.movimiento.salida_efectiva_v19_accion;
+    if (!action || action.visible !== true || action.autorizada !== true || action.habilitada !== true) {
+      draft.error = 'La autorización o la barrera del circuito cambió. Actualizá el movimiento antes de continuar.';
+      renderExitConfirmationDialogV19_();
+      return;
+    }
+    const input = document.getElementById('exitRealDateV19');
+    const date = String(input && input.value || '').trim();
+    draft.fecha_salida_real = date;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      draft.error = 'Seleccioná una fecha real válida.';
+      renderExitConfirmationDialogV19_();
+      return;
+    }
+    if (!draft.max_fecha || date > draft.max_fecha) {
+      draft.error = 'La fecha real no puede ser posterior al día actual de la operación.';
+      renderExitConfirmationDialogV19_();
+      return;
+    }
+    draft.fecha_salida_real = date;
+    draft.busy = true;
+    draft.error = '';
+    renderExitConfirmationDialogV19_();
+    try {
+      const response = await server('apiWebConfirmarSalidaEfectivaV19', {
+        movimiento_id: draft.movimiento_id,
+        fecha_salida_real: date
+      });
+      if (!response || response.ok !== true || !response.detalle || !response.detalle.movimiento) {
+        throw new Error('El servidor no devolvió el detalle confirmado. Revisá el estado antes de repetir.');
+      }
+      STATE.detalle = response.detalle;
+      STATE.dashboardDirty = true;
+      STATE.exitConfirmationDialogV19 = null;
+      STATE.exitConfirmationReturnFocusV19 = null;
+      closeModal();
+      renderDetail();
+      toast(response.resultado && response.resultado.evento_encolado === false
+        ? 'Salida confirmada; el aviso a IT requiere reconciliación.'
+        : 'Salida efectiva confirmada.');
+    } catch (error) {
+      draft.busy = false;
+      draft.error = error && error.message || 'No se pudo confirmar la salida efectiva.';
+      renderExitConfirmationDialogV19_();
+    }
+  }
+
+  document.addEventListener('keydown', event => {
+    if (!STATE.exitConfirmationDialogV19) return;
+    if (event.key === 'Escape') { event.preventDefault(); closeExitConfirmationDialogV19_(); return; }
+    const root = document.getElementById('modalRoot');
+    const focusable = root ? Array.from(root.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')) : [];
+    if (event.key === 'Tab' && focusable.length) {
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      return;
+    }
+    if (event.key === 'Enter' && event.target && event.target.id === 'exitRealDateV19') {
+      event.preventDefault(); submitExitConfirmationDialogV19_();
+    }
+  });
+
   function confirmArrivalV19() {
     const movement = STATE.detalle && STATE.detalle.movimiento;
     if (!movement || movement.estado_incorporacion !== 'PENDIENTE' || isMovementTerminalV19_(movement)) return;
@@ -9669,6 +9832,12 @@
 
       const arrivalConfirm = target.closest('[data-arrival-confirm]');
       if (arrivalConfirm) { confirmArrivalV19(); return; }
+      const exitConfirmOpen = target.closest('[data-open-exit-confirmation-v19]');
+      if (exitConfirmOpen) { openExitConfirmationDialogV19_(exitConfirmOpen); return; }
+      const exitConfirmSubmit = target.closest('[data-exit-confirm-submit]');
+      if (exitConfirmSubmit) { await submitExitConfirmationDialogV19_(); return; }
+      const exitConfirmClose = target.closest('[data-exit-confirm-close]');
+      if (exitConfirmClose) { closeExitConfirmationDialogV19_(); return; }
       const arrivalDifferentDate = target.closest('[data-arrival-different-date]');
       if (arrivalDifferentDate) {
         toggleArrivalDifferentDateV19_(arrivalDifferentDate);

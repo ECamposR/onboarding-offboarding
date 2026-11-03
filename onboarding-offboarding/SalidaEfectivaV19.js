@@ -22,6 +22,47 @@ function salidaEfectivaV19FechaAlmacenadaISO_(value) {
   return String(value == null ? '' : value).trim();
 }
 
+/** Estado informativo serializable para dashboard/detalle; jamás infiere confirmación desde fechas o estado laboral. */
+function salidaEfectivaV19EstadoResumen_(movimiento) {
+  const move = movimiento || {};
+  if (!salidaEfectivaV19EsMovimientoGestionado_(move)) return { gestionado: false, estado: 'LEGACY' };
+  const values = [move.fecha_salida_real_confirmada, move.salida_efectiva_confirmada_por_usuario_id,
+    move.salida_efectiva_confirmada_por_email, move.salida_efectiva_confirmada_at];
+  const present = values.map(value => value instanceof Date ? !Number.isNaN(value.getTime()) : String(value == null ? '' : value).trim() !== '');
+  if (present.every(Boolean)) return { gestionado: true, estado: 'CONFIRMADA', fecha_real: salidaEfectivaV19FechaAlmacenadaISO_(move.fecha_salida_real_confirmada) };
+  if (present.some(Boolean)) return { gestionado: true, estado: 'INTEGRIDAD_PENDIENTE', fecha_real: '' };
+  return { gestionado: true, estado: 'PENDIENTE', fecha_real: '' };
+}
+
+/** Proyección segura para la UI: autoridad por resolver/permisos actuales, y circuito visible pero cerrado. */
+function salidaEfectivaV19EstadoAccionUI_(ctx, movimiento, perfil) {
+  const result = { visible: false, autorizada: false, habilitada: false, barrera_abierta: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === true,
+    motivo: '', fecha_hoy_operacion: '' };
+  try {
+    if (!salidaEfectivaV19EsMovimientoGestionado_(movimiento)) return result;
+    salidaEfectivaV19ValidarSnapshotGestionado_(movimiento);
+    if (movimiento.estado !== 'EN_BAJA') return result;
+    const confirmacion = salidaEfectivaV19EstadoResumen_(movimiento);
+    if (confirmacion.estado !== 'PENDIENTE') return result;
+    const email = authNormalizarEmail_(perfil && perfil.email || '');
+    const userRows = ctxFilasPorIndiceV18_(ctx, 'Usuarios', 'email', email);
+    if (!email || userRows.length !== 1 || userRows[0].data.activo !== true ||
+        String(userRows[0].data.usuario_id || '') !== String(perfil.usuario_id || '') ||
+        ctxFilasPorIndiceV18_(ctx, 'Usuarios', 'usuario_id', perfil.usuario_id).length !== 1) return result;
+    salidaEfectivaV19ExigirResponsableYPermiso_(ctx, perfil, movimiento.operacion_id);
+    result.visible = true;
+    result.autorizada = true;
+    result.habilitada = result.barrera_abierta;
+    result.motivo = result.habilitada ? '' : 'La confirmación no está disponible: el circuito prioritario de aviso a IT sigue cerrado.';
+    const operationRows = ctxFilasPorIndiceV18_(ctx, 'Operaciones', 'operacion_id', movimiento.operacion_id);
+    if (operationRows.length === 1) {
+      const zone = operationRows[0].data.zona_horaria || Session.getScriptTimeZone();
+      result.fecha_hoy_operacion = Utilities.formatDate(new Date(), zone, 'yyyy-MM-dd');
+    }
+  } catch (_) { return { ...result, visible: false, autorizada: false, habilitada: false, motivo: '' }; }
+  return result;
+}
+
 function salidaEfectivaV19TimestampISO_(value) {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString();
   if (!salidaEfectivaV19TimestampValido_(value)) return '';

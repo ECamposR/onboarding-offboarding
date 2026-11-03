@@ -115,6 +115,7 @@ const files = [
   'PruebasEquipoV18.js',
   'NotificacionesV19.js',
   'PruebasSalidaEfectivaV19.js',
+  'PruebasIntegracionSalidaEfectivaV19.js',
   'OnboardingLifecycleV19.js',
   'CalendarioAlertasV19.js',
   'EstadosFechaV19.js',
@@ -158,6 +159,8 @@ const suites = [
   'pruebaSalidaEfectivaV19Pura',
   'pruebaSalidaEfectivaV19ServicioContextoPura',
   'pruebaSalidaEfectivaV19RecalculoOffboardingPura',
+  'pruebaSalidaEfectivaV19EstadoUIYWebAdapterPura',
+  'pruebaIntegracionCircuitoSalidaEfectivaV19Pura',
   'pruebaNotificacionesV19Pura',
   'pruebaNotificacionesV19BPura',
   'pruebaCalendarioAlertasV19Pura',
@@ -1651,6 +1654,36 @@ async function testCancellationInProgressFrontend() {
 }
 
 const dashboardNextStep = vm.runInNewContext('(' + extractInlineFunction('dashboardMovementNextStepV18_') + ')');
+const dashboardStatusForExit = vm.runInNewContext('(' + extractInlineFunction('dashboardMovementStatusBadgeV19_') + ')');
+const managedExitBase = { tipo: 'OFFBOARDING', flujo_v19_gestionado: true, estado: 'EN_BAJA', progreso: 100,
+  estado_etiqueta: 'Offboarding en proceso', salida_efectiva_v19_estado: { gestionado: true, estado: 'PENDIENTE' } };
+const exitTasksResolved = dashboardNextStep(managedExitBase, []);
+const exitTasksPendingConfirmed = dashboardNextStep({ ...managedExitBase, progreso: 40,
+  salida_efectiva_v19_estado: { gestionado: true, estado: 'CONFIRMADA' } }, [{ task: { estado: 'PENDIENTE', descripcion: 'Asegurar accesos' } }]);
+const exitTasksResolvedConfirmed = dashboardNextStep({ ...managedExitBase,
+  salida_efectiva_v19_estado: { gestionado: true, estado: 'CONFIRMADA' } }, []);
+if (exitTasksResolved.text !== 'Tareas resueltas · pendiente de confirmar.' ||
+    !exitTasksPendingConfirmed.text.includes('Asegurar accesos') ||
+    !exitTasksResolvedConfirmed.text.includes('movimiento sigue en proceso') ||
+    dashboardStatusForExit(managedExitBase).label !== 'Offboarding en proceso' ||
+    dashboardStatusForExit({ ...managedExitBase, flujo_v19_gestionado: false }).label === 'Offboarding en proceso') {
+  throw new Error('V1.9 offboarding dashboard must separate movement, task progress, and explicit exit confirmation while preserving legacy labels');
+}
+const exitSummaryRender = vm.runInNewContext('(' + extractInlineFunction('renderSalidaEfectivaResumenV19_') + ')', {
+  isResolved: state => ['COMPLETADA', 'NO_APLICA'].includes(state), esc: value => String(value == null ? '' : value), formatDate: value => value
+});
+const exitSummaryA = exitSummaryRender({ movimiento: { tipo: 'OFFBOARDING', flujo_v19_gestionado: true, estado_etiqueta: 'Offboarding en proceso',
+  salida_efectiva_v19_estado: { estado: 'PENDIENTE' }, salida_efectiva_v19_accion: { visible: true, habilitada: false, motivo: 'Circuito cerrado' } },
+  tareas: [{ estado: 'COMPLETADA' }], resumen: { progreso: 100 } });
+const exitSummaryB = exitSummaryRender({ movimiento: { tipo: 'OFFBOARDING', flujo_v19_gestionado: true,
+  salida_efectiva_v19_estado: { estado: 'CONFIRMADA', fecha_real: '2026-10-30' } },
+  tareas: [{ estado: 'PENDIENTE' }], resumen: { progreso: 0 } });
+if (!exitSummaryA.includes('Pendiente de confirmar') || !exitSummaryA.includes('disabled') ||
+    !exitSummaryB.includes('Confirmada') || !exitSummaryB.includes('1 tarea(s) siguen pendientes') ||
+    exitSummaryRender({ movimiento: { tipo: 'OFFBOARDING', flujo_v19_gestionado: false }, tareas: [], resumen: {} }) !== '') {
+  throw new Error('V1.9 exit detail summary must show confirmation state, preserve pending tasks, keep the barrier closed, and omit legacy records');
+}
+console.log('PASS V1.9 dashboard/detail acceptance: pending, confirmed with tasks, confirmed resolved, closed barrier, and legacy');
 const onboardingStructuredTaskType = vm.runInNewContext('(' + extractInlineFunction('structuredTaskType') + ')');
 const onboardingGuide = vm.runInNewContext('(' + extractInlineFunction('onboardingGuideV18_') + ')', {
   structuredTaskType: onboardingStructuredTaskType

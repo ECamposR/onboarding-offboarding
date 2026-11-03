@@ -181,6 +181,10 @@ function webMovimientoResumenV18_(movimiento, perfil, indices) {
 
     estado: movimiento.estado,
 
+    ...(movimiento.tipo === 'OFFBOARDING' && salidaEfectivaV19EsMovimientoGestionado_(movimiento)
+      ? { flujo_v19_gestionado: true, salida_efectiva_v19_estado: salidaEfectivaV19EstadoResumen_(movimiento) }
+      : {}),
+
 
     estado_etiqueta: tareaEtiquetaMovimiento_(movimiento.estado),
 

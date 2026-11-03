@@ -197,6 +197,11 @@ function webDetalleConstruirDesdeContextoV18_(ctx, movimiento, id, tipo, traza) 
     activos,
     tipo
   );
+  if (tipo === 'OFFBOARDING' && salidaEfectivaV19EsMovimientoGestionado_(movimiento)) {
+    respuesta.movimiento.flujo_v19_gestionado = true;
+    respuesta.movimiento.salida_efectiva_v19_estado = salidaEfectivaV19EstadoResumen_(movimiento);
+    respuesta.salida_efectiva_v19_accion = salidaEfectivaV19EstadoAccionUI_(ctx, movimiento, perfil);
+  }
   webDetalleRegistrarHitoV19_(traza, 'DETAIL_OBJECT_BUILT', {
     estado: 'OK',
     claves_superiores: Object.keys(respuesta),
