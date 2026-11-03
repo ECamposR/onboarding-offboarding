@@ -712,6 +712,16 @@ function pruebaDiagnosticoIntegridadCircuitoSalidaV19_(afirmar, invalid) {
       result.validacion_eventos.fisicamente_lista && result.prioridad.seleccion_eventos === 'PONDERADA_3_A_1_ANTES_DE_MATERIALIZAR' &&
       result.barreras.procedimientos === 'NO' && result.barreras.notificaciones === 'NO' && writes === 0 && JSON.stringify(result).length < 12000,
       'diagnóstico ADMIN resume auditorías ausentes como evidencia no concluyente, prioridad y barreras sin escribir');
+    const contradictoryCompletion = { evento_id: 'EV19:ADMIN:VALIDACION_SALIDA:VERIFICADA',
+      fecha_hora: new Date('2026-10-20T10:01:00Z'), usuario: 'admin@example.test', entidad: 'CONFIGURACION',
+      entidad_id: 'EventosNotificacion!', accion: 'REPARAR_VALIDACION_EVENTO_SALIDA_V19_VERIFICADA',
+      valor_anterior: JSON.stringify({ rango: 'EventosNotificacion!B2:B40' }),
+      valor_nuevo: JSON.stringify({ rango: 'EventosNotificacion!B2:B40', codigo_agregado: NOTIFICACION_V19_SALIDA_EVENTO_, verificado: true }) };
+    sheets.Auditoria = ctxPruebaHojaDBV18_([DB.Auditoria, DB.Auditoria.map(column => contradictoryCompletion[column] == null ? '' : contradictoryCompletion[column])]);
+    const contradictoryDiagnostic = diagnosticarIntegridadCircuitoSalidaEfectivaV19();
+    afirmar(contradictoryDiagnostic.auditorias.validacion_eventos.estado_integridad === 'AUDITORIA_NO_COHERENTE' &&
+      contradictoryDiagnostic.errores.some(error => /auditorias\.validacion_eventos: AUDITORIA_NO_COHERENTE/.test(error)) && writes === 0,
+      'diagnóstico principal propaga como error una finalización sin intención correlacionada: ' + JSON.stringify({ audit: contradictoryDiagnostic.auditorias.validacion_eventos, errors: contradictoryDiagnostic.errores }));
     const intentId = 'EV19:ADMIN:VALIDACION_SALIDA:INTENCION', resultId = 'EV19:ADMIN:VALIDACION_SALIDA:VERIFICADA';
     const payload = { rango: 'EventosNotificacion!B2:B40', version_db: '1.7.0', filas_fisicas: 39,
       codigo_agregado: NOTIFICACION_V19_SALIDA_EVENTO_, codigos_antes: ['ALTA_CREADA'] };
@@ -1054,8 +1064,9 @@ function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
     const formulasCtx = buildActualPreviewContext(null, { validation: oldRuleValidationForRepair, formulaCell: { row: 2, column: 2 } });
     ctxCrearV18_ = () => formulasCtx;
     const formulasPreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
-    afirmar(!formulasPreview.apta_para_reparar && formulasPreview.formulas_en_columna === 1 && formulasPreview.errores.length > 0,
-      'previsualización bloquea fórmulas en la columna de configuración');
+    afirmar(!formulasPreview.apta_para_reparar && formulasPreview.formulas_en_columna === 1 &&
+      formulasPreview.bloqueos_reparacion.length > 0 && formulasPreview.errores.length === 0,
+      'previsualización separa las fórmulas que impiden reparar de la integridad física actual');
     const missingValidationCtx = buildActualPreviewContext(null, { validation: null });
     ctxCrearV18_ = () => missingValidationCtx;
     const missingValidationPreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
@@ -1089,8 +1100,24 @@ function pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid) {
       ['PROCEDIMIENTOS_V19_ACTIVO', 'SI', ''], ['NOTIFICACIONES_V19_ACTIVAS', 'NO', '']] }, { validation: oldRuleValidationForRepair });
     ctxCrearV18_ = () => activeFlagCtx;
     const activeFlagPreview = previsualizarReparacionValidacionReglasITSalidaEfectivaV19();
-    afirmar(!activeFlagPreview.apta_para_reparar && activeFlagPreview.errores.some(error => /PROCEDIMIENTOS_V19_ACTIVO=NO/.test(error)),
-      'previsualización bloquea el motor de procedimientos activo');
+    afirmar(!activeFlagPreview.apta_para_reparar && activeFlagPreview.fisicamente_lista === false &&
+      activeFlagPreview.errores.length === 0 && activeFlagPreview.bloqueos_reparacion.some(error => /PROCEDIMIENTOS_V19_ACTIVO=NO/.test(error)),
+      'previsualización separa bloqueo de reparación con motor activo del estado físico pendiente');
+    const readyRuleWithMotorCtx = buildActualPreviewContext({ Configuracion: [DB.Configuracion,
+      ['VERSION_DB', '1.7.0', ''], ['PROCEDIMIENTOS_V19_ACTIVO', 'SI', ''], ['NOTIFICACIONES_V19_ACTIVAS', 'NO', '']] });
+    const readyRuleWithMotorOff = notificacionV19PrevisualizarValidacionReglasIT_(buildActualPreviewContext());
+    afirmar(readyRuleWithMotorOff.ya_aplicada && readyRuleWithMotorOff.fisicamente_lista &&
+      readyRuleWithMotorOff.errores.length === 0 && !readyRuleWithMotorOff.apta_para_reparar,
+      'validación de ReglasNotificacion aplicada se reconoce físicamente con procedimientos NO y sin cambios');
+    const readyRuleWithMotor = notificacionV19PrevisualizarValidacionReglasIT_(readyRuleWithMotorCtx);
+    afirmar(readyRuleWithMotor.ya_aplicada && readyRuleWithMotor.fisicamente_lista && readyRuleWithMotor.errores.length === 0 &&
+      !readyRuleWithMotor.apta_para_reparar && readyRuleWithMotor.bloqueos_reparacion.some(error => /PROCEDIMIENTOS_V19_ACTIVO=NO/.test(error)),
+      'validación de ReglasNotificacion ya aplicada se reconoce físicamente con procedimientos SI');
+    const writesBeforeRuleBlockedRepair = physicalValidationWrites;
+    ctxCrearV18_ = () => readyRuleWithMotorCtx;
+    invalid(() => repararValidacionReglasITSalidaEfectivaV19());
+    afirmar(physicalValidationWrites === writesBeforeRuleBlockedRepair,
+      'reparador de ReglasNotificacion sigue bloqueado con procedimientos SI');
     authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
     invalid(() => previsualizarReparacionValidacionReglasITSalidaEfectivaV19());
     invalid(() => repararValidacionReglasITSalidaEfectivaV19());
@@ -1477,6 +1504,20 @@ function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {
       'reparador actualiza solo validaciones físicas para el código nuevo');
     const again = repararValidacionSalidaEfectivaV19();
     afirmar(again.estado === 'YA_APLICADA' && writes === 1, 'reparación física idempotente');
+    const physicallyReadyWithMotorOff = notificacionV19PrevisualizarValidacionEventoSalida_(makeCtx());
+    afirmar(physicallyReadyWithMotorOff.ya_aplicada && physicallyReadyWithMotorOff.fisicamente_lista &&
+      physicallyReadyWithMotorOff.errores.length === 0 && !physicallyReadyWithMotorOff.apta_para_reparar,
+      'validación ya aplicada se reconoce físicamente con procedimientos NO y cero cambios propuestos');
+    configSheet.setValue(3, 2, 'SI');
+    const physicallyReadyWithMotor = notificacionV19PrevisualizarValidacionEventoSalida_(makeCtx());
+    afirmar(physicallyReadyWithMotor.ya_aplicada && physicallyReadyWithMotor.fisicamente_lista &&
+      physicallyReadyWithMotor.errores.length === 0 && !physicallyReadyWithMotor.apta_para_reparar &&
+      physicallyReadyWithMotor.bloqueos_reparacion.some(error => /PROCEDIMIENTOS_V19_ACTIVO=NO/.test(error)),
+      'validación ya aplicada permanece físicamente lista con procedimientos SI y separa el bloqueo de reparación');
+    const writesBeforeBlockedRepair = writes;
+    invalid(() => repararValidacionSalidaEfectivaV19());
+    afirmar(writes === writesBeforeBlockedRepair, 'reparador de EventosNotificacion sigue bloqueado con procedimientos SI');
+    configSheet.setValue(3, 2, 'NO');
     const repairAudit = ctxLeerTablaV18_(makeCtx(), 'Auditoria');
     afirmar(repairAudit.length === 2 && repairAudit.some(row => row.evento_id === 'EV19:ADMIN:VALIDACION_SALIDA:INTENCION' &&
       row.usuario === 'admin@example.test' && String(row.motivo).includes('usuario_id=U-ADMIN')) &&

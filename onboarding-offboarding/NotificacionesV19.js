@@ -474,6 +474,7 @@ function notificacionV19RegistrarAuditoriaValidacion_(ctx, profile, eventId, act
 /** Lee versión, datos y reglas existentes; nunca escribe ni audita. */
 function notificacionV19PrevisualizarValidacionEventoSalida_(ctx) {
   const errors = [];
+  const repairBlockers = [];
   const warnings = [];
   const version = notificacionV19FlagExacto_(ctx, 'VERSION_DB');
   if (version !== '1.7.0') errors.push('VERSION_DB debe ser 1.7.0 textual.');
@@ -532,8 +533,8 @@ function notificacionV19PrevisualizarValidacionEventoSalida_(ctx) {
   if (unknownValues.length) errors.push('La columna evento_codigo contiene valores no incluidos en el catálogo.');
   const flag = notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO');
   const notificationsFlag = notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS');
-  if (flag !== 'NO') errors.push('La reparación solo está disponible con PROCEDIMIENTOS_V19_ACTIVO=NO.');
-  if (notificationsFlag === 'SI') errors.push('La reparación queda bloqueada mientras NOTIFICACIONES_V19_ACTIVAS=SI.');
+  if (flag !== 'NO') repairBlockers.push('La reparación solo está disponible con PROCEDIMIENTOS_V19_ACTIVO=NO.');
+  if (notificationsFlag === 'SI') repairBlockers.push('La reparación queda bloqueada mientras NOTIFICACIONES_V19_ACTIVAS=SI.');
   if (formulaCount) warnings.push('Hay fórmulas en evento_codigo; la reparación propuesta solo cambia validaciones y preserva fórmulas.');
   const missingRowsCount = missingRows.length;
   const alreadyApplied = missingRowsCount === 0 && rowCount > 0;
@@ -549,8 +550,8 @@ function notificacionV19PrevisualizarValidacionEventoSalida_(ctx) {
     celdas_afectadas_omitidas: Math.max(0, missingRowsCount - 20), ya_aplicada: alreadyApplied,
     cambios_propuestos: alreadyApplied ? [] : ['Agregar el código nuevo a listas compatibles o aplicar el catálogo vigente donde no existe validación, solo en EventosNotificacion.evento_codigo desde fila 2.'],
     motor_flag: flag || 'AUSENTE_O_DUPLICADO', notificaciones_activas: notificationsFlag || 'AUSENTE_O_DUPLICADO',
-    errores: [...new Set(errors)], advertencias: warnings,
-    apta_para_reparar: errors.length === 0 && !alreadyApplied,
+    errores: [...new Set(errors)], bloqueos_reparacion: [...new Set(repairBlockers)], advertencias: warnings,
+    apta_para_reparar: errors.length === 0 && repairBlockers.length === 0 && !alreadyApplied,
     fisicamente_lista: errors.length === 0 && alreadyApplied
   };
 }
@@ -572,7 +573,7 @@ function repararValidacionSalidaEfectivaV19() {
     const profile = authExigirAdminGlobal_();
     if (!profile || !profile.email) notificacionV19Error_('no fue posible identificar al administrador autenticado para la auditoría.');
     const plan = notificacionV19PrevisualizarValidacionEventoSalida_(ctx);
-    if (plan.errores.length) notificacionV19Error_('preflight bloqueó la reparación: ' + plan.errores.join(' '));
+    if (plan.errores.length || plan.bloqueos_reparacion.length) notificacionV19Error_('preflight bloqueó la reparación: ' + [...plan.errores, ...plan.bloqueos_reparacion].join(' '));
     const intentId = 'EV19:ADMIN:VALIDACION_SALIDA:INTENCION';
     const completedId = 'EV19:ADMIN:VALIDACION_SALIDA:VERIFICADA';
     const intent = notificacionV19AuditoriaPorId_(ctx, intentId);
@@ -861,7 +862,7 @@ function notificacionV19HashValidacionReglas_(summary) {
 
 /** Preflight dedicado a ReglasNotificacion.evento_codigo; no modifica hojas ni auditoría. */
 function notificacionV19PrevisualizarValidacionReglasIT_(ctx) {
-  const errors = [], rowsSummary = new Map(), actualUnion = new Set(), unknownOptions = new Set(), unknownValues = [];
+  const errors = [], repairBlockers = [], rowsSummary = new Map(), actualUnion = new Set(), unknownOptions = new Set(), unknownValues = [];
   const version = notificacionV19FlagExacto_(ctx, 'VERSION_DB');
   if (version !== '1.7.0') errors.push('VERSION_DB debe ser 1.7.0 textual.');
   let headers = [];
@@ -916,11 +917,11 @@ function notificacionV19PrevisualizarValidacionReglasIT_(ctx) {
   }
   if (unknownOptions.size) errors.push('La validación física contiene códigos adicionales no catalogados.');
   if (unknownValues.length) errors.push('La columna evento_codigo contiene valores no catalogados.');
-  if (formulaCount) errors.push('La columna evento_codigo contiene fórmulas; la reparación se bloquea para evitar cambiar reglas calculadas.');
+  if (formulaCount) repairBlockers.push('La columna evento_codigo contiene fórmulas; la reparación se bloquea para evitar cambiar reglas calculadas.');
   const flag = notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO');
-  if (flag !== 'NO') errors.push('La reparación solo está disponible con PROCEDIMIENTOS_V19_ACTIVO=NO.');
+  if (flag !== 'NO') repairBlockers.push('La reparación solo está disponible con PROCEDIMIENTOS_V19_ACTIVO=NO.');
   const notificationsFlag = notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS');
-  if (notificationsFlag === 'SI') errors.push('La reparación queda bloqueada mientras NOTIFICACIONES_V19_ACTIVAS=SI.');
+  if (notificationsFlag === 'SI') repairBlockers.push('La reparación queda bloqueada mientras NOTIFICACIONES_V19_ACTIVAS=SI.');
   const unknownAll = [...unknownValues];
   const missingCells = missingValidation + missingCode;
   const afterUnion = new Set([...actualUnion, ...allowed]);
@@ -937,7 +938,8 @@ function notificacionV19PrevisualizarValidacionReglasIT_(ctx) {
     formulas_en_columna: formulaCount, validaciones_incompatibles: incompatible,
     cambios_propuestos: alreadyApplied ? [] : ['Agregar SALIDA_EFECTIVA_CONFIRMADA a las listas VALUE_IN_LIST compatibles de ReglasNotificacion.evento_codigo; en celdas sin regla aplicar catálogo aprobado.'],
     firma_base_validacion: fingerprint, motor_flag: flag || 'AUSENTE_O_DUPLICADO', notificaciones_activas: notificationsFlag || 'AUSENTE_O_DUPLICADO',
-    errores: [...new Set(errors)], ya_aplicada: alreadyApplied, apta_para_reparar: errors.length === 0 && !alreadyApplied,
+    errores: [...new Set(errors)], bloqueos_reparacion: [...new Set(repairBlockers)], ya_aplicada: alreadyApplied,
+    apta_para_reparar: errors.length === 0 && repairBlockers.length === 0 && !alreadyApplied,
     fisicamente_lista: errors.length === 0 && alreadyApplied };
 }
 
@@ -992,7 +994,7 @@ function repararValidacionReglasITSalidaEfectivaV19() {
     if (!profile || !profile.email) notificacionV19Error_('no se pudo identificar al administrador autenticado.');
     let ctx = ctxCrearV18_();
     let plan = notificacionV19PrevisualizarValidacionReglasIT_(ctx);
-    if (plan.errores.length) notificacionV19Error_('preflight bloqueó la reparación: ' + plan.errores.join(' '));
+    if (plan.errores.length || plan.bloqueos_reparacion.length) notificacionV19Error_('preflight bloqueó la reparación: ' + [...plan.errores, ...plan.bloqueos_reparacion].join(' '));
     const intentId = 'EV19:ADMIN:VALIDACION_REGLAS_IT_SALIDA:INTENCION';
     const completedId = 'EV19:ADMIN:VALIDACION_REGLAS_IT_SALIDA:VERIFICADA';
     const intent = notificacionV19ReparacionReglasAuditoriaPorId_(ctx, intentId);
@@ -2037,6 +2039,13 @@ function diagnosticarIntegridadCircuitoSalidaEfectivaV19() {
       : (audit.intencion_registrada ? 'INTENCION_SIN_VERIFICACION_FISICA' : 'EVIDENCIA_NO_VERIFICABLE');
     return [key, { ...audit, verificacion_fisica: physical[physicalKey], estado_integridad: state }];
   }));
+  const contradictoryAuditStates = new Set(['AUDITORIA_CONTRADICE_ESTADO_FISICO', 'AUDITORIA_NO_COHERENTE',
+    'AUDITORIA_CONTRADICTORIA', 'AUDITORIA_DUPLICADA']);
+  Object.entries(result.auditorias).forEach(([key, audit]) => {
+    if (contradictoryAuditStates.has(audit.estado_integridad)) {
+      result.errores.push('auditorias.' + key + ': ' + audit.estado_integridad + '.');
+    }
+  });
   ['auditoria_reglas_it', 'auditoria_saneamiento_a22', 'auditoria_instalacion_it', 'auditoria_validacion_eventos'].forEach(key => delete result[key]);
   result.errores = [...new Set(result.errores)];
   Logger.log(JSON.stringify(result));
