@@ -1674,13 +1674,23 @@ const exitSummaryRender = vm.runInNewContext('(' + extractInlineFunction('render
   isResolved: state => ['COMPLETADA', 'NO_APLICA'].includes(state), esc: value => String(value == null ? '' : value), formatDate: value => value
 });
 const exitSummaryA = exitSummaryRender({ movimiento: { tipo: 'OFFBOARDING', flujo_v19_gestionado: true, estado_etiqueta: 'Offboarding en proceso',
-  salida_efectiva_v19_estado: { estado: 'PENDIENTE' }, salida_efectiva_v19_accion: { visible: true, habilitada: false, motivo: 'Circuito cerrado' } },
+  salida_efectiva_v19_estado: { estado: 'PENDIENTE' } },
+  salida_efectiva_v19_accion: { visible: true, autorizada: true, habilitada: false, motivo: 'Circuito cerrado' },
   tareas: [{ estado: 'COMPLETADA' }], resumen: { progreso: 100 } });
 const exitSummaryB = exitSummaryRender({ movimiento: { tipo: 'OFFBOARDING', flujo_v19_gestionado: true,
   salida_efectiva_v19_estado: { estado: 'CONFIRMADA', fecha_real: '2026-10-30' } },
   tareas: [{ estado: 'PENDIENTE' }], resumen: { progreso: 0 } });
-if (!exitSummaryA.includes('Pendiente de confirmar') || !exitSummaryA.includes('disabled') ||
+const exitSummaryUnauthorized = exitSummaryRender({ movimiento: { tipo: 'OFFBOARDING', flujo_v19_gestionado: true,
+  salida_efectiva_v19_estado: { estado: 'PENDIENTE' } },
+  salida_efectiva_v19_accion: { visible: false, autorizada: false, habilitada: false }, tareas: [], resumen: { progreso: 0 } });
+const exitSummaryEnabled = exitSummaryRender({ movimiento: { tipo: 'OFFBOARDING', flujo_v19_gestionado: true,
+  salida_efectiva_v19_estado: { estado: 'PENDIENTE' } },
+  salida_efectiva_v19_accion: { visible: true, autorizada: true, habilitada: true }, tareas: [], resumen: { progreso: 0 } });
+if (!exitSummaryA.includes('Pendiente de confirmar') || !exitSummaryA.includes('Confirmar salida efectiva</button>') ||
+    !exitSummaryA.includes('disabled') || !exitSummaryA.includes('Circuito cerrado') ||
+    !exitSummaryEnabled.includes('data-open-exit-confirmation-v19') || exitSummaryEnabled.includes('disabled') ||
     !exitSummaryB.includes('Confirmada') || !exitSummaryB.includes('1 tarea(s) siguen pendientes') ||
+    exitSummaryUnauthorized.includes('Confirmar salida efectiva') ||
     exitSummaryRender({ movimiento: { tipo: 'OFFBOARDING', flujo_v19_gestionado: false }, tareas: [], resumen: {} }) !== '') {
   throw new Error('V1.9 exit detail summary must show confirmation state, preserve pending tasks, keep the barrier closed, and omit legacy records');
 }

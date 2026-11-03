@@ -5508,7 +5508,7 @@
     const movement = detail && detail.movimiento;
     if (!movement || movement.tipo !== 'OFFBOARDING' || movement.flujo_v19_gestionado !== true) return '';
     const state = movement.salida_efectiva_v19_estado || { estado: 'PENDIENTE' };
-    const action = movement.salida_efectiva_v19_accion || {};
+    const action = detail.salida_efectiva_v19_accion || {};
     const pending = (detail.tareas || []).filter(task => !isResolved(task.estado)).length;
     let label = 'Pendiente de confirmar';
     let hint = 'La fecha prevista no confirma la salida.';
@@ -9063,7 +9063,7 @@
   function openExitConfirmationDialogV19_(trigger) {
     const detail = STATE.detalle;
     const movement = detail && detail.movimiento;
-    const action = movement && movement.salida_efectiva_v19_accion;
+    const action = detail && detail.salida_efectiva_v19_accion;
     if (!movement || !action || action.visible !== true || action.autorizada !== true) return;
     if (action.habilitada !== true) return toast(action.motivo || 'El circuito de aviso a IT está cerrado.', true);
     STATE.exitConfirmationReturnFocusV19 = trigger || null;
@@ -9116,7 +9116,7 @@
     const draft = STATE.exitConfirmationDialogV19;
     const detail = STATE.detalle;
     if (!draft || draft.busy || !detail || detail.movimiento.movimiento_id !== draft.movimiento_id) return;
-    const action = detail.movimiento.salida_efectiva_v19_accion;
+    const action = detail.salida_efectiva_v19_accion;
     if (!action || action.visible !== true || action.autorizada !== true || action.habilitada !== true) {
       draft.error = 'La autorización o la barrera del circuito cambió. Actualizá el movimiento antes de continuar.';
       renderExitConfirmationDialogV19_();
