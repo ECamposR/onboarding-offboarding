@@ -1305,6 +1305,130 @@ function pruebaDetalleMovimientoV18Pura() {
 }
 
 
+/** Regresión de apertura de detalle para snapshots V1.9 y permisos de salida efectiva. */
+function pruebaDetalleSalidaEfectivaV19ContextoPura() {
+  const datos = webTestDatosV18_(0);
+  const operationId = 'SV1';
+  const profileId = 'PP-DETALLE-V19';
+  const actorEmail = 'rrhh-detalle@example.test';
+  const actorId = 'U-RRHH-DETALLE';
+  const snapshot = JSON.stringify({ schema: 1, perfil_proceso_id: profileId,
+    operacion_id: operationId, tipo_movimiento: 'OFFBOARDING' });
+
+  datos.PerfilesProceso.push(webTestRegistroV18_('PerfilesProceso', {
+    perfil_proceso_id: profileId, codigo: 'DETALLE-V19', nombre: 'Fixture de detalle', activo: true
+  }));
+  datos.Usuarios.push(webTestRegistroV18_('Usuarios', {
+    usuario_id: actorId, email: actorEmail, nombre: 'RRHH de prueba', activo: true
+  }), webTestRegistroV18_('Usuarios', {
+    usuario_id: 'U-IT-DETALLE', email: 'it-detalle@example.test', nombre: 'IT de prueba', activo: true
+  }));
+  datos.Permisos.push(webTestRegistroV18_('Permisos', {
+    email: actorEmail, rol: 'RRHH', operacion_id: operationId
+  }), webTestRegistroV18_('Permisos', {
+    email: 'it-detalle@example.test', rol: 'IT', operacion_id: operationId
+  }));
+  datos.ReglasResponsables.push(webTestRegistroV18_('ReglasResponsables', {
+    operacion_id: operationId, accion: 'CONFIRMAR_SALIDA_EFECTIVA', rol_responsable: 'RRHH',
+    seleccion_manual: false, alcance_tipo: 'OPERACION', alcance_id: operationId,
+    activo: true, hereda_de_accion: ''
+  }));
+
+  const cases = [
+    { id: 'OFF-V19-100', code: 'OFF-100', taskState: 'COMPLETADA', expectedAction: true },
+    { id: 'OFF-V19-PENDING', code: 'OFF-PENDING', taskState: 'PENDIENTE', expectedAction: true },
+    { id: 'OFF-V19-BLOCKED', code: 'OFF-BLOCKED', taskState: 'BLOQUEADA', expectedAction: true },
+    { id: 'OFF-V19-CONFIRMED', code: 'OFF-CONFIRMED', taskState: 'PENDIENTE', confirmed: true, expectedAction: false }
+  ];
+  cases.forEach((item, index) => {
+    const personId = 'P-DETALLE-V19-' + index;
+    datos.Personas.push(webTestRegistroV18_('Personas', {
+      persona_id: personId, nombre_completo: 'Persona sintética ' + index, estado_laboral: 'ACTIVO'
+    }));
+    datos.Movimientos.push(webTestRegistroV18_('Movimientos', {
+      movimiento_id: item.id, codigo: item.code, persona_id: personId, tipo: 'OFFBOARDING',
+      operacion_id: operationId, fecha_efectiva: new Date('2026-10-30T12:00:00Z'), estado: 'EN_BAJA',
+      perfil_proceso_id: profileId, procedimiento_snapshot_json: snapshot,
+      fecha_salida_real_confirmada: item.confirmed ? '2026-10-30' : '',
+      salida_efectiva_confirmada_por_usuario_id: item.confirmed ? actorId : '',
+      salida_efectiva_confirmada_por_email: item.confirmed ? actorEmail : '',
+      salida_efectiva_confirmada_at: item.confirmed ? '2026-10-30T18:00:00Z' : ''
+    }));
+    datos.Tareas.push(webTestRegistroV18_('Tareas', {
+      tarea_id: 'T-' + item.id, movimiento_id: item.id, codigo_catalogo: 'OFF-017',
+      descripcion: 'Verificar accesos internos pendientes', categoria: 'IT',
+      responsable_email: 'it-detalle@example.test', obligatoria: true, estado: item.taskState,
+      motivo_bloqueo: item.taskState === 'BLOQUEADA' ? 'Esperando validación del proveedor.' : ''
+    }));
+  });
+  const onboardingId = 'ONB-V19-DETAIL';
+  datos.Movimientos.push(webTestRegistroV18_('Movimientos', {
+    movimiento_id: onboardingId, codigo: 'ONB-DETAIL', persona_id: 'P-1', tipo: 'ONBOARDING',
+    operacion_id: operationId, departamento_id: 'VENTAS', puesto_id: 'VENDEDOR', estado: 'PREPARACION'
+  }), webTestRegistroV18_('Movimientos', {
+    movimiento_id: 'OFF-LEGACY-DETAIL', codigo: 'OFF-LEGACY', persona_id: 'P-1',
+    tipo: 'OFFBOARDING', operacion_id: operationId, estado: 'EN_BAJA'
+  }));
+
+  const ctx = webTestContextoV18_(datos, true);
+  const authorized = authConstruirPerfilContextoV18_(ctx, actorEmail);
+  let currentProfile = authorized;
+  const originals = {
+    createContext: globalThis.ctxCrearV18_,
+    resolveProfile: globalThis.authPerfilContextoV18_,
+    attachMetrics: globalThis.perfV18AdjuntarMetricasDB_
+  };
+  globalThis.ctxCrearV18_ = () => ctx;
+  globalThis.authPerfilContextoV18_ = () => currentProfile;
+  globalThis.perfV18AdjuntarMetricasDB_ = () => {};
+  const readDetail = (movementId, profile) => {
+    currentProfile = profile;
+    return apiWebDetalleMovimientoInternoV18_(movementId, null);
+  };
+
+  try {
+    cases.forEach(item => {
+      const detail = readDetail(item.id, authorized);
+      webTestAssertV18_(detail.ok === true && detail.movimiento.tipo === 'OFFBOARDING' &&
+        detail.movimiento.flujo_v19_gestionado === true,
+        'La ruta contextual abre detalle V1.9 sin referencias fuera de ámbito: ' + item.id);
+      webTestAssertV18_(detail.movimiento.salida_efectiva_v19_estado.estado ===
+        (item.confirmed ? 'CONFIRMADA' : 'PENDIENTE'),
+        'Detalle expone correctamente el estado de confirmación: ' + item.id);
+      webTestAssertV18_(detail.salida_efectiva_v19_accion.visible === item.expectedAction &&
+        detail.salida_efectiva_v19_accion.habilitada === false,
+        'Permiso de UI válido y barrera de producción cerrada: ' + item.id);
+      webTestAssertV18_(detail.tareas.length === 1 && detail.tareas[0].estado === item.taskState,
+        'El detalle conserva el estado operativo de la tarea: ' + item.id);
+    });
+
+    const withoutRole = authConstruirPerfilContextoV18_(ctx, 'it-detalle@example.test');
+    const denied = readDetail('OFF-V19-100', withoutRole);
+    webTestAssertV18_(denied.ok && denied.salida_efectiva_v19_accion.visible === false &&
+      denied.salida_efectiva_v19_accion.autorizada === false,
+      'Usuario IT puede abrir el detalle por su permiso pero no recibe autorización para confirmar.');
+
+    const onboarding = readDetail(onboardingId, authorized);
+    webTestAssertV18_(onboarding.ok && onboarding.movimiento.tipo === 'ONBOARDING' &&
+      !onboarding.movimiento.flujo_v19_gestionado && !onboarding.salida_efectiva_v19_accion,
+      'Onboarding conserva su detalle y no recibe proyección de salida efectiva.');
+
+    const legacyId = 'OFF-LEGACY-DETAIL';
+    const legacy = readDetail(legacyId, authorized);
+    webTestAssertV18_(legacy.ok && legacy.movimiento.tipo === 'OFFBOARDING' &&
+      !legacy.movimiento.flujo_v19_gestionado && !legacy.salida_efectiva_v19_accion,
+      'Offboarding legacy conserva contrato sin estado ni acción V1.9.');
+  } finally {
+    globalThis.ctxCrearV18_ = originals.createContext;
+    globalThis.authPerfilContextoV18_ = originals.resolveProfile;
+    globalThis.perfV18AdjuntarMetricasDB_ = originals.attachMetrics;
+  }
+
+  return { ok: true, escenarios: 7, detalle: 'V1.9 abierto, permisos efectivos, legacy y onboarding preservados',
+    barrera_cerrada: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === false };
+}
+
+
 function webTestDetalleLegacyV173_(datos, movimientoId, tipo) {
   const id = tipo === 'ONBOARDING'
     ? onbTexto_(movimientoId, 100)

@@ -151,6 +151,7 @@ const suites = [
   'pruebaContextoDBV18Puro',
   'pruebaDashboardBootstrapV18Pura',
   'pruebaDetalleMovimientoV18Pura',
+  'pruebaDetalleSalidaEfectivaV19ContextoPura',
   'pruebaCambioTareaV18Pura',
   'pruebaBatchAccesosV18Pura',
   'pruebaRegistroTicketV18Pura',

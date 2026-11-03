@@ -109,7 +109,8 @@ function apiDetalleOnboardingContextoV18_(ctx, movimientoId, perfil, traza) {
     movimiento,
     id,
     'ONBOARDING',
-    traza
+    traza,
+    perfil
   );
 }
 
@@ -133,12 +134,13 @@ function apiDetalleOffboardingContextoV18_(ctx, movimientoId, perfil, traza) {
     movimiento,
     id,
     'OFFBOARDING',
-    traza
+    traza,
+    perfil
   );
 }
 
 
-function webDetalleConstruirDesdeContextoV18_(ctx, movimiento, id, tipo, traza) {
+function webDetalleConstruirDesdeContextoV18_(ctx, movimiento, id, tipo, traza, perfil) {
   const persona = ctxPorIndiceV18_(
     ctx,
     'Personas',
