@@ -85,6 +85,7 @@ function pruebaNotificacionesV19PuraInterna_() {
   afirmar(diag.configuracion.activas === false && diag.configuracion.modo === 'PRUEBA' && diag.reglas.invalidas >= 1 && diag.miembros.invalidos === 1, 'diagnóstico');
   pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid);
   pruebaOutboxSalidaEfectivaV19_(afirmar, invalid);
+  pruebaPrevisualizarOutboxGeneralV19_(afirmar, invalid);
   pruebaDiagnosticoIntegridadCircuitoSalidaV19_(afirmar, invalid);
   pruebaDestinatariosITSalidaV19_(afirmar);
   pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid);
@@ -98,6 +99,112 @@ function pruebaNotificacionesV19PuraInterna_() {
   pruebaMigracionSchemaNotificacionesV19_(afirmar);
   pruebaOrquestacionNotificacionesV19_(afirmar);
   return { ok: true };
+}
+
+function pruebaPrevisualizarOutboxGeneralV19_(afirmar, invalid) {
+  const tables = ['EventosNotificacion', 'Notificaciones', 'Auditoria', 'Configuracion', 'Personas', 'Operaciones',
+    'ContinuidadAccesos', 'ReglasNotificacion', 'Audiencias', 'MiembrosAudiencia', 'Usuarios', 'Permisos', 'Movimientos'];
+  const records = Object.fromEntries(tables.map(table => [table, []]));
+  records.Configuracion = [
+    { clave: 'VERSION_DB', valor: '1.7.0' }, { clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: 'SI' },
+    { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: 'NO' }, { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRODUCCION' },
+    { clave: 'NOTIFICACIONES_V19_DESDE', valor: '2020-01-01T00:00:00Z' }
+  ];
+  records.Operaciones = [{ operacion_id: 'MX-01', zona_horaria: 'America/El_Salvador', activa: true }];
+  records.Audiencias = [{ audiencia_id: 'A-IT', codigo: 'IT', nombre: 'IT central', activo: true }];
+  records.MiembrosAudiencia = [{ miembro_id: 'MEM-IT', audiencia_id: 'A-IT', nombre: 'IT test', email: 'it-test@example.test', alcance_tipo: 'GLOBAL', activo: true }];
+  records.Usuarios = [{ email: 'it-test@example.test', nombre: 'IT test', activo: true, usuario_id: 'U-IT' }];
+  records.Permisos = [{ email: 'it-test@example.test', rol: 'IT', operacion_id: 'MX-01' }];
+  records.ReglasNotificacion = [
+    { regla_id: 'R-EXIT', evento_codigo: 'SALIDA_EFECTIVA_CONFIRMADA', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'A-IT', operacion_id: 'MX-01', canal: 'EMAIL', activo: true },
+    { regla_id: 'R-ALTA', evento_codigo: 'ALTA_CREADA', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'A-IT', operacion_id: 'MX-01', canal: 'EMAIL', activo: true }
+  ];
+  const movement = { movimiento_id: 'M-OFF-0007', codigo: 'OFF-2026-0007', persona_id: 'P-OFF-0007', tipo: 'OFFBOARDING',
+    operacion_id: 'MX-01', estado: 'EN_BAJA', perfil_proceso_id: 'PP-1',
+    procedimiento_snapshot_json: JSON.stringify({ schema: 1, perfil_proceso_id: 'PP-1', operacion_id: 'MX-01', tipo_movimiento: 'OFFBOARDING' }),
+    fecha_salida_real_confirmada: '2026-10-30', salida_efectiva_confirmada_por_usuario_id: 'U-HR',
+    salida_efectiva_confirmada_por_email: 'hr-test@example.test', salida_efectiva_confirmada_at: '2026-10-30T16:00:00.000Z' };
+  records.Movimientos = [movement];
+  records.Personas = [{ persona_id: 'P-OFF-0007', nombre_completo: 'Persona sintética', estado_laboral: 'INACTIVO' }];
+  records.Auditoria = [{ evento_id: 'SEV19:CONFIRMADA:M-OFF-0007', fecha_hora: new Date('2026-10-30T16:00:00.000Z'),
+    usuario: 'hr-test@example.test', entidad: 'MOVIMIENTO', entidad_id: 'M-OFF-0007', accion: 'CONFIRMAR_SALIDA_EFECTIVA',
+    valor_nuevo: JSON.stringify({ fecha_salida_real: '2026-10-30', usuario_id: 'U-HR', email: 'hr-test@example.test', persona_id: 'P-OFF-0007',
+      confirmado_at: '2026-10-30T16:00:00.000Z', estado_laboral_persona_antes: 'ACTIVO', estado_laboral_persona_despues: 'INACTIVO' }) }];
+  const exitData = { confirmacion_id: 'SEV19:CONFIRMADA:M-OFF-0007', fecha_salida_real: '2026-10-30', confirmado_at: '2026-10-30T16:00:00.000Z',
+    confirmado_por_usuario_id: 'U-HR', confirmado_por_email: 'hr-test@example.test', continuidad_estado_resumen: 'SIN_SOLICITUD' };
+  records.EventosNotificacion = [
+    { evento_id: 'EV19:SALIDA_EFECTIVA:M-OFF-0007', evento_codigo: 'SALIDA_EFECTIVA_CONFIRMADA', movimiento_id: 'M-OFF-0007', operacion_id: 'MX-01',
+      datos_json: JSON.stringify(exitData), dedupe_key: 'NEGOCIO:SALIDA_EFECTIVA:M-OFF-0007', estado: 'PENDIENTE', intentos: 0,
+      creado_en: new Date('2026-10-30T16:01:00.000Z'), procesado_en: '', ultimo_error: '', origen: 'NEGOCIO' },
+    { evento_id: 'E-ALTA', evento_codigo: 'ALTA_CREADA', movimiento_id: 'M-ALTA', operacion_id: 'MX-01', datos_json: '{}',
+      dedupe_key: 'NEGOCIO:ALTA:M-ALTA', estado: 'PENDIENTE', intentos: 0, creado_en: new Date('2026-10-30T16:02:00.000Z'),
+      procesado_en: '', ultimo_error: '', origen: 'NEGOCIO' },
+    { evento_id: 'E-OLD', evento_codigo: 'BAJA_CREADA', movimiento_id: 'M-OLD', operacion_id: 'MX-01', datos_json: '{}',
+      dedupe_key: 'NEGOCIO:BAJA:M-OLD', estado: 'PROCESADO', intentos: 0, creado_en: new Date('2026-10-30T15:00:00.000Z'),
+      procesado_en: new Date('2026-10-30T15:01:00.000Z'), ultimo_error: '', origen: 'NEGOCIO' }
+  ];
+  records.Notificaciones = [
+    { notificacion_id: 'N-PENDING', evento_id: 'E-OLD', movimiento_id: 'M-OLD', evento_codigo: 'BAJA_CREADA', destinatario: 'qa@example.test',
+      canal: 'EMAIL', modo: 'PRODUCCION', estado: 'PENDIENTE', intentos: 0, creado_at: new Date('2026-10-30T15:01:00.000Z'), clave_deduplicacion: 'E-OLD|EMAIL|qa@example.test' },
+    { notificacion_id: 'N-SENT', evento_id: 'E-OLD', movimiento_id: 'M-OLD', evento_codigo: 'BAJA_CREADA', destinatario: 'qa2@example.test',
+      canal: 'EMAIL', modo: 'PRODUCCION', estado: 'ENVIADA', intentos: 1, creado_at: new Date('2026-10-30T15:01:00.000Z'), clave_deduplicacion: 'E-OLD|EMAIL|qa2@example.test' },
+    { notificacion_id: 'N-UNCERTAIN', evento_id: 'E-OLD', movimiento_id: 'M-OLD', evento_codigo: 'BAJA_CREADA', destinatario: 'qa3@example.test',
+      canal: 'EMAIL', modo: 'PRODUCCION', estado: 'INCIERTA', intentos: 1, creado_at: new Date('2026-10-30T15:01:00.000Z'), clave_deduplicacion: 'E-OLD|EMAIL|qa3@example.test' }
+  ];
+  const matrices = Object.fromEntries(tables.map(table => [table, [DB[table], ...records[table].map(row => DB[table].map(column => row[column] == null ? '' : row[column]))]]));
+  const sheets = Object.fromEntries(tables.map(table => {
+    const sheet = ctxPruebaHojaDBV18_(matrices[table]);
+    return [table, { ...sheet, getRange: (...args) => {
+      const range = sheet.getRange(...args);
+      return { ...range,
+        setValues: () => { throw new Error('read-only diagnostic attempted a physical range write'); },
+        setValue: () => { throw new Error('read-only diagnostic attempted a physical cell write'); },
+        clearContent: () => { throw new Error('read-only diagnostic attempted a physical clear'); },
+        ...(table === 'EventosNotificacion' ? {
+          getFormulas: () => Array.from({ length: args[2] }, () => Array(args[3]).fill('')),
+          getDataValidation: () => ({ getCriteriaValues: () => [NOTIFICACION_V19_EVENTOS] })
+        } : {})
+      };
+    } }];
+  }));
+  const contextFactory = ctxCrearV18_, auth = authExigirAdminGlobal_, logger = Logger.log;
+  const writeRange = ctxEscribirRangoV18_, insertRows = ctxInsertarFilasV18_, lockFactory = LockService.getScriptLock;
+  const originalMail = typeof MailApp === 'undefined' ? null : MailApp.sendEmail;
+  let logCount = 0, denied = false;
+  const ctx = ctxCrearV18_({ esquemas: DB, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+  try {
+    ctxCrearV18_ = () => ctx;
+    authExigirAdminGlobal_ = () => ({ usuario_id: 'U-ADMIN', email: 'admin@example.test' });
+    Logger.log = line => { logCount++; if (String(line).length > 18000) throw new Error('JSON preview exceeded compact log budget.'); };
+    ctxEscribirRangoV18_ = () => { throw new Error('read-only diagnostic attempted a write'); };
+    ctxInsertarFilasV18_ = () => { throw new Error('read-only diagnostic attempted an insert'); };
+    LockService.getScriptLock = () => { throw new Error('read-only diagnostic requested a lock'); };
+    if (typeof MailApp !== 'undefined') MailApp.sendEmail = () => { throw new Error('MailApp must not be called by preview'); };
+    const triggerVerifier = verificarTriggersNotificacionesV19;
+    verificarTriggersNotificacionesV19 = () => ({ instalados: 0, esperados: 2, por_handler: {}, completo: false });
+    try {
+      const result = previsualizarOutboxGeneralV19();
+      afirmar(result.solo_lectura && result.eventos_total === 3 && result.eventos.pendientes_materializacion === 2 &&
+        result.entregas.total === 3 && result.entregas.pendientes_envio === 1 && result.entregas.enviadas === 1 && result.entregas.inciertas === 1,
+        'distingue eventos pendientes de entregas pendientes, enviadas e inciertas');
+      afirmar(result.evento_salida_off_2026_0007.eventos[0].evento_id === 'EV19:SALIDA_EFECTIVA:M-OFF-0007' &&
+        result.evento_salida_off_2026_0007.eventos[0].entregas.PENDIENTE === 0 &&
+        result.lote_estimado_detalle.some(row => row.evento_id === 'EV19:SALIDA_EFECTIVA:M-OFF-0007' &&
+          (row.audiencias || []).some(audience => audience.audiencia_id === 'A-IT') && (row.destinatarios_resueltos || []).includes('it-test@example.test')),
+        'identifica salida de OFF-2026-0007 y resuelve audiencia/destinatario usando las reglas ' + JSON.stringify(result.lote_estimado_detalle));
+      afirmar(result.entregas_que_podrian_reservarse.candidatas === 1 && result.eventos.lote_estimado === 2 &&
+        result.bloqueos_actuales.notificaciones_activas === false && result.bloqueos_actuales.triggers.instalados === 0,
+        'estima cola de materialización y reserva, sin habilitar despacho');
+      afirmar(logCount === 1, 'registra exactamente un JSON compacto');
+      authExigirAdminGlobal_ = () => { throw new Error('ADMIN requerido'); };
+      try { previsualizarOutboxGeneralV19(); } catch (_) { denied = true; }
+      afirmar(denied, 'rechaza usuario sin ADMIN global');
+    } finally { verificarTriggersNotificacionesV19 = triggerVerifier; }
+  } finally {
+    ctxCrearV18_ = contextFactory; authExigirAdminGlobal_ = auth; Logger.log = logger;
+    ctxEscribirRangoV18_ = writeRange; ctxInsertarFilasV18_ = insertRows; LockService.getScriptLock = lockFactory;
+    if (typeof MailApp !== 'undefined' && originalMail) MailApp.sendEmail = originalMail;
+  }
 }
 
 function pruebaInstalacionAuditadaReglasITSalidaV19_(afirmar, invalid) {

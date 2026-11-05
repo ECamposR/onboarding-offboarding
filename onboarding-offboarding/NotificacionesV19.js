@@ -1535,6 +1535,236 @@ function diagnosticarOutboxSalidaEfectivaV19() {
   return result;
 }
 
+/** Previsualización integral ADMIN del outbox; solo lee y nunca materializa ni despacha. */
+function previsualizarOutboxGeneralV19() {
+  authExigirAdminGlobal_();
+  const result = notificacionV19PrevisualizarOutboxGeneral_(ctxCrearV18_());
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+function notificacionV19PrevisualizarOutboxGeneral_(ctx) {
+  notificacionV19ExigirEsquemaRecuperacion_(ctx);
+  const clip = (value, max) => String(value == null ? '' : value).slice(0, max || 120);
+  ['ReglasNotificacion', 'Audiencias', 'MiembrosAudiencia', 'Usuarios', 'Permisos'].forEach(table => {
+    if (JSON.stringify(ctxCabecerasV18_(ctx, table)) !== JSON.stringify(DB[table]) ||
+        JSON.stringify(ctx._physicalHeaders[table] || []) !== JSON.stringify(DB[table])) {
+      throw new Error('Encabezados incompatibles en ' + table + '.');
+    }
+  });
+  const events = ctxLeerTablaV18_(ctx, 'EventosNotificacion');
+  const deliveries = ctxLeerTablaV18_(ctx, 'Notificaciones');
+  const movements = ctxLeerTablaV18_(ctx, 'Movimientos');
+  const configRows = ctxLeerTablaV18_(ctx, 'Configuracion');
+  const config = notificacionV19Config_(ctx);
+  const configValue = key => {
+    const rows = configRows.filter(row => row.clave === key);
+    return { count: rows.length, value: rows.length === 1 ? String(rows[0].valor == null ? '' : rows[0].valor).trim() : '' };
+  };
+  const procedures = configValue('PROCEDIMIENTOS_V19_ACTIVO');
+  const notifications = configValue('NOTIFICACIONES_V19_ACTIVAS');
+  const cutoff = configValue('NOTIFICACIONES_V19_DESDE');
+  const typeStatus = Object.create(null), eventStatus = Object.fromEntries(NOTIFICACION_V19_ESTADOS_EVENTO.map(state => [state, 0]));
+  let unknownEventStates = 0;
+  events.forEach(event => {
+    const type = NOTIFICACION_V19_EVENTOS.includes(String(event.evento_codigo || '')) ? String(event.evento_codigo) : '(CODIGO_DESCONOCIDO)';
+    const state = NOTIFICACION_V19_ESTADOS_EVENTO.includes(String(event.estado || '')) ? String(event.estado) : '(ESTADO_DESCONOCIDO)';
+    if (!typeStatus[type]) typeStatus[type] = Object.create(null);
+    typeStatus[type][state] = (typeStatus[type][state] || 0) + 1;
+    if (Object.prototype.hasOwnProperty.call(eventStatus, state)) eventStatus[state]++;
+    else unknownEventStates++;
+  });
+  const deliveryStatus = Object.fromEntries(NOTIFICACION_V19_ESTADOS.map(state => [state, 0]));
+  let unknownDeliveryStates = 0;
+  deliveries.forEach(delivery => {
+    const state = NOTIFICACION_V19_ESTADOS.includes(String(delivery.estado || '')) ? String(delivery.estado) : '(ESTADO_DESCONOCIDO)';
+    if (Object.prototype.hasOwnProperty.call(deliveryStatus, state)) deliveryStatus[state]++;
+    else unknownDeliveryStates++;
+  });
+
+  const inconsistencies = [];
+  let inconsistencyCount = 0;
+  const sampleIssue = (kind, id) => {
+    inconsistencyCount++;
+    if (inconsistencies.length < 20) inconsistencies.push({ tipo: kind, id: String(id || '').slice(0, 100) });
+  };
+  const eventById = new Map();
+  const eventIds = new Map(), dedupeKeys = new Map();
+  const addIndex = (map, key, event) => { const k = String(key || ''); if (!k) return; if (!map.has(k)) map.set(k, []); map.get(k).push(event); };
+  events.forEach(event => { addIndex(eventIds, event.evento_id, event); addIndex(dedupeKeys, event.dedupe_key, event); });
+  eventIds.forEach((rows, id) => { if (rows.length !== 1) sampleIssue('evento_id_duplicado', id); else eventById.set(id, rows[0]); });
+  dedupeKeys.forEach((rows, key) => { if (rows.length !== 1) sampleIssue('clave_evento_duplicada', key); });
+  events.forEach(event => {
+    if (!NOTIFICACION_V19_EVENTOS.includes(String(event.evento_codigo || ''))) sampleIssue('evento_codigo_desconocido', event.evento_id);
+    if (!NOTIFICACION_V19_ESTADOS_EVENTO.includes(String(event.estado || ''))) sampleIssue('estado_evento_desconocido', event.evento_id);
+    if (!event.evento_id || !event.dedupe_key || !event.creado_en) sampleIssue('evento_sin_identidad_o_fecha', event.evento_id);
+    try { notificacionV19ValidarEvento_(ctx, { ...event, estado: '', procesado_en: '', ultimo_error: '' }); }
+    catch (_) { sampleIssue('evento_contenido_invalido', event.evento_id); }
+  });
+  const deliveryIds = new Map(), deliveryKeys = new Map();
+  deliveries.forEach(delivery => {
+    addIndex(deliveryIds, delivery.notificacion_id, delivery);
+    addIndex(deliveryKeys, delivery.clave_deduplicacion, delivery);
+    if (!eventById.has(String(delivery.evento_id || ''))) sampleIssue('entrega_sin_evento', delivery.notificacion_id);
+    if (!NOTIFICACION_V19_ESTADOS.includes(String(delivery.estado || ''))) sampleIssue('estado_entrega_desconocido', delivery.notificacion_id);
+    const linkedEvent = eventById.get(String(delivery.evento_id || ''));
+    if (linkedEvent && (delivery.movimiento_id !== linkedEvent.movimiento_id || delivery.evento_codigo !== linkedEvent.evento_codigo || delivery.canal !== 'EMAIL')) {
+      sampleIssue('entrega_con_relacion_o_canal_contradictorio', delivery.notificacion_id);
+    }
+    if (linkedEvent && ['ENVIANDO', 'ENVIADA', 'INCIERTA'].includes(String(delivery.estado || '')) && linkedEvent.estado !== 'PROCESADO') {
+      sampleIssue('entrega_activa_sin_evento_materializado', delivery.notificacion_id);
+    }
+  });
+  deliveryIds.forEach((rows, id) => { if (rows.length !== 1) sampleIssue('notificacion_id_duplicado', id); });
+  deliveryKeys.forEach((rows, key) => { if (rows.length !== 1) sampleIssue('clave_entrega_duplicada', key); });
+  const deliveriesByEvent = new Map();
+  deliveries.forEach(delivery => {
+    const id = String(delivery.evento_id || '');
+    if (!deliveriesByEvent.has(id)) deliveriesByEvent.set(id, []);
+    deliveriesByEvent.get(id).push(delivery);
+  });
+  events.forEach(event => {
+    const related = deliveriesByEvent.get(String(event.evento_id || '')) || [];
+    if (event.estado === 'PENDIENTE' && related.length) sampleIssue('evento_pendiente_con_entregas_parciales', event.evento_id);
+    if (event.estado === 'PROCESADO' && !event.procesado_en) sampleIssue('evento_procesado_sin_timestamp', event.evento_id);
+    if (event.estado === 'ERROR' && !String(event.ultimo_error || '').trim()) sampleIssue('evento_error_sin_detalle', event.evento_id);
+    if (event.estado === 'PROCESADO' && related.some(row => !['PENDIENTE', 'ENVIANDO', 'ENVIADA', 'ERROR', 'INCIERTA', 'DESCARTADA'].includes(String(row.estado || '')))) {
+      sampleIssue('evento_procesado_con_entrega_invalida', event.evento_id);
+    }
+  });
+
+  const eligibleAll = events.filter(event => event.estado === 'PENDIENTE' && ['NEGOCIO', 'ALERTA'].includes(event.origen) &&
+    notificacionV19EventoDentroCorte_(event, config.desde) &&
+    (event.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_ || notificacionV19SalidaDespachoHabilitado_(ctx)));
+  const estimatedBatch = notificacionV19OrdenarEventosCola_(eligibleAll, NOTIFICACION_V19_MAX_LOTE);
+  const audienceRows = ctxLeerTablaV18_(ctx, 'Audiencias');
+  const batchPreviews = estimatedBatch.map(event => {
+    try {
+      const ruleResolution = notificacionV19ResolverReglas_(ctx, event);
+      const recipientResolution = notificacionV19ResolverDestinatarios_(ctx, event);
+      const resolved = recipientResolution.destinatarios || [];
+      const modeRecipients = config.modo === 'PRUEBA'
+        ? (config.emailPrueba ? [config.emailPrueba] : [])
+        : resolved.map(row => row.email);
+      const eventRules = ruleResolution.reglas.map(rule => ({ regla_id: clip(rule.regla_id, 100), operacion_id: clip(rule.operacion_id || 'GENERAL', 80),
+        destinatario_tipo: clip(rule.destinatario_tipo, 40), audiencia_id: rule.destinatario_tipo === 'AUDIENCIA' ? clip(rule.destinatario_ref, 120) : '', canal: clip(rule.canal, 20) }));
+      const allAudienceIds = [...new Set(eventRules.filter(rule => rule.audiencia_id).map(rule => rule.audiencia_id))];
+      const audiences = allAudienceIds.slice(0, 10).map(id => {
+        const audience = audienceRows.find(row => String(row.audiencia_id || '') === id);
+        return { audiencia_id: clip(id), codigo: clip(audience && audience.codigo || '(AUSENTE)', 80) };
+      });
+      const existing = deliveriesByEvent.get(String(event.evento_id || '')) || [];
+      const problems = (ruleResolution.diagnosticos || []).map(row => row.tipo).concat((recipientResolution.diagnosticos || []).map(row => row.tipo));
+      return { evento_id: clip(event.evento_id), evento_codigo: clip(event.evento_codigo, 80), movimiento_id: clip(event.movimiento_id), operacion_id: clip(event.operacion_id, 80),
+        estado: event.estado, reglas_aplicables_total: eventRules.length, reglas_aplicables: eventRules.slice(0, 10), reglas_omitidas: Math.max(0, eventRules.length - 10),
+        audiencias_total: allAudienceIds.length, audiencias: audiences, audiencias_omitidas: Math.max(0, allAudienceIds.length - 10), destinatarios_resueltos_count: resolved.length,
+        destinatarios_resueltos: resolved.slice(0, 5).map(row => clip(row.email, 254)), destinatarios_resueltos_omitidos: Math.max(0, resolved.length - 5),
+        modo_entrega_estimado: config.modo || 'INVALIDO', destinatarios_entrega_estimada: [...new Set(modeRecipients)].slice(0, 5).map(email => clip(email, 254)),
+        entregas_existentes: existing.length, entregas_pendientes_envio: existing.filter(row => ['PENDIENTE', 'ERROR'].includes(row.estado)).length,
+        diagnosticos: [...new Set(problems)].slice(0, 8) };
+    } catch (error) {
+      sampleIssue('no_se_pudo_resolver_evento_para_previsualizacion', event.evento_id);
+      return { evento_id: clip(event.evento_id), evento_codigo: clip(event.evento_codigo, 80), operacion_id: clip(event.operacion_id, 80),
+        estado: event.estado, bloqueado: true, motivo: notificacionV19SanitizarError_(error) };
+    }
+  });
+
+  const statusDeliveryByEvent = event => {
+    const related = deliveriesByEvent.get(String(event.evento_id || '')) || [];
+    const counts = Object.fromEntries(NOTIFICACION_V19_ESTADOS.map(state => [state, 0]));
+    counts.DESCONOCIDO = 0;
+    related.forEach(row => { const state = String(row.estado || ''); counts[Object.prototype.hasOwnProperty.call(counts, state) ? state : 'DESCONOCIDO']++; });
+    return counts;
+  };
+  const targetMoves = movements.filter(move => String(move.codigo || '') === 'OFF-2026-0007');
+  const targetMoveIds = new Set(targetMoves.map(move => String(move.movimiento_id || '')));
+  const targetEvents = events.filter(event => targetMoveIds.has(String(event.movimiento_id || '')) && event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
+  const remainingTries = delivery => Number(delivery.intentos || 0) < NOTIFICACION_V19_MAX_INTENTOS;
+  const candidateDeliveries = deliveries.filter(delivery => {
+    if (delivery.modo !== config.modo || !['PENDIENTE', 'ERROR'].includes(delivery.estado) || !remainingTries(delivery)) return false;
+    const event = eventById.get(String(delivery.evento_id || ''));
+    if (!event || event.estado !== 'PROCESADO' || !['NEGOCIO', 'ALERTA'].includes(event.origen) ||
+        !notificacionV19EventoDentroCorte_(event, config.desde)) return false;
+    if (event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ &&
+        (!notificacionV19SalidaDespachoHabilitado_(ctx) || !notificacionV19EntregaSalidaDestinatarioAutorizado_(ctx, event, delivery))) return false;
+    return true;
+  });
+  const urgentDeliveries = candidateDeliveries.filter(delivery => eventById.get(String(delivery.evento_id)).evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
+  const ordinaryDeliveries = candidateDeliveries.filter(delivery => eventById.get(String(delivery.evento_id)).evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_);
+  const orderedDeliveryPreview = [];
+  let urgentStreak = 0;
+  while (orderedDeliveryPreview.length < NOTIFICACION_V19_MAX_LOTE && (urgentDeliveries.length || ordinaryDeliveries.length)) {
+    const takeUrgent = urgentDeliveries.length && (urgentStreak < NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_ || !ordinaryDeliveries.length);
+    const delivery = takeUrgent ? urgentDeliveries.shift() : ordinaryDeliveries.shift();
+    const event = eventById.get(String(delivery.evento_id || ''));
+    orderedDeliveryPreview.push({ evento_id: clip(event.evento_id), evento_codigo: clip(event.evento_codigo, 80), notificacion_id: clip(delivery.notificacion_id),
+      estado: clip(delivery.estado, 40), intentos: Number(delivery.intentos || 0), destinatario: clip(delivery.destinatario, 254), modo: clip(delivery.modo, 20) });
+    urgentStreak = takeUrgent ? urgentStreak + 1 : 0;
+  }
+  const targetConfirmation = targetMoves.length === 1 ? notificacionV19SalidaValidarConfirmacionPersistida_(ctx, targetMoves[0]) : null;
+  const targetExpected = targetConfirmation && targetConfirmation.estado === 'CONFIRMACION_COMPLETA'
+    ? notificacionV19SalidaEventoEsperado_(ctx, targetConfirmation) : null;
+  const exitOutbox = notificacionV19DiagnosticarSalidaEfectiva_(ctx);
+  const targetOutbox = targetEvents.length ? targetEvents.slice(0, 20).map(event => ({ evento_id: clip(event.evento_id), estado: event.estado,
+    operacion_id: event.operacion_id, entregas: statusDeliveryByEvent(event),
+    coincide_con_confirmacion: !!(targetExpected && notificacionV19SalidaCoincideEvento_(event, targetExpected)),
+    eventos_con_mismo_id: (eventIds.get(String(event.evento_id || '')) || []).length,
+    eventos_con_misma_clave: (dedupeKeys.get(String(event.dedupe_key || '')) || []).length })) : null;
+  const triggerState = verificarTriggersNotificacionesV19();
+  const exactConfig = ['PROCEDIMIENTOS_V19_ACTIVO', 'NOTIFICACIONES_V19_ACTIVAS', 'NOTIFICACIONES_V19_MODO', 'NOTIFICACIONES_V19_DESDE']
+    .map(key => { const state = configValue(key); return { clave: key, filas: state.count, valor: state.count === 1 ? state.value : null }; });
+  const blockers = [];
+  const hasPendingExit = estimatedBatch.some(event => event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
+  if (hasPendingExit && (procedures.count !== 1 || procedures.value.toUpperCase() !== 'SI')) {
+    blockers.push('PROCEDIMIENTOS_V19_ACTIVO no está exactamente en SI; el evento prioritario de salida no sería elegible.');
+  }
+  if (notifications.count !== 1 || notifications.value.toUpperCase() !== 'SI') blockers.push('NOTIFICACIONES_V19_ACTIVAS no está exactamente en SI.');
+  if (config.problemas.length) blockers.push(...config.problemas);
+  if (!notificacionV19FechaDesde_(config.desde)) blockers.push('NOTIFICACIONES_V19_DESDE no contiene un corte válido.');
+  if (!triggerState.completo) blockers.push('No están instalados ambos triggers; el despacho automático está deshabilitado (el procesador manual sigue siendo un escritor y no se debe ejecutar en esta fase).');
+  if (estimatedBatch.some(event => event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_) && !notificacionV19SalidaDespachoHabilitado_(ctx)) {
+    blockers.push('La barrera del circuito de salida efectiva impide el despacho de sus eventos.');
+  }
+  const automaticDispatchAvailable = triggerState.completo && notifications.count === 1 && notifications.value.toUpperCase() === 'SI' && !config.problemas.length &&
+    !!notificacionV19FechaDesde_(config.desde) &&
+    (!hasPendingExit || notificacionV19SalidaDespachoHabilitado_(ctx));
+  const result = {
+    solo_lectura: true, esquema: '1.7.0', encabezados_verificados: true,
+    eventos_total: events.length, eventos_por_tipo_y_estado: typeStatus,
+    eventos: { pendientes_materializacion: eventStatus.PENDIENTE, procesados_materializados: eventStatus.PROCESADO,
+      fallidos: eventStatus.ERROR, procesando: eventStatus.PROCESANDO, descartados: eventStatus.DESCARTADO, estados_desconocidos: unknownEventStates,
+      elegibles_por_corte_y_origen_si_se_habilita: eligibleAll.length, fuera_del_lote_por_limite: Math.max(0, eligibleAll.length - estimatedBatch.length),
+      lote_estimado: estimatedBatch.length, lote_maximo: NOTIFICACION_V19_MAX_LOTE },
+    entregas: { total: deliveries.length, por_estado: deliveryStatus, estados_desconocidos: unknownDeliveryStates,
+      pendientes_envio: deliveryStatus.PENDIENTE, errores: deliveryStatus.ERROR,
+      pendientes_o_error: deliveryStatus.PENDIENTE + deliveryStatus.ERROR, inciertas: deliveryStatus.INCIERTA,
+      enviando: deliveryStatus.ENVIANDO, enviadas: deliveryStatus.ENVIADA,
+      muestra: deliveries.slice(0, 20).map(delivery => ({ notificacion_id: clip(delivery.notificacion_id), evento_id: clip(delivery.evento_id),
+        estado: clip(delivery.estado, 40), intentos: Number(delivery.intentos || 0), destinatario: clip(delivery.destinatario, 254), modo: clip(delivery.modo, 20) })),
+      muestra_omitida: Math.max(0, deliveries.length - 20) },
+    inconsistencias: { total: inconsistencyCount, muestras_limitadas: inconsistencies },
+    evento_salida_off_2026_0007: targetEvents.length ? { total: targetEvents.length, omitidos: Math.max(0, targetEvents.length - 20), eventos: targetOutbox } :
+      { encontrado: false, movimiento_encontrado: targetMoves.length === 1,
+        confirmacion: targetConfirmation ? targetConfirmation.estado : 'NO_VERIFICABLE',
+        outbox_ausente: !!(targetConfirmation && targetConfirmation.estado === 'CONFIRMACION_COMPLETA'),
+        motivo: targetConfirmation && targetConfirmation.motivo || '' },
+    integridad_outbox_salida: { confirmaciones_completas: exitOutbox.confirmacion_completa,
+      confirmaciones_sin_evento: exitOutbox.outbox_ausente, confirmaciones_parciales_o_invalidas: exitOutbox.confirmacion_parcial_o_invalida,
+      eventos_duplicados_o_contradictorios: exitOutbox.outbox_duplicado_o_contradictorio,
+      transiciones_laborales_pendientes: exitOutbox.transicion_laboral_pendiente,
+      casos: exitOutbox.casos.slice(0, 10), casos_omitidos: Math.max(0, exitOutbox.casos_totales - Math.min(10, exitOutbox.casos.length)) },
+    lote_estimado_detalle: batchPreviews,
+    entregas_que_podrian_reservarse: { candidatas: candidateDeliveries.length, lote_estimado: orderedDeliveryPreview.length,
+      lote_maximo: NOTIFICACION_V19_MAX_LOTE, detalle: orderedDeliveryPreview },
+    bloqueos_actuales: { configuracion_requerida: exactConfig, notificaciones_activas: notifications.count === 1 && notifications.value.toUpperCase() === 'SI',
+      triggers: triggerState, automatizacion_disponible: automaticDispatchAvailable,
+      procesador_manual_disponible: true, barrera_salida_efectiva_abierta: salidaEfectivaV19BarreraAbierta_(), motivos: [...new Set(blockers)] },
+    distinciones: { evento_pendiente: 'espera materialización; todavía no es una entrega', evento_procesado: 'entregas materializadas, no enviadas necesariamente',
+      entrega_pendiente: 'espera reserva/envío; ERROR solo es reintentable según la política vigente', enviada: 'MailApp retornó, no confirma recepción', incierta: 'no se reenvía automáticamente' }
+  };
+  return result;
+}
+
 const NOTIFICACION_V19_RECUPERAR_SALIDA_INTENT_ACTION_ = 'RECUPERAR_MATERIALIZACION_SALIDA_V19_INTENCION';
 const NOTIFICACION_V19_RECUPERAR_SALIDA_DONE_ACTION_ = 'RECUPERAR_MATERIALIZACION_SALIDA_V19_VERIFICADA';
 
