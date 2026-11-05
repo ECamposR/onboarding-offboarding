@@ -80,6 +80,7 @@ function pruebaSalidaEfectivaV19Pura() {
 
 function pruebaSalidaEfectivaV19ServicioContextoPura() {
   const assert = (ok, message) => { if (!ok) throw new Error('Salida efectiva V1.9 servicio: ' + message); };
+  const originalBarrier = salidaEfectivaV19BarreraAbierta_;
   const tableNames = ['Configuracion', 'Movimientos', 'Personas', 'Operaciones', 'Usuarios', 'Permisos',
     'PerfilesProceso', 'ReglasResponsables', 'ContinuidadAccesos', 'Auditoria'];
   const createFixture = (options) => {
@@ -277,6 +278,7 @@ function pruebaSalidaEfectivaV19ServicioContextoPura() {
     assert(disabled && writes === 0, 'wrapper bloquea escritura con el motor desactivado');
   } finally { ctxCrearV18_ = originalCtxFactory; LockService.getScriptLock = originalLockFactory; ctxEscribirRangoV18_ = originalWriterForGate; }
   fixture = createFixture({ flag: 'SI' });
+  globalThis.salidaEfectivaV19BarreraAbierta_ = () => false;
   ctxCrearV18_ = () => fixture.ctx;
   LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
   ctxEscribirRangoV18_ = (...args) => { writes++; return originalWriterForGate(...args); };
@@ -284,8 +286,9 @@ function pruebaSalidaEfectivaV19ServicioContextoPura() {
     let eventGate = false;
     try { salidaEfectivaV19ConfirmarInterno_('M-SE', '2026-10-28'); }
     catch (error) { eventGate = /despacho prioritario a IT/.test(error.message); }
-    assert(eventGate && writes === 0, 'flag activo no habilita confirmación hasta validar el circuito prioritario IT');
-  } finally { ctxCrearV18_ = originalCtxFactory; LockService.getScriptLock = originalLockFactory; ctxEscribirRangoV18_ = originalWriterForGate; }
+    assert(eventGate && writes === 0, 'flag activo no habilita confirmación cuando la barrera IT está cerrada');
+  } finally { ctxCrearV18_ = originalCtxFactory; LockService.getScriptLock = originalLockFactory;
+    ctxEscribirRangoV18_ = originalWriterForGate; globalThis.salidaEfectivaV19BarreraAbierta_ = originalBarrier; }
   let contextReads = 0;
   ctxCrearV18_ = () => { contextReads++; return fixture.ctx; };
   LockService.getScriptLock = () => ({ tryLock: () => false, releaseLock: () => {} });
@@ -294,7 +297,8 @@ function pruebaSalidaEfectivaV19ServicioContextoPura() {
     try { salidaEfectivaV19ConfirmarInterno_('M-SE', '2026-10-28'); } catch (error) { locked = /ScriptLock/.test(error.message); }
     assert(locked && contextReads === 0, 'concurrencia: no lee ni escribe si no obtiene ScriptLock');
   } finally { ctxCrearV18_ = originalCtxFactory; LockService.getScriptLock = originalLockFactory; }
-  return { ok: true, escenarios: 18, escrituras_mock: true, eventos_reales: false };
+  return { ok: true, escenarios: 18, escrituras_mock: true, eventos_reales: false,
+    barrera_abierta_en_codigo: salidaEfectivaV19BarreraAbierta_() };
 }
 
 function pruebaSalidaEfectivaV19RecalculoOffboardingPura() {
@@ -340,7 +344,8 @@ function pruebaSalidaEfectivaV19EstadoUIYWebAdapterPura() {
   assert(salidaEfectivaV19EstadoResumen_({ ...managed, fecha_salida_real_confirmada: '2026-10-30', salida_efectiva_confirmada_por_usuario_id: 'U1',
     salida_efectiva_confirmada_por_email: 'hr@example.test', salida_efectiva_confirmada_at: '2026-10-30T18:00:00Z' }).estado === 'CONFIRMADA', 'confirmación se deriva del conjunto de campos explícitos');
 
-  const names = ['ctxFilasPorIndiceV18_', 'salidaEfectivaV19ExigirResponsableYPermiso_', 'procedimientosV19FlagActivo_', 'Utilities', 'Session'];
+  const names = ['ctxFilasPorIndiceV18_', 'salidaEfectivaV19ExigirResponsableYPermiso_', 'procedimientosV19FlagActivo_',
+    'salidaEfectivaV19BarreraAbierta_', 'Utilities', 'Session'];
   const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
   try {
     globalThis.ctxFilasPorIndiceV18_ = (_ctx, table, key, value) => {
@@ -358,7 +363,12 @@ function pruebaSalidaEfectivaV19EstadoUIYWebAdapterPura() {
     globalThis.Session = { getScriptTimeZone: () => 'America/El_Salvador' };
     const authorized = { usuario_id: 'U1', email: 'hr@example.test', permisos: [{ rol: 'RRHH', operacion_id: 'MX-01' }] };
     const ui = salidaEfectivaV19EstadoAccionUI_({}, managed, authorized);
-    assert(ui.visible && ui.autorizada && !ui.habilitada && ui.motivo && ui.fecha_hoy_operacion === '2026-10-30', 'actor autorizado ve acción deshabilitada y barrera explicada');
+    assert(ui.visible && ui.autorizada && ui.habilitada && !ui.motivo && ui.barrera_abierta && ui.fecha_hoy_operacion === '2026-10-30',
+      'actor autorizado ve acción disponible cuando la barrera de código está abierta');
+    globalThis.salidaEfectivaV19BarreraAbierta_ = () => false;
+    const closedUi = salidaEfectivaV19EstadoAccionUI_({}, managed, authorized);
+    assert(closedUi.visible && closedUi.autorizada && !closedUi.habilitada && closedUi.motivo && !closedUi.barrera_abierta,
+      'la simulación de barrera cerrada conserva la acción visible, deshabilitada y explicada');
     const denied = salidaEfectivaV19EstadoAccionUI_({}, managed, { ...authorized, permisos: [] });
     assert(!denied.visible && !denied.autorizada, 'no se muestra confirmación a usuario fuera del rol/alcance');
   } finally { names.forEach(name => { globalThis[name] = saved[name]; }); }
@@ -377,5 +387,5 @@ function pruebaSalidaEfectivaV19EstadoUIYWebAdapterPura() {
     try { apiWebConfirmarSalidaEfectivaV19({ movimiento_id: 'M-API', fecha_salida_real: '30-10-2026' }); } catch (_) { invalid = true; }
     assert(invalid && args[0] === 'M-API', 'fecha mal formada se rechaza antes de invocar el servicio');
   } finally { apiNames.forEach(name => { globalThis[name] = apiSaved[name]; }); }
-  return { ok: true, escenarios: 8, barrera_real_cerrada: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === false };
+  return { ok: true, escenarios: 9, barrera_real_abierta: salidaEfectivaV19BarreraAbierta_() };
 }

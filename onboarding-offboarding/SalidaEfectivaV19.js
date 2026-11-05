@@ -36,7 +36,7 @@ function salidaEfectivaV19EstadoResumen_(movimiento) {
 
 /** Proyección segura para la UI: autoridad por resolver/permisos actuales, y circuito visible pero cerrado. */
 function salidaEfectivaV19EstadoAccionUI_(ctx, movimiento, perfil) {
-  const result = { visible: false, autorizada: false, habilitada: false, barrera_abierta: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === true,
+  const result = { visible: false, autorizada: false, habilitada: false, barrera_abierta: salidaEfectivaV19BarreraAbierta_(),
     motivo: '', fecha_hoy_operacion: '' };
   try {
     if (!salidaEfectivaV19EsMovimientoGestionado_(movimiento)) return result;
@@ -148,9 +148,14 @@ function salidaEfectivaV19FechaPuedeAplicarTransicionLegacy_(movimiento) {
   return !salidaEfectivaV19EsMovimientoGestionado_(movimiento);
 }
 
-// 2I-B2C solo prepara el outbox. Mantener el servicio sin operación hasta que
-// la audiencia IT, la prioridad de despacho y el circuito completo se validen.
-const SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ = false;
+// Habilitación limitada al proyecto actual de desarrollo. Para volver a cerrar
+// el circuito, cambiar esta constante a false y sincronizar el proyecto.
+const SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ = true;
+
+/** Única lectura interna de la barrera; los tests pueden simularla sin cambiar la constante. */
+function salidaEfectivaV19BarreraAbierta_() {
+  return SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === true;
+}
 
 function salidaEfectivaV19TransicionLegacyPorFecha_(movimiento, hoyLocal, fechaPrevista) {
   return salidaEfectivaV19FechaPuedeAplicarTransicionLegacy_(movimiento) &&
@@ -494,7 +499,7 @@ function salidaEfectivaV19ConfirmarInterno_(movimientoId, fechaSalidaReal) {
     const ctx = ctxCrearV18_();
     salidaEfectivaV19ExigirEsquema17_(ctx);
     if (!procedimientosV19FlagActivo_(ctx)) throw new Error('PROCEDIMIENTOS_V19_ACTIVO=NO; no se admiten confirmaciones operativas.');
-    if (SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== true) {
+    if (!salidaEfectivaV19BarreraAbierta_()) {
       throw new Error('La confirmación permanece cerrada hasta completar y validar el despacho prioritario a IT.');
     }
     if (typeof NOTIFICACION_V19_EVENTOS === 'undefined' || !NOTIFICACION_V19_EVENTOS.includes('SALIDA_EFECTIVA_CONFIRMADA') ||

@@ -232,6 +232,13 @@ function pruebaCerrarPrimerLoteFallidoDatosSinteticosV19Pura_() {
 }
 
 function pruebaDatosSinteticosV19Pura() {
+  const originalGate = globalThis.salidaEfectivaV19BarreraAbierta_;
+  globalThis.salidaEfectivaV19BarreraAbierta_ = () => false;
+  try { return pruebaDatosSinteticosV19PuraInterna_(); }
+  finally { globalThis.salidaEfectivaV19BarreraAbierta_ = originalGate; }
+}
+
+function pruebaDatosSinteticosV19PuraInterna_() {
   const assert = (ok, message) => { if (!ok) throw new Error('Prueba de datos sintéticos: ' + message); };
   assert(pruebaDatosSinteticosV19RegresionAltaServicio_().ok, 'regresión integrada ejecuta la creación real SV-SS-ALTA hasta las escrituras simuladas');
   assert(pruebaDatosSinteticosV19DiagnosticoCompactoPura_().ok, 'resumen diagnóstico compacto, relaciones, anomalías, referencias y lectura por tabla');
@@ -1281,7 +1288,7 @@ function datosSinteticosV19Planificar_(admin, paraCrear) {
   const flags = Object.fromEntries(config.map(r => [String(r.clave || ''), String(r.valor || '').trim().toUpperCase()]));
   if (flags.PROCEDIMIENTOS_V19_ACTIVO !== 'SI') bloqueos.push('PROCEDIMIENTOS_V19_ACTIVO debe habilitarse administrativamente antes de crear movimientos V1.9; esta función no cambia flags.');
   DATOS_SINTETICOS_V19_FLAGS_CERRADOS_.forEach(k => { if (flags[k] !== 'NO') bloqueos.push(k + ' debe permanecer en NO.'); });
-  if (typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === 'undefined' || SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== false) bloqueos.push('La barrera de salida efectiva no está cerrada en código.');
+  if (salidaEfectivaV19BarreraAbierta_()) bloqueos.push('La barrera de salida efectiva no está cerrada en código.');
   let triggers = [];
   try { triggers = ScriptApp.getProjectTriggers(); } catch (e) { bloqueos.push('No se pudo verificar el estado de triggers.'); }
   const handlersV19 = typeof NOTIFICACION_V19_TRIGGER_CICLO !== 'undefined'

@@ -1376,8 +1376,10 @@ function pruebaDetalleSalidaEfectivaV19ContextoPura() {
   const originals = {
     createContext: globalThis.ctxCrearV18_,
     resolveProfile: globalThis.authPerfilContextoV18_,
-    attachMetrics: globalThis.perfV18AdjuntarMetricasDB_
+    attachMetrics: globalThis.perfV18AdjuntarMetricasDB_,
+    exitBarrier: globalThis.salidaEfectivaV19BarreraAbierta_
   };
+  globalThis.salidaEfectivaV19BarreraAbierta_ = () => false;
   globalThis.ctxCrearV18_ = () => ctx;
   globalThis.authPerfilContextoV18_ = () => currentProfile;
   globalThis.perfV18AdjuntarMetricasDB_ = () => {};
@@ -1402,6 +1404,13 @@ function pruebaDetalleSalidaEfectivaV19ContextoPura() {
         'El detalle conserva el estado operativo de la tarea: ' + item.id);
     });
 
+    globalThis.salidaEfectivaV19BarreraAbierta_ = () => true;
+    const enabled = readDetail('OFF-V19-100', authorized);
+    webTestAssertV18_(enabled.salida_efectiva_v19_accion.visible && enabled.salida_efectiva_v19_accion.autorizada &&
+      enabled.salida_efectiva_v19_accion.habilitada === true,
+      'Detalle habilita la confirmación solamente para la identidad autorizada cuando la barrera está abierta.');
+    globalThis.salidaEfectivaV19BarreraAbierta_ = () => false;
+
     const withoutRole = authConstruirPerfilContextoV18_(ctx, 'it-detalle@example.test');
     const denied = readDetail('OFF-V19-100', withoutRole);
     webTestAssertV18_(denied.ok && denied.salida_efectiva_v19_accion.visible === false &&
@@ -1422,10 +1431,11 @@ function pruebaDetalleSalidaEfectivaV19ContextoPura() {
     globalThis.ctxCrearV18_ = originals.createContext;
     globalThis.authPerfilContextoV18_ = originals.resolveProfile;
     globalThis.perfV18AdjuntarMetricasDB_ = originals.attachMetrics;
+    globalThis.salidaEfectivaV19BarreraAbierta_ = originals.exitBarrier;
   }
 
-  return { ok: true, escenarios: 7, detalle: 'V1.9 abierto, permisos efectivos, legacy y onboarding preservados',
-    barrera_cerrada: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === false };
+  return { ok: true, escenarios: 8, detalle: 'V1.9 abierto, barrera cerrada simulada, permisos efectivos, legacy y onboarding preservados',
+    barrera_abierta: salidaEfectivaV19BarreraAbierta_() };
 }
 
 

@@ -42,6 +42,8 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
       alcance_tipo: 'GLOBAL', operacion_id: '', activo: true }],
     EventosNotificacion: [], Notificaciones: [], Tareas: [], Alertas: []
   };
+  records.Movimientos.push({ ...records.Movimientos[0], movimiento_id: 'M-WRAPPER', codigo: 'OFF-TEST-02', persona_id: 'P-WRAPPER' });
+  records.Personas.push({ persona_id: 'P-WRAPPER', nombre_completo: 'Fixture de wrapper', estado_laboral: 'ACTIVO' });
   const sheets = {};
   tableNames.forEach(table => {
     const matrix = [DB[table], ...records[table].map(record => DB[table].map(column =>
@@ -68,7 +70,8 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
   const profile = { usuario_id: 'U-ACTOR', email: 'actor@example.test', roles: ['RRHH'],
     permisos: [{ rol: 'RRHH', operacion_id: 'SV-SS' }] };
   const saved = { gate: notificacionV19SalidaDespachoHabilitado_, ids: dbNuevoId_, auth: authExigirAdminGlobal_,
-    createContext: ctxCrearV18_, insert: notificacionV19InsertarFilasLogicas_, worker: procesarNotificacionesPendientesV19_ };
+    createContext: ctxCrearV18_, insert: notificacionV19InsertarFilasLogicas_, worker: procesarNotificacionesPendientesV19_,
+    circuitBarrier: salidaEfectivaV19BarreraAbierta_, profile: authPerfilContextoV18_ };
   let generatedId = 0;
   try {
     dbNuevoId_ = () => 'INT-DELIVERY-' + (++generatedId);
@@ -118,6 +121,8 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
       ctxLeerTablaV18_(ctx, 'Notificaciones').length === 1, 'ciclo real selecciona y materializa; el fallo parcial deja entrega deduplicable y evento ERROR');
     notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'PROCEDIMIENTOS_V19_ACTIVO', { valor: 'NO' });
     notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'NO' });
+    // La reconciliación administrativa exige circuito cerrado; solo se simula el cambio en este fixture.
+    salidaEfectivaV19BarreraAbierta_ = () => false;
     const recovered = notificacionV19RecuperarEventoErrorSalidaInterno_(event.evento_id);
     assert(recovered.ok && recovered.estado === 'RECUPERADA_Y_VERIFICADA' && recovered.correo_enviado === false &&
       ctxLeerTablaV18_(ctx, 'Auditoria').some(row => row.accion === NOTIFICACION_V19_RECUPERAR_SALIDA_DONE_ACTION_),
@@ -125,6 +130,7 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
     const recoveryAgain = notificacionV19RecuperarEventoErrorSalidaInterno_(event.evento_id);
     assert(recoveryAgain.estado === 'YA_RECUPERADA', 'reintento de recuperación es idempotente');
 
+    salidaEfectivaV19BarreraAbierta_ = saved.circuitBarrier;
     notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'PROCEDIMIENTOS_V19_ACTIVO', { valor: 'SI' });
     notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'SI' });
     const cycle = procesarCicloNotificacionesV19({ ctx });
@@ -179,6 +185,24 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
       'errores conocidos y ambiguos mantienen su semántica sin MailApp real');
     assert(ctxLeerTablaV18_(ctx, 'Auditoria').filter(row => row.accion === 'CONFIRMAR_SALIDA_EFECTIVA').length === 1,
       'la integración deja una auditoría de confirmación');
+    // Recorre el wrapper operativo real en un segundo movimiento ficticio. Con notificaciones NO,
+    // debe crear el outbox PENDIENTE sin materializar ni enviar mensajes.
+    notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'NO' });
+    ctxCrearV18_ = () => ctx;
+    authPerfilContextoV18_ = () => profile;
+    const wrapperResult = salidaEfectivaV19ConfirmarInterno_('M-WRAPPER', '2026-10-28');
+    const wrapperEventId = 'EV19:SALIDA_EFECTIVA:M-WRAPPER';
+    const wrapperAuditCount = ctxLeerTablaV18_(ctx, 'Auditoria').length;
+    const wrapperRepeat = salidaEfectivaV19ConfirmarInterno_('M-WRAPPER', '2026-10-28');
+    const wrapperEvent = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', wrapperEventId);
+    assert(wrapperResult.decision === 'CONFIRMADA' && wrapperResult.evento_encolado === true &&
+      wrapperRepeat.decision === 'YA_CONFIRMADA' && wrapperRepeat.evento_encolado === true &&
+      ctxLeerTablaV18_(ctx, 'EventosNotificacion').filter(item => item.evento_id === wrapperEventId).length === 1 &&
+      wrapperEvent.estado === 'PENDIENTE' && ctxLeerTablaV18_(ctx, 'Notificaciones').every(item => item.movimiento_id !== 'M-WRAPPER') &&
+      ctxLeerTablaV18_(ctx, 'Auditoria').length === wrapperAuditCount &&
+      ctxPorIndiceV18_(ctx, 'Personas', 'persona_id', 'P-WRAPPER').estado_laboral === 'INACTIVO' &&
+      ctxPorIndiceV18_(ctx, 'Movimientos', 'movimiento_id', 'M-WRAPPER').estado === 'EN_BAJA' && mockMailCalls === 1,
+      'wrapper real persiste y encola una sola vez, sin materializar, cerrar movimiento ni enviar con notificaciones NO');
     return { ok: true, etapas: ['confirmación core', 'reconciliación outbox', 'ciclo de notificaciones y materialización',
       'resolución IT 7 operaciones', 'prioridad', 'worker mock'], correos_mock: mockMailCalls,
       eventos_salida: ctxLeerTablaV18_(ctx, 'EventosNotificacion').filter(row => row.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_).length,
@@ -190,5 +214,7 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
     ctxCrearV18_ = saved.createContext;
     notificacionV19InsertarFilasLogicas_ = saved.insert;
     procesarNotificacionesPendientesV19_ = saved.worker;
+    salidaEfectivaV19BarreraAbierta_ = saved.circuitBarrier;
+    authPerfilContextoV18_ = saved.profile;
   }
 }

@@ -654,7 +654,7 @@ function notificacionV19DiagnosticoDespachoSalida_(ctx) {
       intervalo_trigger_minutos: 5, inmediatez_garantizada: false,
       activo: flag === 'SI' && notificationConfig.activas && notificacionV19SalidaDespachoHabilitado_(ctx) },
     barrera: { flag_procedimientos: flag || 'AUSENTE_O_DUPLICADO', motor_activo: flag === 'SI',
-      circuito_prioritario_listo_en_codigo: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === true,
+      circuito_prioritario_listo_en_codigo: salidaEfectivaV19BarreraAbierta_(),
       habilitado: notificacionV19SalidaDespachoHabilitado_(ctx), notificaciones_activas: notificationConfig.activas },
     triggers: triggerStatus,
     riesgos_entrega: ['MailApp no ofrece confirmación de recepción.', 'INCIERTA no se reenvía automáticamente; requiere revisión.',
@@ -1616,7 +1616,7 @@ function notificacionV19RecuperacionPlan_(ctx, eventId, profile) {
     const proc = flag('PROCEDIMIENTOS_V19_ACTIVO'), notifications = flag('NOTIFICACIONES_V19_ACTIVAS');
     if (proc.length !== 1 || String(proc[0].valor || '').trim().toUpperCase() !== 'NO') result.motivo_bloqueo.push('La barrera de procedimientos debe permanecer exactamente en NO.');
     if (notifications.length !== 1 || String(notifications[0].valor || '').trim().toUpperCase() !== 'NO') result.motivo_bloqueo.push('La barrera de notificaciones debe permanecer exactamente en NO.');
-    if (typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== 'undefined' && SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== false) result.motivo_bloqueo.push('La barrera de código del circuito IT debe permanecer cerrada.');
+    if (salidaEfectivaV19BarreraAbierta_()) result.motivo_bloqueo.push('La barrera de código del circuito IT debe permanecer cerrada.');
     const config = notificacionV19Config_(ctx);
     if (config.problemas.length || config.modo !== 'PRODUCCION') result.motivo_bloqueo.push('La configuración vigente no permite reconstruir una materialización de producción sin ambigüedad.');
 
@@ -1764,7 +1764,7 @@ function previsualizarRecuperacionEventosErrorSalidaEfectivaV19() {
     const config = ctxLeerTablaV18_(ctx, 'Configuracion');
     const proc = config.filter(row => row.clave === 'PROCEDIMIENTOS_V19_ACTIVO');
     const notif = config.filter(row => row.clave === 'NOTIFICACIONES_V19_ACTIVAS');
-    result.flags_cerrados = proc.length === 1 && notif.length === 1 && String(proc[0].valor || '').trim().toUpperCase() === 'NO' && String(notif[0].valor || '').trim().toUpperCase() === 'NO' && SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === false;
+    result.flags_cerrados = proc.length === 1 && notif.length === 1 && String(proc[0].valor || '').trim().toUpperCase() === 'NO' && String(notif[0].valor || '').trim().toUpperCase() === 'NO' && !salidaEfectivaV19BarreraAbierta_();
     const events = ctxLeerTablaV18_(ctx, 'EventosNotificacion').filter(event => event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ && event.estado === 'ERROR');
     result.candidatos_error = events.length;
     result.casos = events.slice(0, 20).map(event => notificacionV19RecuperacionPlan_(ctx, event.evento_id));
@@ -2008,7 +2008,7 @@ function diagnosticarIntegridadCircuitoSalidaEfectivaV19() {
       notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS') === 'SI' && verificarTriggersNotificacionesV19().completo }));
   result.barreras = { procedimientos: notificacionV19FlagExacto_(ctx, 'PROCEDIMIENTOS_V19_ACTIVO'),
     notificaciones: notificacionV19FlagExacto_(ctx, 'NOTIFICACIONES_V19_ACTIVAS'),
-    circuito_codigo_abierto: SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === true,
+    circuito_codigo_abierto: salidaEfectivaV19BarreraAbierta_(),
     triggers: verificarTriggersNotificacionesV19() };
   result.riesgos.push('MailApp no confirma recepción; ENVIADA solo significa que la llamada retornó.',
     'INCIERTA conserva resultado ambiguo y no se reenvía automáticamente.',
@@ -2915,7 +2915,7 @@ function notificacionV19MaterializarEvento_(ctx, eventoEntrada, opciones) {
 }
 
 function notificacionV19SalidaDespachoHabilitado_(ctx) {
-  if (typeof SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ === 'undefined' || SALIDA_EFECTIVA_V19_CIRCUITO_IT_LISTO_ !== true) return false;
+  if (!salidaEfectivaV19BarreraAbierta_()) return false;
   const flags = ctxLeerTablaV18_(ctx, 'Configuracion').filter(row => row.clave === 'PROCEDIMIENTOS_V19_ACTIVO');
   return flags.length === 1 && String(flags[0].valor || '').trim().toUpperCase() === 'SI';
 }

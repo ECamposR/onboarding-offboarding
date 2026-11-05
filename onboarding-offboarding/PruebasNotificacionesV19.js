@@ -286,6 +286,7 @@ function pruebaInstalacionAuditadaReglasITSalidaV19_(afirmar, invalid) {
 
 function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
   const baseContextFactory = ctxCrearV18_;
+  const originalBarrier = salidaEfectivaV19BarreraAbierta_;
   const actorEmail = 'rrhh@example.test';
   const movement = {
     movimiento_id: 'M-OUTBOX', persona_id: 'P-OUTBOX', codigo: 'OFF-OUTBOX', tipo: 'OFFBOARDING',
@@ -398,6 +399,7 @@ function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
       'continuidad pendiente queda como contexto y no bloquea la notificación');
     const laborPending = notificacionV19DiagnosticarSalidaEfectiva_(makeCtx({ personState: 'ACTIVO' }));
     afirmar(laborPending.transicion_laboral_pendiente === 1, 'diagnóstico distingue transición laboral pendiente');
+    salidaEfectivaV19BarreraAbierta_ = () => false;
     const gateEvent = { evento_id: 'GATE', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PENDIENTE', origen: 'NEGOCIO' };
     const gate = notificacionV19MaterializarEvento_(makeCtx({ events: [gateEvent] }), gateEvent);
     afirmar(gate.bloqueado === true && gate.error === 'despacho_prioritario_IT_pendiente' && mails === 0,
@@ -411,7 +413,7 @@ function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
       const closedWorkerCtx = makeCtx({ events: [{ ...gateEvent, estado: 'PROCESADO' }], deliveries: [preexistingDelivery] });
       afirmar(notificacionV19ReservarEntrega_(closedWorkerCtx, new Date(), 'PRUEBA', true) === null && mails === 0,
         'el worker tampoco reserva entregas preexistentes para el evento mientras el circuito IT siga cerrado');
-    } finally { LockService.getScriptLock = lockFactory; }
+    } finally { LockService.getScriptLock = lockFactory; salidaEfectivaV19BarreraAbierta_ = originalBarrier; }
 
     const originals = { admin: authExigirAdminGlobal_, ctx: ctxCrearV18_, lock: LockService.getScriptLock };
     let adminCalls = 0;
@@ -440,7 +442,7 @@ function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
       { estado: 'ERROR', ultimo_error: 'fixture: fallo durante materialización' });
     const savedRecovery = { auth: authExigirAdminGlobal_, context: ctxCrearV18_, resolver: notificacionV19ResolverDestinatarios_,
       lock: LockService.getScriptLock, logger: Logger.log, insert: notificacionV19InsertarFilasLogicas_,
-      insertRows: ctxInsertarFilasV18_ };
+      insertRows: ctxInsertarFilasV18_, barrier: salidaEfectivaV19BarreraAbierta_ };
     const createErrorFixture = () => {
       const fixture = makeCtx({});
       notificacionV19ActualizarFila_(fixture, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'NO' });
@@ -457,6 +459,7 @@ function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
     LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
     Logger.log = () => {};
     try {
+      salidaEfectivaV19BarreraAbierta_ = () => false;
       const preview = previsualizarRecuperacionEventosErrorSalidaEfectivaV19();
       afirmar(preview.solo_lectura && preview.candidatos_error === 1 && preview.recuperables === 1 &&
         ctxLeerTablaV18_(recoveryCtx, 'Auditoria').every(row => !String(row.evento_id || '').includes('RECUPERAR_MATERIALIZACION')),
@@ -594,9 +597,11 @@ function pruebaOutboxSalidaEfectivaV19_(afirmar, invalid) {
       notificacionV19ResolverDestinatarios_ = savedRecovery.resolver; LockService.getScriptLock = savedRecovery.lock;
       Logger.log = savedRecovery.logger; notificacionV19InsertarFilasLogicas_ = savedRecovery.insert;
       ctxInsertarFilasV18_ = savedRecovery.insertRows;
+      salidaEfectivaV19BarreraAbierta_ = savedRecovery.barrier;
     }
     return { ok: true, escenarios: 30, eventos_creados_en_fixtures: true, envios: 0 };
   } finally {
+    salidaEfectivaV19BarreraAbierta_ = originalBarrier;
     if (typeof MailApp !== 'undefined' && originalMail) MailApp.sendEmail = originalMail;
   }
 }
@@ -770,7 +775,7 @@ function pruebaColaPrioritariaSalidaV19_(afirmar) {
   afirmar(JSON.stringify(ordered) === JSON.stringify(['P1', 'P2', 'P3', 'N-OLD', 'P4', 'N2']),
     'prioriza salida de forma determinista y atiende FIFO ordinario tras un máximo de tres eventos prioritarios');
   afirmar(!notificacionV19SalidaDespachoHabilitado_(ctxCrearV18_({ esquemas: { Configuracion: DB.Configuracion }, spreadsheetFactory: () => ({ getSheetByName: () => ctxPruebaHojaDBV18_([DB.Configuracion, ['PROCEDIMIENTOS_V19_ACTIVO', 'NO', '']]) }) })),
-    'la cola mantiene bloqueado el nuevo evento con flag NO y barrera de código cerrada');
+    'la cola mantiene bloqueado el evento prioritario con PROCEDIMIENTOS_V19_ACTIVO=NO aunque la barrera de código esté abierta');
 
   const eventRecords = [
     { evento_id: 'EV-U1', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, estado: 'PENDIENTE', origen: 'NEGOCIO', creado_en: new Date('2026-10-20T00:00:00Z') },
