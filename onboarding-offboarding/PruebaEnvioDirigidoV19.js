@@ -1,7 +1,7 @@
 /**
  * Preparación de prueba dirigida para la única salida efectiva autorizada.
- * La única función pública de este archivo es de solo lectura. Los servicios
- * con escritura quedan privados (sufijo _) y no tienen wrapper de ejecución.
+ * Las operaciones públicas de escritura están preparadas y requieren ejecución
+ * administrativa explícita. Ninguna se ejecuta durante sincronización.
  */
 const PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_ =
   'EV19:SALIDA_EFECTIVA:03eaf459-4750-43a6-888b-146d1763f2a5';
@@ -24,6 +24,71 @@ function previsualizarEnvioDirigidoSalidaV19() {
   return result;
 }
 
+/** PREPARADA: escritura limitada al evento objetivo; no invoca MailApp. */
+function materializarSalidaDirigidaPruebaV19() {
+  authExigirAdminGlobal_();
+  return pruebaEnvioDirigidoEjecutarWrapper_('MATERIALIZAR');
+}
+
+/** PREPARADA: puede llamar a MailApp para una única entrega de prueba. */
+function enviarSalidaDirigidaPruebaV19() {
+  authExigirAdminGlobal_();
+  return pruebaEnvioDirigidoEjecutarWrapper_('ENVIAR');
+}
+
+function pruebaEnvioDirigidoEjecutarWrapper_(accion) {
+  let ctx, before = { evento: null, entregas: [] }, outcome;
+  try {
+    ctx = ctxCrearV18_();
+    before = pruebaEnvioDirigidoEstadoFisico_(ctx);
+    outcome = accion === 'MATERIALIZAR'
+      ? pruebaEnvioDirigidoMaterializarInternoV19_(ctx)
+      : pruebaEnvioDirigidoEnviarInternoV19_(ctx);
+  } catch (error) {
+    outcome = { ok: false, bloqueado: true, causa: String(error && error.message || error).slice(0, 240),
+      estado_ambiguo: false };
+  }
+  let after = before;
+  if (ctx) {
+    try {
+      ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
+      ctxInvalidarTablaV18_(ctx, 'Notificaciones');
+      after = pruebaEnvioDirigidoEstadoFisico_(ctx);
+    } catch (_) { after = { evento: null, entregas: [], no_verificable: true }; }
+  }
+  const plan = ctx ? (() => { try { return pruebaEnvioDirigidoPlan_(ctx); } catch (_) { return null; } })() : null;
+  const targetDelivery = after.entregas.length === 1 ? after.entregas[0] : null;
+  const result = {
+    solo_evento_objetivo: true, accion: accion, evento_id: PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_,
+    movimiento_codigo: PRUEBA_ENVIO_DIRIGIDO_V19_MOVIMIENTO_CODIGO_,
+    entrega_id: targetDelivery && targetDelivery.notificacion_id || pruebaEnvioDirigidoIdEntrega_(),
+    estado_evento_anterior: before.evento && before.evento.estado || 'NO_VERIFICABLE',
+    estado_evento_nuevo: after.evento && after.evento.estado || 'NO_VERIFICABLE',
+    estado_entrega_anterior: before.entregas.length === 1 ? before.entregas[0].estado : before.entregas.length ? 'AMBIGUO' : 'AUSENTE',
+    estado_entrega_nuevo: targetDelivery && targetDelivery.estado || (after.entregas.length ? 'AMBIGUO' : 'AUSENTE'),
+    destinatario: targetDelivery && targetDelivery.destinatario || (plan && plan.destinatario_prueba_configurado || ''),
+    regla_id: plan && plan.reglas && plan.reglas.length === 1 ? plan.reglas[0].regla_id : '',
+    resultado: outcome && outcome.estado || (outcome && outcome.ok ? 'OK' : 'BLOQUEADO'),
+    causa_bloqueo: outcome && (outcome.causa || outcome.error) || targetDelivery && targetDelivery.error || '',
+    reintento_detectado: !!(outcome && (outcome.sin_cambios || outcome.reconciliada)),
+    reintento_automatico: !!(outcome && outcome.reintento_automatico),
+    estado_ambiguo: !!(outcome && (outcome.estado_ambiguo || outcome.estado === 'INCIERTA' || outcome.estado === 'RESULTADO_PENDIENTE_DE_VERIFICACION')) ||
+      !!(accion === 'ENVIAR' && targetDelivery && ['ENVIANDO', 'INCIERTA'].includes(targetDelivery.estado)) || !!after.no_verificable,
+    mailapp_retorno_exitoso: !!(outcome && outcome.proveedor_acepto),
+    recepcion_confirmada: false,
+    intento_de_transporte: accion === 'ENVIAR' && !!(targetDelivery && Number(targetDelivery.intentos || 0) > 0),
+    auditoria: outcome && outcome.ok ? 'resultado_verificado' : 'verificar_intencion_y_estado_fisico'
+  };
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+function pruebaEnvioDirigidoEstadoFisico_(ctx) {
+  const events = ctxLeerTablaV18_(ctx, 'EventosNotificacion').filter(row => row.evento_id === PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_);
+  const deliveries = ctxLeerTablaV18_(ctx, 'Notificaciones').filter(row => row.evento_id === PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_);
+  return { evento: events.length === 1 ? events[0] : null, entregas: deliveries };
+}
+
 function pruebaEnvioDirigidoPlan_(ctx) {
   const errors = [], warnings = [], blockersMaterialize = [], blockersSend = [];
   const uniqueConfig = key => {
@@ -44,6 +109,8 @@ function pruebaEnvioDirigidoPlan_(ctx) {
   const allDeliveries = ctxLeerTablaV18_(ctx, 'Notificaciones');
   const matches = allEvents.filter(event => event.evento_id === PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_);
   const event = matches.length === 1 ? matches[0] : null;
+  const eventCreatedDate = event && event.creado_en ? new Date(event.creado_en) : null;
+  const eventCreatedIso = eventCreatedDate && Number.isFinite(eventCreatedDate.getTime()) ? eventCreatedDate.toISOString() : '';
   const deliveries = allDeliveries.filter(row => row.evento_id === PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_);
   const moveRows = ctxLeerTablaV18_(ctx, 'Movimientos').filter(row => row.movimiento_id === PRUEBA_ENVIO_DIRIGIDO_V19_MOVIMIENTO_ID_);
   const movement = moveRows.length === 1 ? moveRows[0] : null;
@@ -80,12 +147,13 @@ function pruebaEnvioDirigidoPlan_(ctx) {
     event.movimiento_id === PRUEBA_ENVIO_DIRIGIDO_V19_MOVIMIENTO_ID_ && event.operacion_id === 'MX-01' &&
     notificacionV19SalidaCoincideEvento_(event, expected || {});
   if (eventIdCount !== 1 || dedupeCount !== 1) errors.push('evento_objetivo_ausente_duplicado_o_clave_contradictoria');
+  if (!eventCreatedIso) errors.push('timestamp_creacion_evento_ausente_o_invalido');
   if (!movement || moveRows.length !== 1 || movement.codigo !== PRUEBA_ENVIO_DIRIGIDO_V19_MOVIMIENTO_CODIGO_ ||
       movement.tipo !== 'OFFBOARDING' || movement.operacion_id !== 'MX-01') errors.push('movimiento_objetivo_ausente_ambiguo_o_incompatible');
   if (confirmation.estado !== 'CONFIRMACION_COMPLETA') errors.push('confirmacion_laboral_no_completa');
   if (!exactEvent) errors.push('contenido_del_evento_no_coincide_con_confirmacion');
   if (dedupeCount > 1 || eventIdCount > 1) errors.push('evento_o_dedupe_duplicado');
-  if (resolution.diagnosticos.length || !resolution.destinatarios.length) errors.push('destinatarios_it_no_resueltos_o_no_autorizados');
+  if (resolution.diagnosticos.length || resolution.destinatarios.length !== 1) errors.push('se_requiere_un_unico_destinatario_it_autorizado');
   if (deliveryDuplicates) errors.push('entregas_objetivo_con_ids_o_claves_duplicadas');
   if (deliveries.some(row => !NOTIFICACION_V19_ESTADOS.includes(String(row.estado || '')))) errors.push('estado_de_entrega_desconocido');
   let targetHasFormula = false;
@@ -138,8 +206,9 @@ function pruebaEnvioDirigidoPlan_(ctx) {
   if (!testModeReady) blockersMaterialize.push('MODO=PRUEBA y NOTIFICACIONES_V19_EMAIL_PRUEBA válido y único son obligatorios.');
   if (!cutoffValid) blockersMaterialize.push('NOTIFICACIONES_V19_DESDE debe ser único y contener una fecha válida.');
   else if (!inCut) blockersMaterialize.push('El evento está antes del corte NOTIFICACIONES_V19_DESDE.');
+  if (!triggers.verificable || triggers.total !== 0) blockersMaterialize.push('La operación dirigida requiere que se pueda verificar cero triggers instalados.');
   if (matches.length !== 1 || !exactEvent || confirmation.estado !== 'CONFIRMACION_COMPLETA') blockersMaterialize.push('El evento objetivo y su confirmación no están íntegros y son únicos.');
-  if (resolution.diagnosticos.length || !resolution.destinatarios.length) blockersMaterialize.push('La audiencia y los permisos IT no resuelven destinatarios autorizados.');
+  if (resolution.diagnosticos.length || resolution.destinatarios.length !== 1) blockersMaterialize.push('Se requiere exactamente un destinatario IT autorizado para esta prueba dirigida.');
   if (deliveries.length) blockersMaterialize.push('El evento ya tiene entregas; no se repetirá la materialización.');
   if (event && event.estado !== 'PENDIENTE') blockersMaterialize.push('El evento no está PENDIENTE; revisar su estado antes de materializar.');
 
@@ -151,10 +220,11 @@ function pruebaEnvioDirigidoPlan_(ctx) {
   if (!testModeReady || !testAddress) blockersSend.push('No hay una dirección de prueba única configurada en modo PRUEBA.');
   if (!cutoffValid || !inCut) blockersSend.push('Falta un corte válido que incluya el evento.');
   if (triggers.total !== 0) blockersSend.push('La prueba dirigida exige cero triggers de proyecto.');
+  if (!triggers.verificable) blockersSend.push('No se pudo comprobar que el proyecto tenga cero triggers.');
   if (matches.length !== 1 || !exactEvent || event.estado !== 'PROCESADO') blockersSend.push('Se requiere el único evento íntegro en estado PROCESADO.');
   if (!onlyOneTestDelivery) blockersSend.push('Se requiere exactamente una entrega EMAIL/PRUEBA al destinatario de prueba configurado.');
   if (deliveryDuplicates || deliveries.some(row => row.estado !== 'PENDIENTE')) blockersSend.push('La entrega está duplicada o no está PENDIENTE; no se reintentará.');
-  if (resolution.diagnosticos.length || !resolution.destinatarios.length) blockersSend.push('La regla IT o sus permisos ya no resuelven correctamente.');
+  if (resolution.diagnosticos.length || resolution.destinatarios.length !== 1) blockersSend.push('Se requiere exactamente un destinatario IT autorizado para esta prueba dirigida.');
 
   if (deliveries.some(row => ['ENVIANDO', 'ENVIADA', 'INCIERTA'].includes(row.estado))) warnings.push('Hay una entrega reservada, enviada o incierta; nunca se reenviará automáticamente.');
   if (allEvents.length !== 16) warnings.push('La cantidad de eventos difiere de los 16 informados; el escritor dirigido conservaría los demás.');
@@ -163,6 +233,9 @@ function pruebaEnvioDirigidoPlan_(ctx) {
     solo_lectura: true, evento_objetivo: PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_,
     movimiento: { id: movement && movement.movimiento_id || PRUEBA_ENVIO_DIRIGIDO_V19_MOVIMIENTO_ID_, codigo: movement && movement.codigo || '', tipo: movement && movement.tipo || '', operacion_id: movement && movement.operacion_id || '' },
     estado_evento: event && event.estado || 'AUSENTE', coincidencias_evento: matches.length,
+    evento_creado_en_utc: eventCreatedIso,
+    valor_recomendado_NOTIFICACIONES_V19_DESDE: eventCreatedIso,
+    comparacion_corte: 'El evento es elegible cuando creado_en >= NOTIFICACIONES_V19_DESDE; usar exactamente el timestamp UTC ISO indicado lo incluye.',
     coincidencias_clave_negocio: dedupeCount, evento_coincide_confirmacion: exactEvent,
     validacion_fisica_evento_correcta: physicalValidationReady,
     confirmacion: { estado: confirmation.estado, id: confirmation.confirmacion_id || '', fecha_real: confirmation.fecha_salida_real || '', motivo: confirmation.motivo || '' },
@@ -200,11 +273,19 @@ function pruebaEnvioDirigidoRequisitosMotor_(ctx, event) {
   const cutoff = cutoffRows.length === 1 && notificacionV19FechaDesde_(cutoffRows[0].valor);
   const procRows = rows.filter(row => row.clave === 'PROCEDIMIENTOS_V19_ACTIVO');
   const notificationRows = rows.filter(row => row.clave === 'NOTIFICACIONES_V19_ACTIVAS');
+  const modeRows = rows.filter(row => row.clave === 'NOTIFICACIONES_V19_MODO');
+  const testEmailRows = rows.filter(row => row.clave === 'NOTIFICACIONES_V19_EMAIL_PRUEBA');
   const blockers = [];
   if (!config.activas || notificationRows.length !== 1 || String(notificationRows[0].valor).trim().toUpperCase() !== 'SI') blockers.push('NOTIFICACIONES_V19_ACTIVAS debe ser SI.');
   if (procRows.length !== 1 || String(procRows[0].valor).trim().toUpperCase() !== 'SI' || !notificacionV19SalidaDespachoHabilitado_(ctx)) blockers.push('Procedimientos o barrera IT desactivados.');
   if (config.modo !== 'PRUEBA' || !config.emailPrueba || config.problemas.length) blockers.push('Se requiere modo PRUEBA y correo de prueba válido.');
+  if (modeRows.length !== 1 || String(modeRows[0].valor || '').trim().toUpperCase() !== 'PRUEBA' ||
+      testEmailRows.length !== 1 || notificacionV19Email_(testEmailRows[0].valor) !== config.emailPrueba) {
+    blockers.push('NOTIFICACIONES_V19_MODO y NOTIFICACIONES_V19_EMAIL_PRUEBA deben ser únicos y coherentes.');
+  }
   if (!cutoff || !notificacionV19EventoDentroCorte_(event, cutoff)) blockers.push('Corte ausente, inválido o posterior al evento.');
+  const triggers = pruebaEnvioDirigidoContarTriggers_();
+  if (!triggers.verificable || triggers.total !== 0) blockers.push('La operación dirigida requiere cero triggers verificables.');
   return { ok: blockers.length === 0, config, blockers };
 }
 
@@ -375,7 +456,8 @@ function pruebaEnvioDirigidoEnviarInternoV19_(ctx) {
     resultState = 'ENVIADA';
     if (!notificacionV19FinalizarEntrega_(ctx, reservation, 'ENVIADA', '', new Date())) {
       return { ok: false, estado: 'RESULTADO_PENDIENTE_DE_VERIFICACION', estado_fisico: 'ENVIANDO',
-        notificacion_id: reservation.notificacion_id, reintento_automatico: false };
+        notificacion_id: reservation.notificacion_id, proveedor_acepto: true,
+        recepcion_confirmada: false, reintento_automatico: false };
     }
   } catch (error) {
     if (error && error._antesDeProveedor === true) {
@@ -413,7 +495,7 @@ function pruebaEnvioDirigidoRevalidarReserva_(ctx, event, reservation) {
     const config = notificacionV19Config_(ctx);
     const explicitTestDestination = deliveries[0].modo === 'PRUEBA' &&
       notificacionV19Email_(deliveries[0].destinatario) === config.emailPrueba;
-    if (resolved.diagnosticos.length || !resolved.destinatarios.length || !explicitTestDestination) {
+    if (resolved.diagnosticos.length || resolved.destinatarios.length !== 1 || !explicitTestDestination) {
       return { ok: false, reason: 'Regla IT o autorización del destinatario cambió.' };
     }
     return { ok: true };

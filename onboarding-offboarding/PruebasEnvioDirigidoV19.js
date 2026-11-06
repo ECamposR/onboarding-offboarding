@@ -46,6 +46,11 @@ function pruebaEnvioDirigidoSalidaV19_() {
       movimiento_id: 'MOVE-ORD-' + i, operacion_id: 'MX-01', datos_json: '{}', dedupe_key: 'NEGOCIO:ORD:' + i,
       estado: 'PENDIENTE', intentos: 0, creado_en: new Date('2026-10-29T00:00:00Z'), procesado_en: '', ultimo_error: '', origen: 'NEGOCIO' });
     if (overrides.missingTarget) records.EventosNotificacion.shift();
+    if (overrides.multipleRecipients) {
+      records.MiembrosAudiencia.push({ miembro_id: 'MI-IT-2', audiencia_id: 'A-IT', email: 'second-it@example.test', alcance_tipo: 'GLOBAL', activo: true });
+      records.Usuarios.push({ usuario_id: 'U-IT-2', email: 'second-it@example.test', activo: true });
+      records.Permisos.push({ email: 'second-it@example.test', rol: 'IT', operacion_id: 'MX-01' });
+    }
     if (overrides.delivery) records.Notificaciones.push({ notificacion_id: 'DEL-TARGET', evento_id: PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_,
       movimiento_id: targetMove, evento_codigo: 'SALIDA_EFECTIVA_CONFIRMADA', destinatario: overrides.destination || 'qa-recipient@example.test',
       canal: 'EMAIL', modo: 'PRUEBA', estado: overrides.deliveryState || 'PENDIENTE', intentos: overrides.attempts || 0,
@@ -95,11 +100,16 @@ function pruebaEnvioDirigidoSalidaV19_() {
     assert(preview.solo_lectura && !preview.apto_para_materializar && !preview.apto_para_enviar, 'flags/corte cerrados bloquean ambas acciones');
     assert(preview.destinatarios_it_total === 1 && preview.entregas_proyectadas === 1 && preview.otros_eventos_sin_tocar === 15,
       'proyecta destinatario IT y entrega PRUEBA sin activar el despacho');
+    assert(preview.evento_creado_en_utc === '2026-10-30T16:01:00.000Z' &&
+      preview.valor_recomendado_NOTIFICACIONES_V19_DESDE === preview.evento_creado_en_utc,
+      'previsualización expone el timestamp exacto UTC que permite incluir el evento');
     assert(ctxLeerTablaV18_(off.ctx, 'EventosNotificacion').length === rowsBefore && ctxLeerTablaV18_(off.ctx, 'Notificaciones').length === 0 &&
       ctxLeerTablaV18_(off.ctx, 'Auditoria').length === 1 && sends === 0, 'previsualización no escribe auditorías, entregas ni correo');
     ctxCrearV18_ = () => off.ctx;
     authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
     reject(() => previsualizarEnvioDirigidoSalidaV19(), 'preview público requiere ADMIN global');
+    reject(() => materializarSalidaDirigidaPruebaV19(), 'materialización pública requiere ADMIN global');
+    reject(() => enviarSalidaDirigidaPruebaV19(), 'envío público requiere ADMIN global');
     assert(ctxLeerTablaV18_(off.ctx, 'EventosNotificacion').length === rowsBefore && ctxLeerTablaV18_(off.ctx, 'Auditoria').length === 1,
       'rechazo de autorización no escribe');
     authExigirAdminGlobal_ = () => profile;
@@ -117,6 +127,20 @@ function pruebaEnvioDirigidoSalidaV19_() {
     assert(!pruebaEnvioDirigidoPlan_(contradictory.ctx).apto_para_materializar, 'operación contradictoria bloqueada');
     const unauthorized = makeFixture({ delivery: true, eventState: 'PROCESADO', destination: 'other@example.test' });
     assert(!pruebaEnvioDirigidoPlan_(unauthorized.ctx).apto_para_enviar, 'destinatario no igual a correo de prueba configurado bloqueado');
+    const multipleRecipients = makeFixture({ proc: 'SI', notifications: 'SI', cutoff: '2026-10-01T00:00:00Z', multipleRecipients: true });
+    assert(!pruebaEnvioDirigidoPlan_(multipleRecipients.ctx).apto_para_materializar &&
+      !pruebaEnvioDirigidoPlan_(multipleRecipients.ctx).apto_para_enviar,
+      'audiencia con múltiples destinatarios autorizados bloqueada para esta prueba individual');
+    const invalidCutoff = makeFixture({ proc: 'SI', notifications: 'SI', cutoff: 'no-es-fecha' });
+    assert(!pruebaEnvioDirigidoPlan_(invalidCutoff.ctx).apto_para_materializar && !pruebaEnvioDirigidoPlan_(invalidCutoff.ctx).apto_para_enviar,
+      'corte inválido bloquea materialización y envío');
+
+    const triggerBlocked = makeFixture({ proc: 'SI', notifications: 'SI', cutoff: '2026-10-30T16:01:00.000Z' });
+    ScriptApp.getProjectTriggers = () => [{ getHandlerFunction: () => 'otroTrigger' }];
+    assert(!pruebaEnvioDirigidoPlan_(triggerBlocked.ctx).apto_para_materializar && !pruebaEnvioDirigidoPlan_(triggerBlocked.ctx).apto_para_enviar,
+      'cualquier trigger instalado bloquea ambas operaciones dirigidas');
+    reject(() => pruebaEnvioDirigidoMaterializarInternoV19_(triggerBlocked.ctx), 'materializador interno exige cero triggers');
+    ScriptApp.getProjectTriggers = () => [];
 
     const ready = makeFixture({ proc: 'SI', notifications: 'SI', cutoff: '2026-10-01T00:00:00Z', otherDelivery: true });
     const oldCount = ctxLeerTablaV18_(ready.ctx, 'EventosNotificacion').length;
@@ -147,6 +171,10 @@ function pruebaEnvioDirigidoSalidaV19_() {
       'interrupción posterior a materialización se reconcilia sin crear entrega duplicada');
     assert(pruebaEnvioDirigidoPlan_(ready.ctx).apto_para_enviar, 'evento y entrega única quedan listos para envío dirigido bajo configuración de prueba');
 
+    const exactCutoff = makeFixture({ proc: 'SI', notifications: 'SI', cutoff: '2026-10-30T16:01:00.000Z' });
+    assert(pruebaEnvioDirigidoPlan_(exactCutoff.ctx).apto_para_materializar,
+      'corte igual al creado_en UTC incluye el evento por comparación inclusiva');
+
     const sent = pruebaEnvioDirigidoEnviarInternoV19_(ready.ctx);
     assert(sent.estado === 'ENVIADA' && sent.recepcion_confirmada === false && sends === 1, 'un único transporte simulado finaliza ENVIADA sin afirmar recepción: ' + JSON.stringify(sent) + ', envíos=' + sends);
     assert(ctxPorIndiceV18_(ready.ctx, 'Notificaciones', 'notificacion_id', materialized.notificacion_id).estado === 'ENVIADA', 'solo la entrega objetivo se marca ENVIADA');
@@ -169,7 +197,19 @@ function pruebaEnvioDirigidoSalidaV19_() {
       assert(!pruebaEnvioDirigidoPlan_(unsafe.ctx).apto_para_enviar, state + ' bloquea nuevo envío');
       reject(() => pruebaEnvioDirigidoEnviarInternoV19_(unsafe.ctx), state + ' es rechazado por el servicio dirigido');
     });
-    return { ok: true, escenarios: 14, correos_reales: 0 };
+
+    const publicFixture = makeFixture({ proc: 'SI', notifications: 'SI', cutoff: '2026-10-30T16:01:00.000Z' });
+    notificacionV19EnviarEmail_ = () => { sends++; };
+    ctxCrearV18_ = () => publicFixture.ctx;
+    const publicMaterialization = materializarSalidaDirigidaPruebaV19();
+    assert(publicMaterialization.resultado === 'MATERIALIZADA_Y_VERIFICADA' &&
+      publicMaterialization.entrega_id === pruebaEnvioDirigidoIdEntrega_() && publicMaterialization.estado_entrega_nuevo === 'PENDIENTE',
+      'wrapper público de materialización ejecuta solo el servicio dirigido y resume evidencia');
+    const publicSend = enviarSalidaDirigidaPruebaV19();
+    assert(publicSend.estado_entrega_nuevo === 'ENVIADA' && publicSend.mailapp_retorno_exitoso &&
+      !publicSend.recepcion_confirmada && publicSend.intento_de_transporte,
+      'wrapper público de envío hace un intento simulado y no afirma recepción: ' + JSON.stringify(publicSend));
+    return { ok: true, escenarios: 16, correos_reales: 0 };
   } finally {
     authExigirAdminGlobal_ = saved.auth; dbNuevoId_ = saved.ids; salidaEfectivaV19BarreraAbierta_ = saved.barrier;
     verificarTriggersNotificacionesV19 = saved.triggerVerify; notificacionV19EnviarEmail_ = saved.send;

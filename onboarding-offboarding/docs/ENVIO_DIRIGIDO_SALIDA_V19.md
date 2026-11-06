@@ -14,7 +14,11 @@ La previsualización proyecta la audiencia IT real mediante los resolvedores dec
 
 No existe una allowlist independiente para `NOTIFICACIONES_V19_EMAIL_PRUEBA`; la configuración existente es la fuente explícita del destino de prueba. El servicio dirigido no acepta correo por parámetro. Si se requiere una autorización más fuerte que esa configuración, debe diseñarse antes de la fase de envío.
 
-Los escritores quedan como servicios privados con sufijo `_`, sin wrapper público, y no se ejecutaron. No se deben invocar desde la consola. En particular, no se debe ejecutar `procesarNotificacionesManualV19()` ni `procesarCicloNotificacionesV19()` durante esta prueba: esos son despachadores globales.
+Los servicios privados tienen wrappers públicos de alcance fijo: `materializarSalidaDirigidaPruebaV19()` y `enviarSalidaDirigidaPruebaV19()`. Son operaciones de escritura preparadas; no se ejecutaron ni están autorizadas para esta fase. No se debe ejecutar `procesarNotificacionesManualV19()` ni `procesarCicloNotificacionesV19()` durante esta prueba: esos son despachadores globales.
+
+## Fecha de corte
+
+`NOTIFICACIONES_V19_DESDE` se interpreta como una fecha/hora parseable por `new Date(...)`. El selector incluye eventos cuyo `creado_en` es mayor o igual al corte (`evento.creado_en >= NOTIFICACIONES_V19_DESDE`). La previsualización dirigida devuelve `evento_creado_en_utc` y `valor_recomendado_NOTIFICACIONES_V19_DESDE` en ISO UTC. Para incluir este evento, el valor exacto recomendado será el timestamp del propio evento que aparezca en la nueva ejecución de la previsualización; no debe sustituirse por `fecha_salida_real` ni por la hora actual. La evidencia disponible para esta intervención no incluye el valor real de `EventosNotificacion.creado_en`, por lo que no se inventa aquí una fecha. No modificar `Configuracion` hasta revisar el timestamp emitido.
 
 ## Entrega y estados inciertos
 
@@ -26,11 +30,12 @@ Sheets y MailApp no comparten transacción. No existe garantía de entrega exact
 
 ## Secuencia propuesta para una fase posterior
 
-1. Ejecutar solo `previsualizarEnvioDirigidoSalidaV19()` y revisar evento, confirmación, regla, audiencia, destino PRUEBA, corte, flags, triggers y razones de bloqueo.
-2. Tras autorización específica, configurar el entorno de prueba y volver a ejecutar la previsualización.
-3. Habilitar entonces un wrapper administrativo de materialización para el evento constante; comprobar `PROCESADO` y una única entrega `PENDIENTE` de prueba. La implementación actual no proporciona ese wrapper ejecutable.
-4. Revisar físicamente la entrega y el destinatario mediante un diagnóstico de solo lectura.
-5. Tras autorización explícita de correo, añadir un wrapper de envío controlado, volver a validar cero triggers y un único destinatario, y ejecutar una sola vez.
-6. Diagnosticar estado final y auditoría. No inferir recepción por el retorno de MailApp.
+1. Ejecutar solo `previsualizarEnvioDirigidoSalidaV19()` y revisar timestamp del evento, confirmación, regla, audiencia, destino PRUEBA, corte, flags y cero triggers.
+2. En `Configuracion`, el administrador configuraría el modo `PRUEBA`, el correo de prueba autorizado, `NOTIFICACIONES_V19_ACTIVAS=SI` y `NOTIFICACIONES_V19_DESDE` con el valor exacto `valor_recomendado_NOTIFICACIONES_V19_DESDE` de la previsualización. Ambos wrappers vuelven a comprobar cero triggers y se bloquean si encuentran alguno.
+3. Repetir la previsualización de solo lectura. Continuar solo si declara apta la materialización y apto el único destinatario configurado.
+4. Tras autorización específica para escribir, ejecutar una vez `materializarSalidaDirigidaPruebaV19()`. Verificar que solo el evento objetivo pase a `PROCESADO` y tenga exactamente una entrega `EMAIL/PRUEBA` en `PENDIENTE`.
+5. Repetir la previsualización para verificar estado, destinatario y elegibilidad; usar un diagnóstico de solo lectura para evidencia física adicional si se prepara.
+6. Solo tras autorización explícita de correo, ejecutar una vez `enviarSalidaDirigidaPruebaV19()`. La función reserva únicamente la entrega determinista del evento objetivo. `ENVIADA` significa que MailApp retornó; no confirma recepción.
+7. Diagnosticar estado y auditoría y, al terminar, restaurar `NOTIFICACIONES_V19_ACTIVAS=NO` en `Configuracion`; comprobarlo con otra previsualización.
 
-La preparación actual no autoriza los pasos 2–6. La única operación manual habilitada al terminar esta fase es la previsualización de solo lectura.
+La secuencia de configuración y escritura es futura y no autoriza esas acciones en esta fase. La única operación manual autorizada al terminarla es la previsualización de solo lectura.
