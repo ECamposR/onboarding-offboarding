@@ -86,6 +86,7 @@ function pruebaNotificacionesV19PuraInterna_() {
   pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid);
   pruebaOutboxSalidaEfectivaV19_(afirmar, invalid);
   pruebaPrevisualizarOutboxGeneralV19_(afirmar, invalid);
+  pruebaEnvioDirigidoSalidaV19_();
   pruebaDiagnosticoIntegridadCircuitoSalidaV19_(afirmar, invalid);
   pruebaDestinatariosITSalidaV19_(afirmar);
   pruebaDiagnosticoAudienciasITSalidaV19_(afirmar, invalid);

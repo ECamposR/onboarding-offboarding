@@ -3072,8 +3072,16 @@ function notificacionV19MaterializarEvento_(ctx, eventoEntrada, opciones) {
     ? notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', eventoEntrada)
     : eventoEntrada;
   if (!evento || !evento.evento_id) return { ok: false, error: 'evento_inexistente', entregas: 0 };
+  if (opciones && opciones.exigirMotorActivo === true &&
+      (evento.evento_id !== PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_ || opciones.idEntregaDeterminista !== pruebaEnvioDirigidoIdEntrega_())) {
+    return { ok: false, bloqueado: true, error: 'materializacion_dirigida_fuera_de_alcance', entregas: 0 };
+  }
   ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
   evento = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', evento.evento_id) || evento;
+  if (opciones && opciones.exigirMotorActivo === true) {
+    const gate = pruebaEnvioDirigidoRequisitosMotor_(ctx, evento);
+    if (!gate.ok) return { ok: false, bloqueado: true, error: 'motor_dirigido_bloqueado', diagnosticos: gate.blockers, entregas: 0 };
+  }
   if (evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ && !notificacionV19SalidaDespachoHabilitado_(ctx)) {
     return { ok: false, bloqueado: true, error: 'despacho_prioritario_IT_pendiente', entregas: 0 };
   }
@@ -3104,6 +3112,37 @@ function notificacionV19MaterializarEvento_(ctx, eventoEntrada, opciones) {
     ctxInvalidarTablaV18_(ctx, 'Notificaciones');
     const actual = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', evento.evento_id);
     if (!actual) return { ok: false, error: 'evento_inexistente', entregas: 0 };
+    if (opciones && opciones.exigirMotorActivo === true) {
+      const gate = pruebaEnvioDirigidoRequisitosMotor_(ctx, actual);
+      if (!gate.ok) return { ok: false, bloqueado: true, error: 'motor_dirigido_bloqueado', diagnosticos: gate.blockers, entregas: 0 };
+      if (actual.evento_id !== PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_) return { ok: false, bloqueado: true, error: 'evento_fuera_de_alcance', entregas: 0 };
+      const physicalEvents = ctxLeerTablaV18_(ctx, 'EventosNotificacion');
+      if (physicalEvents.filter(row => row.evento_id === actual.evento_id).length !== 1 ||
+          physicalEvents.filter(row => row.dedupe_key === actual.dedupe_key).length !== 1) {
+        return { ok: false, bloqueado: true, error: 'evento_no_unico', entregas: 0 };
+      }
+      const moveRows = ctxFilasPorIndiceV18_(ctx, 'Movimientos', 'movimiento_id', PRUEBA_ENVIO_DIRIGIDO_V19_MOVIMIENTO_ID_);
+      if (moveRows.length !== 1 || moveRows[0].data.codigo !== PRUEBA_ENVIO_DIRIGIDO_V19_MOVIMIENTO_CODIGO_ ||
+          moveRows[0].data.tipo !== 'OFFBOARDING' || moveRows[0].data.operacion_id !== 'MX-01') {
+        return { ok: false, bloqueado: true, error: 'movimiento_objetivo_no_coincide', entregas: 0 };
+      }
+      let confirmation, expected, linked;
+      try {
+        confirmation = notificacionV19SalidaValidarConfirmacionPersistida_(ctx, moveRows[0].data);
+        if (confirmation.estado === 'CONFIRMACION_COMPLETA') {
+          expected = notificacionV19SalidaEventoEsperado_(ctx, confirmation);
+          linked = notificacionV19SalidaCandidatosFisicos_(ctx, expected.movimiento_id, expected);
+        }
+      } catch (_) { return { ok: false, bloqueado: true, error: 'confirmacion_no_verificable', entregas: 0 }; }
+      if (!confirmation || confirmation.estado !== 'CONFIRMACION_COMPLETA') return { ok: false, bloqueado: true, error: 'confirmacion_no_verificable', entregas: 0 };
+      if (!linked || linked.length !== 1 || linked[0].has_formula || !notificacionV19SalidaCoincideEvento_(actual, expected)) {
+        return { ok: false, bloqueado: true, error: 'evento_no_coincide_con_confirmacion', entregas: 0 };
+      }
+      const eventRecord = ctx._rows.EventosNotificacion.find(row => row.data.evento_id === actual.evento_id);
+      if (!eventRecord) return { ok: false, bloqueado: true, error: 'fila_fisica_evento_no_encontrada', entregas: 0 };
+      try { notificacionV19ExigirValidacionEventoFisica_(ctx, NOTIFICACION_V19_SALIDA_EVENTO_, eventRecord.rowNumber); }
+      catch (_) { return { ok: false, bloqueado: true, error: 'validacion_fisica_evento_incompatible', entregas: 0 }; }
+    }
     if (actual.estado === 'PROCESADO') {
       return { ok: true, ya_materializado: true, entregas: ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === actual.evento_id).length };
     }
@@ -3123,12 +3162,26 @@ function notificacionV19MaterializarEvento_(ctx, eventoEntrada, opciones) {
     const filas = [];
     if (config.modo === 'PRUEBA') {
       if (destinatarios.destinatarios.length) {
-        filas.push(notificacionV19CrearEntregaObjeto_(actual, config.emailPrueba, 'PRUEBA'));
+        const deterministicId = opciones && opciones.idEntregaDeterminista || '';
+        if (deterministicId && (actual.evento_id !== PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_ || config.modo !== 'PRUEBA')) {
+          return { ok: false, bloqueado: true, error: 'id_determinista_fuera_de_alcance', entregas: 0 };
+        }
+        filas.push(notificacionV19CrearEntregaObjeto_(actual, config.emailPrueba, 'PRUEBA', deterministicId));
       }
     } else {
       destinatarios.destinatarios.forEach(d => filas.push(notificacionV19CrearEntregaObjeto_(actual, d.email, 'PRODUCCION')));
     }
     const existentes = ctxLeerTablaV18_(ctx, 'Notificaciones');
+    if (opciones && opciones.exigirMotorActivo === true) {
+      for (const row of filas) {
+        const sameKey = existentes.filter(existing => existing.clave_deduplicacion === row.clave_deduplicacion);
+        const sameId = existentes.filter(existing => existing.notificacion_id === row.notificacion_id);
+        if (sameKey.length > 1 || sameId.some(existing => existing.clave_deduplicacion !== row.clave_deduplicacion) ||
+            sameKey.some(existing => existing.notificacion_id !== row.notificacion_id)) {
+          return { ok: false, bloqueado: true, error: 'entrega_determinista_en_conflicto', entregas: 0 };
+        }
+      }
+    }
     const claves = new Set(existentes.map(n => n.clave_deduplicacion));
     const nuevas = filas.filter(f => !claves.has(f.clave_deduplicacion));
     if (nuevas.length) notificacionV19InsertarFilasLogicas_(ctx, 'Notificaciones', nuevas);
@@ -3198,13 +3251,13 @@ function notificacionV19ResolverAlertaObsoleta_(ctx, evento) {
   catch (_) { Logger.log('Notificaciones V1.9: no se pudo reconciliar una alerta obsoleta.'); }
 }
 
-function notificacionV19CrearEntregaObjeto_(evento, destinatario, modo) {
+function notificacionV19CrearEntregaObjeto_(evento, destinatario, modo, notificacionId) {
   const email = notificacionV19Email_(destinatario);
   const clave = modo === 'PRUEBA'
     ? [evento.evento_id, 'EMAIL', 'PRUEBA', email].join('|')
     : [evento.evento_id, 'EMAIL', email].join('|');
   return {
-    notificacion_id: dbNuevoId_(), evento_id: evento.evento_id,
+    notificacion_id: notificacionId || dbNuevoId_(), evento_id: evento.evento_id,
     movimiento_id: evento.movimiento_id || '', evento_codigo: evento.evento_codigo,
     destinatario: email, canal: 'EMAIL', modo, estado: 'PENDIENTE', intentos: 0,
     creado_at: new Date(), procesando_at: '', enviado_at: '',
