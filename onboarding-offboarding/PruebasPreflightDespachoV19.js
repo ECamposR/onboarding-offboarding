@@ -35,7 +35,8 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
   const original = {
     validar: notificacionV19ValidarEvento_, reglas: notificacionV19ResolverReglas_, destinatarios: notificacionV19ResolverDestinatarios_,
     barrera: notificacionV19SalidaDespachoHabilitado_, autorizado: notificacionV19EntregaSalidaDestinatarioAutorizado_,
-    alerta: notificacionV19RevalidarAlertaEvento_, auth: authExigirAdminGlobal_, ctxFactory: ctxCrearV18_, logger: Logger.log
+    alerta: notificacionV19RevalidarAlertaEvento_, auth: authExigirAdminGlobal_, ctxFactory: ctxCrearV18_, logger: Logger.log,
+    triggers: preflightDespachoV19LeerTriggers_
   };
   let mailCalls = 0;
   const oldMailApp = typeof MailApp === 'undefined' ? undefined : MailApp;
@@ -184,20 +185,52 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
     const configSheetValues = sheets.Configuracion._values;
     const configRow = configSheetValues.find(row => row[DB.Configuracion.indexOf('clave')] === 'NOTIFICACIONES_V19_EMAIL_PRUEBA');
     configRow[DB.Configuracion.indexOf('valor')] = 'jaime.campos@prohygiene.com';
+    const validEventRow = sheets.EventosNotificacion._values.find(row => row[DB.EventosNotificacion.indexOf('evento_id')] === 'NEW-VALID').slice();
     sheets.EventosNotificacion._values.splice(1, sheets.EventosNotificacion._values.length - 1,
-      ...sheets.EventosNotificacion._values.slice(1).filter(row => !['NO-RULE', 'NO-RECIPIENT', 'DUP-KEY'].includes(row[DB.EventosNotificacion.indexOf('evento_id')])));
+      ...sheets.EventosNotificacion._values.slice(1).filter(row => !['NO-RULE', 'NO-RECIPIENT', 'DUP-KEY', 'NEW-VALID'].includes(row[DB.EventosNotificacion.indexOf('evento_id')])));
     const sentRow = sheets.Notificaciones._values.find(row => row[DB.Notificaciones.indexOf('notificacion_id')] === 'N-OLD');
     sentRow[DB.Notificaciones.indexOf('destinatario')] = 'jaime.campos@prohygiene.com';
     sentRow[DB.Notificaciones.indexOf('clave_deduplicacion')] = 'EV19:SALIDA_EFECTIVA:M-OLD|EMAIL|PRUEBA|jaime.campos@prohygiene.com';
     ctxInvalidarTablaV18_(ctx, 'Configuracion'); ctxInvalidarTablaV18_(ctx, 'EventosNotificacion'); ctxInvalidarTablaV18_(ctx, 'Notificaciones');
+    const noWorkReady = preflightDespachoV19Evaluar_(ctx);
+    const noWorkSummary = preflightDespachoV19Resumir_(noWorkReady);
+    assert(noWorkReady.preflight.integridad_outbox.correcta &&
+      noWorkReady.preflight.ejecucion_manual.motor_habilitado_actualmente === false &&
+      noWorkReady.preflight.ejecucion_manual.disponible_con_configuracion_actual === false &&
+      noWorkReady.preflight.ejecucion_manual.motor_autorizado_manualmente === true &&
+      noWorkReady.preflight.ejecucion_manual.disponible_si_se_habilita_flag === true &&
+      noWorkReady.preflight.ejecucion_manual.sin_trabajo_elegible === true &&
+      noWorkReady.preflight.trabajo_elegible.disponible === false,
+      'sin trabajo, flag NO y allowlist válida: el ciclo manual está autorizado condicionalmente, pero no habilitado ni ejecutable ahora: ' +
+      JSON.stringify({ config: noWorkReady.configuracion, allowlist: noWorkReady.allowlist_prueba,
+        manual: noWorkReady.preflight.ejecucion_manual, trabajo: noWorkReady.preflight.trabajo_elegible,
+        bloqueos: noWorkReady.preflight.bloqueos }));
+    assert(noWorkReady.preflight.dictamen === noWorkSummary.dictamen &&
+      noWorkSummary.dictamen === 'PREPARADO_SIN_TRABAJO_ELEGIBLE' && noWorkSummary.preparado_para_prueba_controlada &&
+      noWorkSummary.causas.length === 0 && !noWorkSummary.riesgos.includes('destinatarios_no_autorizados') &&
+      new Set(noWorkSummary.causas).size === noWorkSummary.causas.length &&
+      noWorkSummary.preparacion.automatizacion_disponible === false,
+      'resumen distingue integridad, autorización manual condicional, ausencia de trabajo y falta de triggers sin causas genéricas duplicadas');
+    sheets.EventosNotificacion._values.push(validEventRow);
+    ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
     const manualReady = preflightDespachoV19Evaluar_(ctx);
     assert(manualReady.preflight.ejecucion_manual.disponible_si_se_habilita_flag &&
       !manualReady.preflight.automatizacion_periodica.disponible && manualReady.preflight.integridad_outbox.correcta &&
+      manualReady.preflight.trabajo_elegible.disponible &&
       manualReady.escenarios.activacion_hipotetica.automatizacion.trigger_ciclo_presente === false,
       'sin triggers, una configuración con evento permitido puede estar lista para ejecución manual y no automática: ' +
       JSON.stringify({ manual: manualReady.preflight.ejecucion_manual, automatizacion: manualReady.preflight.automatizacion_periodica,
         integridad: manualReady.preflight.integridad_outbox, muestras: manualReady.inconsistencias.muestras,
         bloqueos: manualReady.escenarios.activacion_hipotetica.bloqueos }));
+    preflightDespachoV19LeerTriggers_ = () => ({ verificable: true, total_proyecto: 2,
+      own: { instalados: 2, esperados: 2, por_handler: { [NOTIFICACION_V19_TRIGGER_CICLO]: 1,
+        [NOTIFICACION_V19_TRIGGER_DIARIO]: 1 }, complete: true } });
+    const triggersReady = preflightDespachoV19Evaluar_(ctx);
+    assert(triggersReady.preflight.automatizacion_periodica.preparada_si_flag_activo === true &&
+      triggersReady.preflight.automatizacion_periodica.disponible === false &&
+      triggersReady.preflight.ejecucion_manual.motor_habilitado_actualmente === false,
+      'triggers completos preparan automatización futura, pero el flag NO mantiene desactivado el motor');
+    preflightDespachoV19LeerTriggers_ = original.triggers;
     const cap = notificacionV19OrdenarEventosCola_(Array.from({ length: 25 }, (_, i) => ({ evento_id: 'B' + i,
       evento_codigo: 'ALTA_CREADA', creado_en: new Date(i) })), NOTIFICACION_V19_MAX_LOTE);
     assert(cap.length === 20, 'selección respeta lote máximo 20');
@@ -223,6 +256,7 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
     authExigirAdminGlobal_ = original.auth;
     ctxCrearV18_ = original.ctxFactory;
     Logger.log = original.logger;
+    preflightDespachoV19LeerTriggers_ = original.triggers;
     if (oldMailApp !== undefined) MailApp = oldMailApp;
   }
 }

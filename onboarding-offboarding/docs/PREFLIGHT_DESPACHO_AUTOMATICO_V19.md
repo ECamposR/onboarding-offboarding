@@ -16,6 +16,10 @@ La lista autorizada del proyecto se centraliza en `NotificacionesV19.js`, consta
 
 La comparación convierte el correo a minúsculas y elimina espacios externos. Solo acepta una dirección completa: se rechazan listas con coma o punto y coma, espacios internos y destinatarios adicionales en campos `to`, `cc` o `bcc`. En modo PRUEBA, el reservador valida antes de pasar la entrega a `ENVIANDO`; si la rechaza, deja el estado e intentos sin cambio y escribe una auditoría determinista sin almacenar el correo. El worker y el envío dirigido vuelven a comprobar la autorización antes del transporte. El transporte central también revalida antes de llamar a `MailApp`. En modo PRODUCCIÓN esta allowlist no modifica el comportamiento existente.
 
+## Lectura de preparación
+
+El preflight separa autorización/configuración, estado real del flag, existencia de trabajo y triggers. `manual_si_se_habilita_flag` indica si un ciclo manual pasaría las comprobaciones de seguridad bajo la hipótesis de activar solo ese flag; no habilita nada. `manual_actual` permanece falso mientras `NOTIFICACIONES_V19_ACTIVAS=NO`. Cero eventos elegibles se informa como ausencia de trabajo, no como error de seguridad ni de configuración: un ciclo autorizado puede ejecutarse sin procesar filas. La automatización requiere, además, inventario verificable y ambos triggers. El dictamen `PREPARADO_SIN_TRABAJO_ELEGIBLE` significa que no se observan bloqueos para la ruta manual hipotética, pero la fotografía actual no contiene trabajo elegible; no autoriza una ejecución.
+
 ## Lectura de los dos escenarios
 
 - `configuracion_actual`: conserva cada valor leído. Con `NOTIFICACIONES_V19_ACTIVAS=NO`, el ciclo no comienza; por eso la lista seleccionada y la proyección de nuevas entregas quedan vacías, aunque se informan por separado eventos que cumplen estado, origen, corte y barreras.
