@@ -20,7 +20,7 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
   const cutoff = '2026-11-05T22:19:04.210Z';
   for (let i = 0; i < 15; i++) events.push({ evento_id: 'E-' + String(i + 1).padStart(2, '0'), dedupe_key: 'K-' + i,
     evento_codigo: i === 14 ? NOTIFICACION_V19_SALIDA_EVENTO_ : 'ALTA_CREADA', movimiento_id: 'M-' + i,
-    operacion_id: i === 14 ? 'MX-01' : 'SV-SS', origen: 'NEGOCIO', estado: 'PENDIENTE', creado_en: '2026-11-06T00:00:00.000Z',
+    operacion_id: i === 14 ? 'MX-01' : 'SV-SS', origen: 'NEGOCIO', estado: 'PENDIENTE', creado_en: '2026-11-01T00:00:00.000Z',
     datos_json: '{}', ultimo_error: '', procesado_en: '' });
   events.push({ evento_id: 'EV19:SALIDA_EFECTIVA:M-OLD', dedupe_key: 'NEGOCIO:SALIDA_EFECTIVA:M-OLD',
     evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, movimiento_id: 'M-OLD', operacion_id: 'MX-01', origen: 'NEGOCIO',
@@ -41,11 +41,11 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
   const oldMailApp = typeof MailApp === 'undefined' ? undefined : MailApp;
   try {
     notificacionV19ValidarEvento_ = () => true;
-    notificacionV19ResolverReglas_ = (_ctx, event) => event.sin_regla
+    notificacionV19ResolverReglas_ = (_ctx, event) => event.evento_id === 'NO-RULE'
       ? { reglas: [], diagnosticos: [] }
       : { reglas: [{ regla_id: 'R-' + event.evento_id, evento_codigo: event.evento_codigo, operacion_id: event.operacion_id,
         canal: 'EMAIL', destinatario_tipo: 'AUDIENCIA', destinatario_ref: 'A-IT' }], diagnosticos: [] };
-    notificacionV19ResolverDestinatarios_ = (_ctx, event) => event.sin_destinatario || event.sin_regla
+    notificacionV19ResolverDestinatarios_ = (_ctx, event) => event.evento_id === 'NO-RECIPIENT' || event.evento_id === 'NO-RULE'
       ? { destinatarios: [], diagnosticos: [] }
       : { destinatarios: (event.multiples ? ['a@example.test', 'b@example.test'] : ['it@example.test']).map(email => ({ email })), diagnosticos: [] };
     notificacionV19SalidaDespachoHabilitado_ = () => true;
@@ -58,28 +58,74 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
     const hypothetical = result.escenarios.activacion_hipotetica;
     assert(result.solo_lectura && result.eventos.total === 16, 'resumen compacto identifica los 16 eventos del fixture');
     assert(actual.NOTIFICACIONES_V19_ACTIVAS === 'NO_REAL' && actual.eventos_seleccionados_total === 0, 'flag NO evita ejecutar el ciclo real');
-    assert(hypothetical.NOTIFICACIONES_V19_ACTIVAS === 'SI_HIPOTETICO' && hypothetical.eventos_elegibles_por_estado_origen_corte_y_barrera === 15,
-      'escenario hipotético cambia solo el flag y evalúa los 15 pendientes');
+    assert(hypothetical.NOTIFICACIONES_V19_ACTIVAS === 'SI_HIPOTETICO' && hypothetical.eventos_elegibles_por_estado_origen_corte_y_barrera === 0,
+      'escenario hipotético cambia solo el flag y excluye los 15 históricos anteriores al corte');
     assert(!hypothetical.automatizacion.disponible && hypothetical.automatizacion.trigger_ciclo_presente === false,
       'cero triggers bloquea automatización, no la elegibilidad hipotética');
-    assert(hypothetical.proyeccion_materializacion.entregas_nuevas === 15, 'proyecta una entrega PRUEBA por evento resoluble');
+    assert(hypothetical.proyeccion_materializacion.entregas_nuevas === 0, 'no proyecta entregas para eventos históricos fuera del corte');
+    assert(hypothetical.detalle_eventos.filter(row => row.resolucion_omitida_por === 'FUERA_DEL_CORTE').length === 15 &&
+      hypothetical.detalle_eventos.filter(row => row.resolucion_estado === 'EVALUADA').length === 0 &&
+      hypothetical.detalle_eventos.filter(row => row.reglas_aplicables_total === 0).length === 0,
+      'eventos fuera del corte se reportan como no evaluados, no como carentes de regla');
     assert(result.evento_OFF_2026_0007.eventos.length === 1 && result.evento_OFF_2026_0007.eventos[0].estado === 'PROCESADO' &&
       result.evento_OFF_2026_0007.eventos[0].entregas[0].estado === 'ENVIADA' && !result.evento_OFF_2026_0007.eventos[0].nueva_entrega_proyectada,
       'OFF-2026-0007 permanece ya procesado/enviado sin segunda entrega');
     assert(result.entregas.candidatas_actuales === 0, 'la entrega ENVIADA no se considera candidata');
     assert(writes === 0 && mailCalls === 0 && ctx.metrics.rangeWrites === 0 && ctx.metrics.insertedRows === 0, 'cero escrituras y cero MailApp');
 
+    const newEvents = [
+      { evento_id: 'NEW-VALID', dedupe_key: 'K-NEW-VALID', evento_codigo: 'ALTA_CREADA', movimiento_id: 'M-NEW-VALID',
+        operacion_id: 'SV-SS', origen: 'NEGOCIO', estado: 'PENDIENTE', creado_en: '2026-11-06T00:00:00.000Z', datos_json: '{}' },
+      { evento_id: 'NO-RULE', dedupe_key: 'K-NO-RULE', evento_codigo: 'ALTA_CREADA', movimiento_id: 'M-NO-RULE',
+        operacion_id: 'SV-SS', origen: 'NEGOCIO', estado: 'PENDIENTE', creado_en: '2026-11-06T00:01:00.000Z', datos_json: '{}' },
+      { evento_id: 'NO-RECIPIENT', dedupe_key: 'K-NO-RECIPIENT', evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_, movimiento_id: 'M-NO-RECIPIENT',
+        operacion_id: 'MX-01', origen: 'NEGOCIO', estado: 'PENDIENTE', creado_en: '2026-11-06T00:02:00.000Z', datos_json: '{}' }
+    ];
+    newEvents.forEach(row => preflightTestAddV19_(sheets.EventosNotificacion, DB.EventosNotificacion, row));
+    ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
+    const expanded = preflightDespachoV19Evaluar_(ctx);
+    const expandedHypothetical = expanded.escenarios.activacion_hipotetica;
+    const resolutionCounts = preflightDespachoV19ContarResoluciones_(expandedHypothetical.detalle_eventos);
+    assert(expandedHypothetical.eventos_elegibles_por_estado_origen_corte_y_barrera === 3 &&
+      expandedHypothetical.proyeccion_materializacion.entregas_nuevas === 1,
+      'eventos posteriores al corte generan una entrega válida en la proyección');
+    assert(resolutionCounts.sin_regla === 1 && resolutionCounts.sin_destinatario === 1 && resolutionCounts.validos === 1 &&
+      resolutionCounts.omitidos_por_lote === 0 && resolutionCounts.omitidos_por_otros === 1,
+      'clasifica por separado sin regla, sin destinatario y resolución válida: ' + JSON.stringify(resolutionCounts));
+    assert(expandedHypothetical.detalle_eventos.find(row => row.evento_id === 'NO-RULE').resolucion_estado === 'EVALUADA' &&
+      expandedHypothetical.detalle_eventos.find(row => row.evento_id === 'E-01').resolucion_omitida_por === 'FUERA_DEL_CORTE',
+      'distingue evaluación de reglas y omisión por corte');
+
     const logLines = [];
     authExigirAdminGlobal_ = () => ({ email: 'admin@example.test' });
     ctxCrearV18_ = () => ctx;
     Logger.log = line => logLines.push(String(line));
     const publicResult = previsualizarDespachoAutomaticoV19();
-    assert(publicResult.solo_lectura && logLines.length === 1 && JSON.parse(logLines[0]).eventos.total === 16 &&
+    assert(publicResult.solo_lectura && logLines.length === 1 && JSON.parse(logLines[0]).eventos.total === 19 &&
       logLines[0].length < 100000, 'función pública exige ADMIN, registra un JSON compacto y se mantiene de solo lectura (log=' +
       logLines.length + ', size=' + (logLines[0] || '').length + ', total=' + (publicResult.eventos && publicResult.eventos.total) + ')');
+    let contextReads = 0;
+    ctxCrearV18_ = () => { contextReads++; return ctx; };
+    logLines.length = 0;
+    const summary = resumirPreflightDespachoAutomaticoV19();
+    const summaryLine = logLines[0] || '';
+    assert(contextReads === 1 && logLines.length === 1 && summaryLine.length < 6000 &&
+      summary.json_caracteres === summaryLine.length && JSON.parse(summaryLine).json_caracteres === summaryLine.length,
+      'el resumen usa una evaluación, emite JSON completo menor de 6000 caracteres y mide el registro');
+    assert(summary.totales.eventos === 19 && summary.totales.fuera_del_corte === 15 &&
+      summary.escenarios.configuracion_actual.flag_notificaciones === 'NO_REAL' &&
+      summary.escenarios.activacion_hipotetica.flag_notificaciones === 'SI_HIPOTETICO' &&
+      summary.resolucion.sin_regla === 1 && summary.resolucion.sin_destinatario === 1 &&
+      summary.resolucion.escenario_actual_omitidos_por_flag === 3 &&
+      summary.resolucion.reglas_y_destinatarios_validos === 1 &&
+      summary.evento_OFF_2026_0007.eventos[0].entregas[0].estado === 'ENVIADA',
+      'el resumen contiene ambos escenarios, categorías corregidas y evento ya enviado');
+    assert(summary.riesgos.some(row => /allowlist|destinatario PRUEBA|autorizaci[oó]n/i.test(row)) &&
+      summary.resolucion.muestra_fuera_del_corte.length <= 3 && summary.escenarios.activacion_hipotetica.lote.length <= 3,
+      'informa la allowlist ausente y limita muestras a tres');
     authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
     let denied = false;
-    try { previsualizarDespachoAutomaticoV19(); } catch (_) { denied = true; }
+    try { resumirPreflightDespachoAutomaticoV19(); } catch (_) { denied = true; }
     assert(denied && writes === 0 && mailCalls === 0, 'rechaza usuario no ADMIN sin efectos');
 
     const multiEvent = { ...events[0], evento_id: 'MULTI', multiples: true };
@@ -136,12 +182,12 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
       { desde: cutoff, modo: 'PRUEBA', emailPrueba: 'qa@example.test' });
     assert(analysis.resultado_materializacion === 'PROCESADO' && analysis.reglas_aplicables_total === 0 &&
       analysis.entregas_proyectadas.length === 0, 'simula fielmente el evento ordinario sin reglas: procesado sin entregas');
-    const noRecipientUrgent = { ...events[14], evento_id: 'NO-IT', sin_destinatario: true };
+    const noRecipientUrgent = { ...events[14], evento_id: 'NO-RECIPIENT' };
     const blocked = preflightDespachoV19AnalizarEvento_(ctx, noRecipientUrgent, new Map(), true, true, true,
       { desde: cutoff, modo: 'PRUEBA', emailPrueba: 'qa@example.test' });
     assert(blocked.resultado_materializacion === 'ERROR', 'evento prioritario bloquea destinatario no resuelto');
 
-    return { ok: true, pruebas: 16, escrituras: writes, mail_calls: mailCalls };
+    return { ok: true, pruebas: 22, resumen_caracteres: summaryLine.length, escrituras: writes, mail_calls: mailCalls };
   } finally {
     notificacionV19ValidarEvento_ = original.validar;
     notificacionV19ResolverReglas_ = original.reglas;

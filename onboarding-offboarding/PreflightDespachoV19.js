@@ -12,6 +12,146 @@ function previsualizarDespachoAutomaticoV19() {
   return result;
 }
 
+/** Resumen compacto read-only que evalúa el estado de Sheets una sola vez. */
+function resumirPreflightDespachoAutomaticoV19() {
+  authExigirAdminGlobal_();
+  let result;
+  try {
+    const full = preflightDespachoV19Evaluar_(ctxCrearV18_());
+    result = preflightDespachoV19Resumir_(full);
+  } catch (error) {
+    result = { solo_lectura: true, error: 'preflight_incompleto', detalle: notificacionV19SanitizarError_(error),
+      dictamen: 'BLOQUEADO', causas: [notificacionV19SanitizarError_(error)] };
+  }
+  result.json_caracteres = 0;
+  for (let i = 0; i < 3; i++) {
+    const length = JSON.stringify(result).length;
+    if (result.json_caracteres === length) break;
+    result.json_caracteres = length;
+  }
+  Logger.log(JSON.stringify(result));
+  return result;
+}
+
+function preflightDespachoV19Resumir_(full) {
+  const cap = rows => (rows || []).slice(0, 3);
+  const hypothetical = full.escenarios.activacion_hipotetica;
+  const actual = full.escenarios.configuracion_actual;
+  const resolution = preflightDespachoV19ContarResoluciones_(hypothetical.detalle_eventos || []);
+  const simplifyScenario = scenario => ({
+    flag_notificaciones: scenario.NOTIFICACIONES_V19_ACTIVAS,
+    configuracion_valida: scenario.configuracion_valida,
+    ciclo_ejecutable_si_invocado: scenario.ejecutaria_ciclo,
+    elegibles: scenario.eventos_elegibles_por_estado_origen_corte_y_barrera,
+    seleccionados: scenario.eventos_seleccionados_total,
+    lote: cap((scenario.eventos_seleccionados || []).map(row => ({ id: row.evento_id, movimiento_id: row.movimiento_id,
+      tipo: row.codigo, operacion: row.operacion_id, prioridad: row.prioridad, materializacion: row.materializacion }))),
+    lote_muestra_omitida: Math.max(0, (scenario.eventos_seleccionados || []).length - 3),
+    entregas_proyectadas: scenario.proyeccion_materializacion.entregas_nuevas,
+    entregas_existentes_candidatas_reserva: scenario.reservas.candidatas_actuales,
+    candidatas_reserva_tras_materializar: scenario.reservas.candidatas_despues_de_materializar,
+    cola_reserva: cap((scenario.reservas.orden || []).map(row => ({ id: row.notificacion_id, evento_id: row.evento_id,
+      prioridad: row.prioridad, estado: row.estado_actual, destinatario: row.destinatario, origen: row.origen }))),
+    cola_muestra_omitida: Math.max(0, (scenario.reservas.orden || []).length - 3),
+    destinatarios_proyectados: cap(scenario.proyeccion_materializacion.destinatarios || []),
+    destinatarios_proyectados_omitidos: Math.max(0, (scenario.proyeccion_materializacion.destinatarios || []).length - 3),
+    puede_materializar_manual_PRUEBA: scenario.procesamiento_manual.puede_materializar_manual_en_PRUEBA,
+    puede_procesar_entregas_manualmente: scenario.procesamiento_manual.puede_ejecutar_ciclo_si_se_invoca,
+    automatizacion_disponible: scenario.automatizacion.disponible,
+    bloqueos: cap(scenario.bloqueos)
+  });
+  const eventsByStatus = full.eventos.por_estado || {};
+  const deliveriesByStatus = full.entregas.por_estado || {};
+  const details = hypothetical.detalle_eventos || [];
+  const cutoffExcluded = details.filter(row => row.motivos_exclusion.includes('fuera_del_corte'));
+  const cutoffDate = full.configuracion.corte.valor ? new Date(full.configuracion.corte.valor) : null;
+  const cutoffValid = cutoffDate && Number.isFinite(cutoffDate.getTime());
+  const insideCutoff = cutoffValid ? details.filter(row => {
+    const created = row.creado_en_utc ? new Date(row.creado_en_utc) : null;
+    return created && Number.isFinite(created.getTime()) && created.getTime() >= cutoffDate.getTime();
+  }) : [];
+  const cutoffUnknown = details.length - cutoffExcluded.length - insideCutoff.length;
+  const target = full.evento_OFF_2026_0007;
+  const targetEvents = (target.eventos || []).map(row => ({ id: row.evento_id, estado: row.estado, movimiento_id: row.movimiento_id,
+    operacion: row.operacion_id, entregas: cap(row.entregas.map(delivery => ({ id: delivery.notificacion_id, estado: delivery.estado,
+      intentos: delivery.intentos }))), nueva_entrega_proyectada: false }));
+  const issues = full.inconsistencias.muestras || [];
+  const allErrors = (hypothetical.detalle_eventos || []).flatMap(row => row.errores || []);
+  const allWarnings = (hypothetical.detalle_eventos || []).flatMap(row => row.advertencias || []);
+  const finalBlockers = [...(full.preflight.bloqueos || [])];
+  if (hypothetical.proyeccion_materializacion.proyectados_error > 0) finalBlockers.push('eventos_seleccionados_con_error_de_materializacion');
+  const prepared = full.preflight.preparado_para_prueba_controlada && hypothetical.proyeccion_materializacion.proyectados_error === 0;
+  return {
+    solo_lectura: true,
+    evaluado_en_utc: full.evaluado_en_utc,
+    esquema: full.esquema,
+    configuracion: { notificaciones: full.configuracion.notificaciones, modo: full.configuracion.modo, corte: full.configuracion.corte,
+      procedimientos: full.configuracion.procedimientos, correo_prueba_formato_valido: full.configuracion.email_prueba.formato_valido,
+      correo_prueba_autorizacion: 'no_verificable_por_codigo; requiere confirmación administrativa',
+      estados_laborales_auto: full.configuracion.banderas_auxiliares.estados_laborales_v19_auto,
+      alertas: full.configuracion.banderas_auxiliares.alertas_v19_activas },
+    totales: { eventos: full.eventos.total, eventos_por_estado: eventsByStatus, entregas: full.entregas.total,
+      entregas_por_estado: deliveriesByStatus, dentro_del_corte: insideCutoff.length,
+      fuera_del_corte: cutoffExcluded.length, corte_no_verificable: cutoffUnknown },
+    resolucion: { fuera_del_corte_no_evaluados: cutoffExcluded.length, muestra_fuera_del_corte: cap(cutoffExcluded.map(row => row.evento_id)),
+      elegibles_evaluados: resolution.evaluados, sin_regla: resolution.sin_regla, muestra_sin_regla: cap(resolution.muestras_sin_regla),
+      sin_destinatario: resolution.sin_destinatario, muestra_sin_destinatario: cap(resolution.muestras_sin_destinatario),
+      reglas_y_destinatarios_validos: resolution.validos, omitidos_por_flag: resolution.omitidos_por_flag,
+      escenario_actual_omitidos_por_flag: preflightDespachoV19ContarResoluciones_(actual.detalle_eventos || []).omitidos_por_flag,
+      omitidos_por_lote: resolution.omitidos_por_lote, omitidos_por_estado_origen_o_barrera: resolution.omitidos_por_otros,
+      sin_resolucion_por_corte: cutoffExcluded.length,
+      eventos_con_errores_resolucion: resolution.con_errores,
+      reglas_historicas_fuera_corte: 'no evaluadas; no se infiere ausencia de regla' },
+    escenarios: { configuracion_actual: simplifyScenario(actual), activacion_hipotetica: simplifyScenario(hypothetical) },
+    evento_OFF_2026_0007: { movimientos_coincidentes: target.movimientos_coincidentes, eventos: targetEvents },
+    prioridad: { eventos: '3 prioritarios por 1 ordinario cuando ambas colas tienen elementos',
+      entregas: '3 prioritarias por 1 ordinaria; inicia una racha nueva en cada ejecución del worker',
+      por_escenario: Object.fromEntries([['configuracion_actual', actual], ['activacion_hipotetica', hypothetical]].map(([name, scenario]) => {
+        const selected = scenario.eventos_seleccionados || [];
+        const queue = scenario.reservas.orden || [];
+        return [name, { eventos_seleccionados_prioritarios: selected.filter(row => row.prioridad === 'PRIORITARIA').length,
+          eventos_seleccionados_ordinarios: selected.filter(row => row.prioridad === 'ORDINARIA').length,
+          entregas_candidatas_prioritarias: scenario.reservas.candidatas_prioritarias || 0,
+          entregas_candidatas_ordinarias: scenario.reservas.candidatas_ordinarias || 0,
+          entregas_tras_materializar_prioritarias: scenario.reservas.candidatas_prioritarias_despues_de_materializar || 0,
+          entregas_tras_materializar_ordinarias: scenario.reservas.candidatas_ordinarias_despues_de_materializar || 0,
+          entregas_en_orden_prioritarias: queue.filter(row => row.prioridad === 'PRIORITARIA').length,
+          entregas_en_orden_ordinarias: queue.filter(row => row.prioridad === 'ORDINARIA').length }];
+      })),
+      maximo_por_ciclo: NOTIFICACION_V19_MAX_LOTE, siguiente_ciclo_previsto_minutos: 5, inmediatez_garantizada: false },
+    integridad: { inconsistencias: full.inconsistencias.total_detectado, muestra: cap(issues),
+      errores_total: [...new Set(allErrors)].length, advertencias_total: [...new Set(allWarnings)].length,
+      errores: cap([...new Set(allErrors)]), advertencias: cap([...new Set(allWarnings)]) },
+    dictamen: prepared ? 'PREPARADO_CONDICIONADO' : 'REQUIERE_REVISION',
+    preparado_para_prueba_controlada: prepared,
+    causas: cap([...new Set(finalBlockers)]),
+    riesgos: cap([...(full.preflight.riesgos || []),
+      full.configuracion.email_prueba.autorizacion_para_esta_prueba === 'requiere_confirmacion_administrativa; no hay allowlist en el código'
+        ? 'No existe allowlist explícita de correo de prueba; su autorización requiere confirmación administrativa.' : '']),
+    limitaciones: ['Solo proyecta el primer lote y la primera cola de reservas.',
+      'MailApp, cambios concurrentes y ciclos posteriores no son predecibles.',
+      'La inspección de varias hojas no es una transacción.'],
+    duracion_ms: full.duracion_ms
+  };
+}
+
+function preflightDespachoV19ContarResoluciones_(details) {
+  const evaluated = details.filter(row => row.resolucion_estado === 'EVALUADA');
+  const resolverFailed = row => row.errores.includes('no_se_pudieron_resolver_reglas_o_destinatarios');
+  const noRule = evaluated.filter(row => row.reglas_aplicables_total === 0 && !resolverFailed(row));
+  // Sin regla aplicable es un estado distinto; no se contabiliza además como
+  // destinatario ausente, porque no hay una regla que defina esa audiencia.
+  const noRecipient = evaluated.filter(row => row.reglas_aplicables_total > 0 && row.destinatarios_resueltos_total === 0 && !resolverFailed(row));
+  const valid = evaluated.filter(row => row.reglas_aplicables_total > 0 && row.destinatarios_resueltos_total > 0 &&
+    !row.errores.some(error => /regla|destinatario|audiencia|email|permiso/i.test(error)));
+  return { evaluados: evaluated.length, sin_regla: noRule.length, muestras_sin_regla: noRule.map(row => row.evento_id),
+    sin_destinatario: noRecipient.length, muestras_sin_destinatario: noRecipient.map(row => row.evento_id),
+    validos: valid.length, con_errores: evaluated.filter(row => row.errores.length > 0).length,
+    omitidos_por_flag: details.filter(row => row.resolucion_omitida_por === 'NOTIFICACIONES_DESACTIVADAS').length,
+    omitidos_por_lote: details.filter(row => row.resolucion_omitida_por === 'FUERA_DEL_LOTE_MAXIMO').length,
+    omitidos_por_otros: details.filter(row => row.resolucion_omitida_por && !['NOTIFICACIONES_DESACTIVADAS', 'FUERA_DEL_LOTE_MAXIMO', 'FUERA_DEL_CORTE'].includes(row.resolucion_omitida_por)).length };
+}
+
 function preflightDespachoV19Evaluar_(ctx) {
   const started = Date.now();
   notificacionV19ExigirEsquemaRecuperacion_(ctx);
@@ -174,8 +314,10 @@ function preflightDespachoV19Evaluar_(ctx) {
     eventos: { total: events.length, por_tipo_y_estado: eventCounts.por_tipo_y_estado, por_estado: eventCounts.por_estado,
       estados_desconocidos: eventCounts.estados_desconocidos, fuera_de_corte: allAnalysis.filter(row => row.motivos_exclusion.includes('fuera_del_corte')).length,
       por_origen_excluido: allAnalysis.filter(row => row.motivos_exclusion.includes('origen_no_admitido')).length,
-      sin_regla: allAnalysis.filter(row => row.reglas_aplicables_total === 0).length,
-      sin_destinatario: allAnalysis.filter(row => row.destinatarios_resueltos_total === 0).length,
+      sin_regla: allAnalysis.filter(row => row.resolucion_estado === 'EVALUADA' && row.reglas_aplicables_total === 0 &&
+        !row.errores.includes('no_se_pudieron_resolver_reglas_o_destinatarios')).length,
+      sin_destinatario: allAnalysis.filter(row => row.resolucion_estado === 'EVALUADA' && row.reglas_aplicables_total > 0 &&
+        row.destinatarios_resueltos_total === 0 && !row.errores.includes('no_se_pudieron_resolver_reglas_o_destinatarios')).length,
       errores_de_resolucion: allAnalysis.filter(row => row.errores.length).length,
       muestra: allAnalysis.slice(0, sampleMax), omitidos: Math.max(0, allAnalysis.length - sampleMax) },
     entregas: { total: deliveries.length, por_estado: deliveryCounts, candidatas_actuales: actualScenario.reservas.candidatas_actuales,
@@ -288,7 +430,12 @@ function preflightDespachoV19Escenario_(ctx, events, deliveries, eventsById, del
       entregas_nuevas: projectedDeliveries.length, destinatarios: [...new Set(projectedDeliveries.map(delivery => delivery.destinatario))].slice(0, 10),
       entrega_detalle: projectedDeliveries.slice(0, 30).map(delivery => ({ evento_id: delivery.evento_id, destinatario: delivery.destinatario,
         canal: 'EMAIL', modo: config.modo, prioridad: delivery.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ ? 'PRIORITARIA' : 'ORDINARIA' })) },
-    reservas: { candidatas_actuales: currentCandidates.length, candidatas_despues_de_materializar: reservationsCandidates.length,
+    reservas: { candidatas_actuales: currentCandidates.length,
+      candidatas_prioritarias: currentCandidates.filter(row => eventsById.get(row.evento_id)?.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_).length,
+      candidatas_ordinarias: currentCandidates.filter(row => eventsById.get(row.evento_id)?.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_).length,
+      candidatas_despues_de_materializar: reservationsCandidates.length,
+      candidatas_prioritarias_despues_de_materializar: reservationsCandidates.filter(row => eventMapAfter.get(row.evento_id)?.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_).length,
+      candidatas_ordinarias_despues_de_materializar: reservationsCandidates.filter(row => eventMapAfter.get(row.evento_id)?.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_).length,
       lote_maximo: NOTIFICACION_V19_MAX_LOTE, racha_maxima_prioritaria: NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_,
       orden: reservationSimulation.orden, excedentes_lote: Math.max(0, reservationsCandidates.length - reservationSimulation.orden.length),
       entregas_pendientes_no_materializadas_no_incluidas: true },
@@ -316,12 +463,15 @@ function preflightDespachoV19AnalizarEvento_(ctx, event, deliveriesByEvent, sele
   const related = deliveriesByEvent.get(String(event.evento_id || '')) || [];
   if (event.estado === 'PENDIENTE' && related.length) warnings.push('evento_pendiente_con_entregas_existentes');
   let ruleResolution = { reglas: [], diagnosticos: [] }, recipientResolution = { destinatarios: [], diagnosticos: [] };
-  try {
-    ruleResolution = notificacionV19ResolverReglas_(ctx, event);
-    recipientResolution = notificacionV19ResolverDestinatarios_(ctx, event);
-  } catch (_) { errors.push('no_se_pudieron_resolver_reglas_o_destinatarios'); }
+  const resolutionEvaluated = selected === true;
+  if (resolutionEvaluated) {
+    try {
+      ruleResolution = notificacionV19ResolverReglas_(ctx, event);
+      recipientResolution = notificacionV19ResolverDestinatarios_(ctx, event);
+    } catch (_) { errors.push('no_se_pudieron_resolver_reglas_o_destinatarios'); }
+  }
   const appliedRules = ruleResolution.reglas || [];
-  const audiences = ctxLeerTablaV18_(ctx, 'Audiencias');
+  const audiences = resolutionEvaluated ? ctxLeerTablaV18_(ctx, 'Audiencias') : [];
   const rules = appliedRules.map(rule => ({ regla_id: rule.regla_id || '', operacion_id: rule.operacion_id || 'GENERAL',
     evento_codigo: rule.evento_codigo, canal: rule.canal, destinatario_tipo: rule.destinatario_tipo,
     audiencia_id: rule.destinatario_tipo === 'AUDIENCIA' ? rule.destinatario_ref : '',
@@ -329,8 +479,8 @@ function preflightDespachoV19AnalizarEvento_(ctx, event, deliveriesByEvent, sele
   const recipients = recipientResolution.destinatarios || [];
   const ruleProblems = (ruleResolution.diagnosticos || []).map(row => row.tipo);
   const recipientProblems = (recipientResolution.diagnosticos || []).map(row => row.tipo);
-  if (!appliedRules.length) warnings.push('sin_regla_aplicable');
-  if (!recipients.length) warnings.push('sin_destinatario_resuelto');
+  if (resolutionEvaluated && !appliedRules.length) warnings.push('sin_regla_aplicable');
+  if (resolutionEvaluated && !recipients.length) warnings.push('sin_destinatario_resuelto');
   // Para eventos ordinarios, el materializador real conserva diagnósticos de
   // reglas/destinatarios pero no convierte cada diagnóstico en estado ERROR.
   // La salida IT aplica su propia barrera estricta más abajo.
@@ -366,13 +516,26 @@ function preflightDespachoV19AnalizarEvento_(ctx, event, deliveriesByEvent, sele
   if (hasFormula === true) warnings.push('formula_en_fila_evento');
   if (hasFormula === null) warnings.push('formulas_evento_no_verificables');
   const exclusion = reasons.slice();
+  let resolutionOmitted = '';
+  if (!resolutionEvaluated) {
+    if (event.estado !== 'PENDIENTE') resolutionOmitted = 'ESTADO_NO_PENDIENTE';
+    else if (!['NEGOCIO', 'ALERTA'].includes(event.origen)) resolutionOmitted = 'ORIGEN_NO_ADMITIDO';
+    else if (!notificacionV19FechaDesde_(config.desde)) resolutionOmitted = 'CORTE_INVALIDO';
+    else if (!notificacionV19EventoDentroCorte_(event, config.desde)) resolutionOmitted = 'FUERA_DEL_CORTE';
+    else if (event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ && !notificacionV19SalidaDespachoHabilitado_(ctx)) resolutionOmitted = 'BARRERA_CERRADA';
+    else if (eligible && !notificationsEnabled) resolutionOmitted = 'NOTIFICACIONES_DESACTIVADAS';
+    else if (eligible && !configValid) resolutionOmitted = 'CONFIGURACION_INVALIDA';
+    else if (eligible) resolutionOmitted = 'FUERA_DEL_LOTE_MAXIMO';
+    else resolutionOmitted = 'NO_ELEGIBLE';
+  }
   return { evento_id: String(event.evento_id || ''), movimiento_id: String(event.movimiento_id || ''),
     movimiento_codigo: preflightDespachoV19CodigoMovimiento_(ctx, event.movimiento_id), evento_codigo: String(event.evento_codigo || ''),
     operacion_id: String(event.operacion_id || ''), estado: String(event.estado || ''), origen: String(event.origen || ''),
     creado_en_utc: preflightDespachoV19Iso_(event.creado_en), elegible_por_selector: eligible, seleccionado_en_lote: selected,
+    resolucion_estado: resolutionEvaluated ? 'EVALUADA' : 'OMITIDA', resolucion_omitida_por: resolutionOmitted,
     prioridad: event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ ? 'PRIORITARIA' : 'ORDINARIA',
-    motivos_exclusion: exclusion, reglas_aplicables_total: rules.length, reglas_aplicables: rules.slice(0, 6),
-    destinatarios_resueltos_total: recipients.length, destinatarios_efectivos: (config.modo === 'PRUEBA' && recipients.length && config.emailPrueba
+    motivos_exclusion: exclusion, reglas_aplicables_total: resolutionEvaluated ? rules.length : null, reglas_aplicables: rules.slice(0, 6),
+    destinatarios_resueltos_total: resolutionEvaluated ? recipients.length : null, destinatarios_efectivos: (config.modo === 'PRUEBA' && recipients.length && config.emailPrueba
       ? [config.emailPrueba] : recipients.map(recipient => recipient.email)).slice(0, 5),
     audiencia_ids: [...new Set(rules.map(rule => rule.audiencia_id).filter(Boolean))].slice(0, 5),
     errores: [...new Set(errors)].slice(0, 8), advertencias: [...new Set(warnings)].slice(0, 8),

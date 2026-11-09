@@ -4,6 +4,10 @@
 
 `previsualizarDespachoAutomaticoV19()` (`PreflightDespachoV19.gs`) requiere ADMIN global e imprime JSON compacto. Lee las tablas del esquema 1.7.0 y el inventario de triggers. No escribe, no crea auditorías ni reservas, no ejecuta el ciclo, no llama a MailApp y no cambia flags.
 
+`resumirPreflightDespachoAutomaticoV19()` (`PreflightDespachoV19.gs`) ofrece la salida administrativa compacta para revisión desde el registro. Reutiliza una sola evaluación y la misma captura de contexto, limita cada muestra a tres elementos y comprueba el tamaño del JSON registrado (objetivo menor de 6.000 caracteres). Resume configuración real, escenarios actual e hipotético, corte, eventos/entregas por estado, proyección 3:1, condiciones manuales/automáticas, riesgos y dictamen. El escenario hipotético solo cambia `NOTIFICACIONES_V19_ACTIVAS` en memoria.
+
+Los contadores de resolución se calculan solo para eventos seleccionados en el escenario. Los eventos fuera de corte muestran `resolucion_estado=OMITIDA` y causa `FUERA_DEL_CORTE`; no se llaman los resolvedores y sus reglas históricas quedan como “no evaluadas”, sin inferir que falte una regla. `sin_regla` y `sin_destinatario` son categorías distintas: una regla inexistente no se cuenta también como destinatario ausente. En el escenario real con notificaciones apagadas, la resolución omitida por el flag se muestra aparte.
+
 El análisis reutiliza el selector real de eventos `notificacionV19OrdenarEventosCola_()`, el predicado compartido `notificacionV19EventoCandidatoMaterializacion_()`, el selector de reservas `notificacionV19ElegirSiguienteEntregaCola_()` y el predicado de candidatas `notificacionV19EntregaEsCandidataReserva_()`. Las reglas, audiencias y destinatarios se consultan con los resolutores existentes. La evaluación de alertas usa el modo `dryRun` del evaluador.
 
 ## Lectura de los dos escenarios
@@ -43,4 +47,6 @@ Estado comunicado antes de ejecutar la herramienta: 16 eventos (15 `PENDIENTE`, 
 
 ## Pruebas locales
 
-`pruebaPreflightDespachoAutomaticoV19Pura()` usa fixtures en memoria con 15 eventos pendientes, uno procesado y una entrega enviada. Comprueba el flag real `NO` frente a `SI` hipotético, el corte inclusivo, origen excluido, selección y reserva 3:1, límite de lote 20, evento sin reglas, salida sin destinatario, y cero escrituras/MailApp. No sustituye una ejecución manual del diagnóstico ni una prueba operativa del motor.
+`pruebaPreflightDespachoAutomaticoV19Pura()` usa fixtures en memoria con 15 eventos históricos fuera del corte, uno procesado/enviado y tres eventos elegibles representativos. Comprueba categorías de resolución, ambos escenarios, selección y reserva 3:1, límite de lote 20, muestras acotadas, un único contexto leído por el resumen, JSON menor de 6.000 caracteres y cero escrituras/MailApp. No sustituye una ejecución manual del diagnóstico ni una prueba operativa del motor.
+
+La siguiente función manual autorizada para esta fase es `resumirPreflightDespachoAutomaticoV19()` (solo lectura, ADMIN global). El diagnóstico detallado se conserva para una investigación posterior.
