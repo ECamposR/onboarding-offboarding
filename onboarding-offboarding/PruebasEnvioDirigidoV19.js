@@ -17,7 +17,7 @@ function pruebaEnvioDirigidoSalidaV19_() {
       Configuracion: [
         { clave: 'VERSION_DB', valor: '1.7.0' }, { clave: 'PROCEDIMIENTOS_V19_ACTIVO', valor: overrides.proc || 'NO' },
         { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: overrides.notifications || 'NO' },
-        { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRUEBA' }, { clave: 'NOTIFICACIONES_V19_EMAIL_PRUEBA', valor: 'qa-recipient@example.test' },
+        { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRUEBA' }, { clave: 'NOTIFICACIONES_V19_EMAIL_PRUEBA', valor: overrides.testEmail || 'jaime.campos@prohygiene.com' },
         { clave: 'NOTIFICACIONES_V19_DESDE', valor: overrides.cutoff !== undefined ? overrides.cutoff : '' }
       ],
       Movimientos: [{ movimiento_id: targetMove, codigo: PRUEBA_ENVIO_DIRIGIDO_V19_MOVIMIENTO_CODIGO_, persona_id: 'P-TEST',
@@ -52,10 +52,10 @@ function pruebaEnvioDirigidoSalidaV19_() {
       records.Permisos.push({ email: 'second-it@example.test', rol: 'IT', operacion_id: 'MX-01' });
     }
     if (overrides.delivery) records.Notificaciones.push({ notificacion_id: 'DEL-TARGET', evento_id: PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_,
-      movimiento_id: targetMove, evento_codigo: 'SALIDA_EFECTIVA_CONFIRMADA', destinatario: overrides.destination || 'qa-recipient@example.test',
+      movimiento_id: targetMove, evento_codigo: 'SALIDA_EFECTIVA_CONFIRMADA', destinatario: overrides.destination || overrides.testEmail || 'jaime.campos@prohygiene.com',
       canal: 'EMAIL', modo: 'PRUEBA', estado: overrides.deliveryState || 'PENDIENTE', intentos: overrides.attempts || 0,
       creado_at: new Date('2026-10-30T16:02:00Z'), procesando_at: '', enviado_at: '',
-      clave_deduplicacion: PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_ + '|EMAIL|PRUEBA|' + (overrides.destination || 'qa-recipient@example.test'), error: '' });
+      clave_deduplicacion: PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_ + '|EMAIL|PRUEBA|' + (overrides.destination || overrides.testEmail || 'jaime.campos@prohygiene.com'), error: '' });
     if (overrides.duplicateTarget) records.EventosNotificacion.push({ ...records.EventosNotificacion[0] });
     if (overrides.otherDelivery) records.Notificaciones.push({ notificacion_id: 'DEL-OTHER', evento_id: 'ORD-0', movimiento_id: 'MOVE-ORD-0',
       evento_codigo: 'ALTA_CREADA', destinatario: 'other@example.test', canal: 'EMAIL', modo: 'PRUEBA', estado: 'PENDIENTE', intentos: 0,
@@ -127,6 +127,16 @@ function pruebaEnvioDirigidoSalidaV19_() {
     assert(!pruebaEnvioDirigidoPlan_(contradictory.ctx).apto_para_materializar, 'operación contradictoria bloqueada');
     const unauthorized = makeFixture({ delivery: true, eventState: 'PROCESADO', destination: 'other@example.test' });
     assert(!pruebaEnvioDirigidoPlan_(unauthorized.ctx).apto_para_enviar, 'destinatario no igual a correo de prueba configurado bloqueado');
+    const unauthorizedConfiguredAddress = makeFixture({ testEmail: 'other@example.test', proc: 'SI', notifications: 'SI',
+      cutoff: '2026-10-01T00:00:00Z', eventState: 'PROCESADO', delivery: true });
+    const unauthorizedPlan = pruebaEnvioDirigidoPlan_(unauthorizedConfiguredAddress.ctx);
+    assert(!unauthorizedPlan.apto_para_enviar && !unauthorizedPlan.allowlist_prueba.correo_configurado_autorizado,
+      'correo de prueba fuera de allowlist bloquea el envío dirigido antes de reservar');
+    const unauthorizedBefore = ctxLeerTablaV18_(unauthorizedConfiguredAddress.ctx, 'Notificaciones')[0];
+    reject(() => pruebaEnvioDirigidoEnviarInternoV19_(unauthorizedConfiguredAddress.ctx), 'servicio dirigido vuelve a rechazar el correo no autorizado');
+    assert(ctxLeerTablaV18_(unauthorizedConfiguredAddress.ctx, 'Notificaciones')[0].estado === 'PENDIENTE' &&
+      ctxLeerTablaV18_(unauthorizedConfiguredAddress.ctx, 'Notificaciones')[0].intentos === unauthorizedBefore.intentos,
+      'rechazo dirigido previo al transporte no deja ENVIANDO ni incrementa intentos');
     const multipleRecipients = makeFixture({ proc: 'SI', notifications: 'SI', cutoff: '2026-10-01T00:00:00Z', multipleRecipients: true });
     assert(!pruebaEnvioDirigidoPlan_(multipleRecipients.ctx).apto_para_materializar &&
       !pruebaEnvioDirigidoPlan_(multipleRecipients.ctx).apto_para_enviar,
@@ -162,9 +172,9 @@ function pruebaEnvioDirigidoSalidaV19_() {
     pruebaEnvioDirigidoAuditar_(interrupted.ctx, profile, pruebaEnvioDirigidoAuditIds_(interruptedEvent.evento_id, 'MATERIALIZAR').intent,
       'MATERIALIZAR_SALIDA_DIRIGIDA_V19_INTENCION', interruptedEvent.evento_id,
       { estado: 'PENDIENTE', entregas: 0 }, { evento_id: interruptedEvent.evento_id, clave_negocio: interruptedEvent.dedupe_key,
-        destinatario_prueba: 'qa-recipient@example.test' }, 'Fixture de interrupción tras materializar.');
+        destinatario_prueba: 'jaime.campos@prohygiene.com' }, 'Fixture de interrupción tras materializar.');
     notificacionV19ActualizarFila_(interrupted.ctx, 'EventosNotificacion', 'evento_id', interruptedEvent.evento_id, { estado: 'PROCESADO' });
-    const interruptedDelivery = notificacionV19CrearEntregaObjeto_(interruptedEvent, 'qa-recipient@example.test', 'PRUEBA', pruebaEnvioDirigidoIdEntrega_());
+    const interruptedDelivery = notificacionV19CrearEntregaObjeto_(interruptedEvent, 'jaime.campos@prohygiene.com', 'PRUEBA', pruebaEnvioDirigidoIdEntrega_());
     notificacionV19InsertarFilasLogicas_(interrupted.ctx, 'Notificaciones', [interruptedDelivery]);
     const recoveredAudit = pruebaEnvioDirigidoMaterializarInternoV19_(interrupted.ctx);
     assert(recoveredAudit.reconciliada === true && ctxLeerTablaV18_(interrupted.ctx, 'Notificaciones').filter(row => row.evento_id === interruptedEvent.evento_id).length === 1,

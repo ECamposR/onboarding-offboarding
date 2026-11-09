@@ -111,7 +111,9 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
     const summaryLine = logLines[0] || '';
     assert(contextReads === 1 && logLines.length === 1 && summaryLine.length < 6000 &&
       summary.json_caracteres === summaryLine.length && JSON.parse(summaryLine).json_caracteres === summaryLine.length,
-      'el resumen usa una evaluación, emite JSON completo menor de 6000 caracteres y mide el registro');
+      'el resumen usa una evaluación, emite JSON completo menor de 6000 caracteres y mide el registro: reads=' + contextReads +
+      ', logs=' + logLines.length + ', chars=' + summaryLine.length + ', metric=' + summary.json_caracteres + ', top=' +
+      JSON.stringify(Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, JSON.stringify(value).length]))));
     assert(summary.totales.eventos === 19 && summary.totales.fuera_del_corte === 15 &&
       summary.escenarios.configuracion_actual.flag_notificaciones === 'NO_REAL' &&
       summary.escenarios.activacion_hipotetica.flag_notificaciones === 'SI_HIPOTETICO' &&
@@ -120,9 +122,15 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
       summary.resolucion.reglas_y_destinatarios_validos === 1 &&
       summary.evento_OFF_2026_0007.eventos[0].entregas[0].estado === 'ENVIADA',
       'el resumen contiene ambos escenarios, categorías corregidas y evento ya enviado');
-    assert(summary.riesgos.some(row => /allowlist|destinatario PRUEBA|autorizaci[oó]n/i.test(row)) &&
+    assert(!summary.configuracion.allowlist_prueba.correo_configurado_autorizado &&
+      summary.configuracion.allowlist_prueba.destinatarios_autorizados_cantidad === 1 &&
+      summary.configuracion.allowlist_prueba.entregas_prueba_no_autorizadas === 1 &&
       summary.resolucion.muestra_fuera_del_corte.length <= 3 && summary.escenarios.activacion_hipotetica.lote.length <= 3,
-      'informa la allowlist ausente y limita muestras a tres');
+      'informa correo no permitido y entregas preexistentes no autorizadas con muestras acotadas');
+    assert(summary.integridad.outbox.correcta && !summary.preparacion.automatizacion_disponible &&
+      summary.preparacion.automatizacion_bloqueos.includes('triggers_faltantes'),
+      'falta de triggers bloquea automatización pero no se clasifica como inconsistencia del outbox: ' + JSON.stringify({ integridad: summary.integridad.outbox,
+        preparacion: summary.preparacion }));
     authExigirAdminGlobal_ = () => { throw new Error('ADMIN global requerido'); };
     let denied = false;
     try { resumirPreflightDespachoAutomaticoV19(); } catch (_) { denied = true; }
@@ -164,15 +172,32 @@ function pruebaPreflightDespachoAutomaticoV19Pura() {
     const projectedEvents = new Map(priorityEvents.map(event => [event.evento_id, { ...event, estado: 'PROCESADO',
       origen: 'NEGOCIO', creado_en: '2026-11-06T00:00:00Z' }]));
     const deliveries = priorityEvents.map(event => ({ evento_id: event.evento_id, notificacion_id: 'N-' + event.evento_id,
-      estado: 'PENDIENTE', intentos: 0, modo: 'PRUEBA', destinatario: 'qa@example.test' }));
-    const uncertain = { evento_id: 'O-UNCERTAIN', notificacion_id: 'N-UNCERTAIN', estado: 'INCIERTA', intentos: 1, modo: 'PRUEBA', destinatario: 'qa@example.test' };
-    const reservationConfig = { modo: 'PRUEBA', desde: '2026-11-05T22:19:04.210Z' };
+      estado: 'PENDIENTE', intentos: 0, modo: 'PRUEBA', destinatario: 'jaime.campos@prohygiene.com' }));
+    const uncertain = { evento_id: 'O-UNCERTAIN', notificacion_id: 'N-UNCERTAIN', estado: 'INCIERTA', intentos: 1, modo: 'PRUEBA', destinatario: 'jaime.campos@prohygiene.com' };
+    const reservationConfig = { modo: 'PRUEBA', emailPrueba: 'jaime.campos@prohygiene.com', desde: '2026-11-05T22:19:04.210Z' };
     assert(!notificacionV19EntregaEsCandidataReserva_(ctx, uncertain, { ...projectedEvents.get('O0'), evento_id: 'O-UNCERTAIN' }, reservationConfig, false),
       'INCIERTA no satisface el predicado real de reserva');
     const reserve = preflightDespachoV19SimularReservas_(deliveries.filter(delivery =>
       notificacionV19EntregaEsCandidataReserva_(ctx, delivery, projectedEvents.get(delivery.evento_id), reservationConfig, false)), projectedEvents);
     assert(reserve.orden.slice(0, 4).map(row => row.evento_id).join(',') === 'U0,U1,U2,O0' && reserve.orden.length === 12,
       'reservas usan el selector real 3:1 y excluyen INCIERTA');
+    const configSheetValues = sheets.Configuracion._values;
+    const configRow = configSheetValues.find(row => row[DB.Configuracion.indexOf('clave')] === 'NOTIFICACIONES_V19_EMAIL_PRUEBA');
+    configRow[DB.Configuracion.indexOf('valor')] = 'jaime.campos@prohygiene.com';
+    sheets.EventosNotificacion._values.splice(1, sheets.EventosNotificacion._values.length - 1,
+      ...sheets.EventosNotificacion._values.slice(1).filter(row => !['NO-RULE', 'NO-RECIPIENT', 'DUP-KEY'].includes(row[DB.EventosNotificacion.indexOf('evento_id')])));
+    const sentRow = sheets.Notificaciones._values.find(row => row[DB.Notificaciones.indexOf('notificacion_id')] === 'N-OLD');
+    sentRow[DB.Notificaciones.indexOf('destinatario')] = 'jaime.campos@prohygiene.com';
+    sentRow[DB.Notificaciones.indexOf('clave_deduplicacion')] = 'EV19:SALIDA_EFECTIVA:M-OLD|EMAIL|PRUEBA|jaime.campos@prohygiene.com';
+    ctxInvalidarTablaV18_(ctx, 'Configuracion'); ctxInvalidarTablaV18_(ctx, 'EventosNotificacion'); ctxInvalidarTablaV18_(ctx, 'Notificaciones');
+    const manualReady = preflightDespachoV19Evaluar_(ctx);
+    assert(manualReady.preflight.ejecucion_manual.disponible_si_se_habilita_flag &&
+      !manualReady.preflight.automatizacion_periodica.disponible && manualReady.preflight.integridad_outbox.correcta &&
+      manualReady.escenarios.activacion_hipotetica.automatizacion.trigger_ciclo_presente === false,
+      'sin triggers, una configuración con evento permitido puede estar lista para ejecución manual y no automática: ' +
+      JSON.stringify({ manual: manualReady.preflight.ejecucion_manual, automatizacion: manualReady.preflight.automatizacion_periodica,
+        integridad: manualReady.preflight.integridad_outbox, muestras: manualReady.inconsistencias.muestras,
+        bloqueos: manualReady.escenarios.activacion_hipotetica.bloqueos }));
     const cap = notificacionV19OrdenarEventosCola_(Array.from({ length: 25 }, (_, i) => ({ evento_id: 'B' + i,
       evento_codigo: 'ALTA_CREADA', creado_en: new Date(i) })), NOTIFICACION_V19_MAX_LOTE);
     assert(cap.length === 20, 'selección respeta lote máximo 20');

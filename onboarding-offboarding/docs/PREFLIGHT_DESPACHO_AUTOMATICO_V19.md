@@ -10,6 +10,12 @@ Los contadores de resolución se calculan solo para eventos seleccionados en el 
 
 El análisis reutiliza el selector real de eventos `notificacionV19OrdenarEventosCola_()`, el predicado compartido `notificacionV19EventoCandidatoMaterializacion_()`, el selector de reservas `notificacionV19ElegirSiguienteEntregaCola_()` y el predicado de candidatas `notificacionV19EntregaEsCandidataReserva_()`. Las reglas, audiencias y destinatarios se consultan con los resolutores existentes. La evaluación de alertas usa el modo `dryRun` del evaluador.
 
+## Allowlist de correo PRUEBA
+
+La lista autorizada del proyecto se centraliza en `NotificacionesV19.js`, constante `NOTIFICACION_V19_EMAIL_PRUEBA_ALLOWLIST_`. Inicialmente contiene únicamente `jaime.campos@prohygiene.com`. Para autorizar otra dirección hace falta un cambio revisado en código y sincronizarlo; editar `Configuracion.NOTIFICACIONES_V19_EMAIL_PRUEBA` no amplía la lista.
+
+La comparación convierte el correo a minúsculas y elimina espacios externos. Solo acepta una dirección completa: se rechazan listas con coma o punto y coma, espacios internos y destinatarios adicionales en campos `to`, `cc` o `bcc`. En modo PRUEBA, el reservador valida antes de pasar la entrega a `ENVIANDO`; si la rechaza, deja el estado e intentos sin cambio y escribe una auditoría determinista sin almacenar el correo. El worker y el envío dirigido vuelven a comprobar la autorización antes del transporte. El transporte central también revalida antes de llamar a `MailApp`. En modo PRODUCCIÓN esta allowlist no modifica el comportamiento existente.
+
 ## Lectura de los dos escenarios
 
 - `configuracion_actual`: conserva cada valor leído. Con `NOTIFICACIONES_V19_ACTIVAS=NO`, el ciclo no comienza; por eso la lista seleccionada y la proyección de nuevas entregas quedan vacías, aunque se informan por separado eventos que cumplen estado, origen, corte y barreras.
@@ -29,7 +35,7 @@ El informe modela el primer lote y la primera cola de reservas. No predice ciclo
 
 El ciclo periódico está previsto cada cinco minutos, sin garantía de inmediatez. El trigger `mantenimientoDiarioV19` se programa a las 07:00 de `America/El_Salvador`; además del sistema de alertas, puede sincronizar estados laborales si `ESTADOS_LABORALES_V19_AUTO=SI`. El preflight informa estas banderas y no considera que una bandera deliberadamente apagada sea un error de integridad. Instalar triggers no es requisito para que un evento sea elegible, pero sí para que corra el ciclo automático.
 
-El inventario reporta triggers del proyecto y los dos handlers V1.9. Cualquier trigger ajeno también se muestra en una muestra acotada; su comportamiento requiere revisión fuera de este preflight.
+El inventario reporta triggers del proyecto y los dos handlers V1.9. Cualquier trigger ajeno también se muestra en una muestra acotada; su comportamiento requiere revisión fuera de este preflight. La falta de triggers bloquea la preparación automática periódica, pero no es una falla de integridad del outbox y por sí sola no bloquea una ejecución manual controlada. La preparación manual también requiere el flag activo, trabajo elegible, configuración íntegra y transporte PRUEBA autorizado.
 
 ## Evidencia inicial informada por el administrador
 
@@ -39,14 +45,14 @@ Estado comunicado antes de ejecutar la herramienta: 16 eventos (15 `PENDIENTE`, 
 
 - La inspección es una fotografía no transaccional de varias tablas; los datos pueden cambiar inmediatamente después.
 - La salida puede incluir correos de destinatarios; compartir el JSON solo con administradores autorizados.
-- La configuración de PRUEBA valida el formato del destinatario, pero no existe una allowlist de autorización en código. El preflight lo deja como bloqueo hasta confirmar administrativamente que esa dirección está autorizada para la prueba.
+- El preflight reporta la cantidad de direcciones permitidas, si el correo configurado está autorizado y cuántas entregas PRUEBA existentes no cumplen la política. No imprime la allowlist completa. Una entrega no autorizada no se reserva ni se envía.
 - `MailApp` solo permite inferir que la llamada retornó correctamente, no confirmar recepción. Un resultado ambiguo queda `INCIERTA` y no se reenvía automáticamente.
 - Revisar los eventos históricos PENDIENTE y el corte antes de cualquier activación. Al habilitar el motor, todos los elegibles pueden entrar al ciclo; el preflight no fuerza exclusividad para un evento.
 - Revisar el trigger diario y sus flags adyacentes antes de automatizar. No hay garantía de latencia inferior al intervalo previsto.
-- No ejecutar `procesarCicloNotificacionesV19()` para probar esta simulación. La única operación manual autorizada para esta fase es `previsualizarDespachoAutomaticoV19()`.
+- No ejecutar `procesarCicloNotificacionesV19()` para probar esta simulación. La única operación manual autorizada para esta fase es `resumirPreflightDespachoAutomaticoV19()`.
 
 ## Pruebas locales
 
-`pruebaPreflightDespachoAutomaticoV19Pura()` usa fixtures en memoria con 15 eventos históricos fuera del corte, uno procesado/enviado y tres eventos elegibles representativos. Comprueba categorías de resolución, ambos escenarios, selección y reserva 3:1, límite de lote 20, muestras acotadas, un único contexto leído por el resumen, JSON menor de 6.000 caracteres y cero escrituras/MailApp. No sustituye una ejecución manual del diagnóstico ni una prueba operativa del motor.
+`pruebaPreflightDespachoAutomaticoV19Pura()` usa fixtures en memoria con 15 eventos históricos fuera del corte, uno procesado/enviado y eventos elegibles representativos. Comprueba categorías de resolución, ambos escenarios, selección y reserva 3:1, límite de lote 20, autorización de la allowlist, estado manual frente a automatización, muestras acotadas, un único contexto leído por el resumen, JSON menor de 6.000 caracteres y cero escrituras/MailApp. Las pruebas de notificaciones ejercitan además el bloqueo previo a reserva y la revalidación inmediatamente anterior al transporte. No sustituye una ejecución manual del diagnóstico ni una prueba operativa del motor.
 
 La siguiente función manual autorizada para esta fase es `resumirPreflightDespachoAutomaticoV19()` (solo lectura, ADMIN global). El diagnóstico detallado se conserva para una investigación posterior.

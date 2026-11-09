@@ -15,6 +15,7 @@ const NOTIFICACION_V19_ORIGENES = Object.freeze(['NEGOCIO', 'ALERTA', 'PRUEBA'])
 const NOTIFICACION_V19_ESTADOS = Object.freeze(['PENDIENTE', 'ENVIANDO', 'ENVIADA', 'ERROR', 'INCIERTA', 'DESCARTADA']);
 const NOTIFICACION_V19_MAX_INTENTOS = 3;
 const NOTIFICACION_V19_MAX_LOTE = 20;
+const NOTIFICACION_V19_EMAIL_PRUEBA_ALLOWLIST_ = Object.freeze(['jaime.campos@prohygiene.com']);
 const NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_ = 3;
 const NOTIFICACION_V19_SALIDA_OPERACIONES_OBJETIVO_DIAGNOSTICO_ = Object.freeze(['SV-SS', 'SV-SA', 'SV-SM', 'MX-AGS', 'MX-GPE', 'MX-01', 'MX-02']);
 const NOTIFICACION_V19_RESIDUO_REGLA_ID_ = '26d34fbf-2c04-42fe-b65b-24da02eac547';
@@ -39,6 +40,29 @@ function notificacionV19Texto_(valor) { return String(valor == null ? '' : valor
 function notificacionV19Email_(valor) {
   const email = authNormalizarEmail_(valor);
   return email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+}
+function notificacionV19EmailUnicoEstricto_(valor) {
+  if (typeof valor !== 'string') return '';
+  const email = valor.trim().toLowerCase();
+  return /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(email) ? email : '';
+}
+function notificacionV19AllowlistCorreoPruebaEstado_(configurado, allowlist) {
+  const source = allowlist === undefined ? NOTIFICACION_V19_EMAIL_PRUEBA_ALLOWLIST_ : allowlist;
+  const normalized = Array.isArray(source) ? source.map(notificacionV19EmailUnicoEstricto_).filter(Boolean) : [];
+  const unique = [...new Set(normalized)];
+  const configured = notificacionV19EmailUnicoEstricto_(configurado);
+  const listReady = Array.isArray(source) && source.length > 0 && normalized.length === source.length && unique.length === source.length;
+  return { allowlist_definida: listReady, destinatarios_autorizados_cantidad: listReady ? unique.length : 0,
+    correo_configurado_autorizado: listReady && !!configured && unique.includes(configured),
+    transporte_prueba_habilitado: listReady && !!configured && unique.includes(configured) };
+}
+function notificacionV19CorreoPruebaEntregaPermitida_(entrega, config) {
+  if (!entrega || entrega.modo !== 'PRUEBA' || !config || config.modo !== 'PRUEBA') return false;
+  const cfg = config.allowlistCorreoPrueba || notificacionV19AllowlistCorreoPruebaEstado_(config.emailPrueba);
+  const configured = notificacionV19EmailUnicoEstricto_(config.emailPrueba);
+  const recipient = notificacionV19EmailUnicoEstricto_(entrega.destinatario);
+  return cfg.transporte_prueba_habilitado === true && !!configured && recipient === configured &&
+    !entrega.cc && !entrega.bcc && !entrega.to;
 }
 function notificacionV19Activo_(valor) { return valor === true || String(valor).trim().toUpperCase() === 'SI'; }
 function notificacionV19CodigoAudiencia_(valor) { return notificacionV19Texto_(valor).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, ''); }
@@ -3005,6 +3029,7 @@ function notificacionV19Config_(ctx) {
     activas: valor('NOTIFICACIONES_V19_ACTIVAS').toUpperCase() === 'SI',
     modo,
     emailPrueba,
+    allowlistCorreoPrueba: notificacionV19AllowlistCorreoPruebaEstado_(valor('NOTIFICACIONES_V19_EMAIL_PRUEBA')),
     desde: valor('NOTIFICACIONES_V19_DESDE'),
     problemas
   };
@@ -3238,7 +3263,7 @@ function notificacionV19EventoCandidatoMaterializacion_(ctx, event, config) {
 }
 
 /** Predicado compartido por el worker y los diagnósticos de cola; solo consulta estado. */
-function notificacionV19EntregaEsCandidataReserva_(ctx, entrega, evento, config, permitirPruebas) {
+function notificacionV19EntregaBaseCandidataReserva_(ctx, entrega, evento, config, permitirPruebas) {
   if (!entrega || entrega.modo !== config.modo || !['PENDIENTE', 'ERROR'].includes(entrega.estado) ||
       Number(entrega.intentos || 0) >= NOTIFICACION_V19_MAX_INTENTOS) return false;
   if (!evento || evento.estado !== 'PROCESADO') return false;
@@ -3247,6 +3272,64 @@ function notificacionV19EntregaEsCandidataReserva_(ctx, entrega, evento, config,
   const sourceAllowed = ['NEGOCIO', 'ALERTA'].includes(evento.origen) ||
     (permitirPruebas === true && evento.origen === 'PRUEBA' && config.modo === 'PRUEBA');
   return sourceAllowed && notificacionV19EventoDentroCorte_(evento, config.desde);
+}
+
+function notificacionV19EntregaEsCandidataReserva_(ctx, entrega, evento, config, permitirPruebas) {
+  if (!notificacionV19EntregaBaseCandidataReserva_(ctx, entrega, evento, config, permitirPruebas)) return false;
+  return config.modo !== 'PRUEBA' || notificacionV19CorreoPruebaEntregaPermitida_(entrega, config);
+}
+
+/** Registro idempotente y sin dirección de correo para un rechazo de allowlist antes de reservar. */
+function notificacionV19AuditarBloqueoAllowlistPrueba_(ctx, entrega, motivo) {
+  const id = 'EV19:ALLOWLIST:RECHAZO:' + String(entrega.notificacion_id || 'SIN_ID');
+  const rows = ctxLeerTablaV18_(ctx, 'Auditoria').filter(row => row.evento_id === id);
+  const next = { estado: entrega.estado, motivo_codigo: motivo };
+  if (rows.length) {
+    const row = rows[0];
+    if (rows.length !== 1 || row.accion !== 'BLOQUEO_ALLOWLIST_CORREO_PRUEBA' || row.entidad !== 'NOTIFICACION' ||
+        row.entidad_id !== entrega.notificacion_id || row.usuario !== 'SISTEMA_NOTIFICACIONES_V19' ||
+        String(row.valor_nuevo || '') !== JSON.stringify(next)) {
+      notificacionV19Error_('auditoría contradictoria del bloqueo de correo PRUEBA.');
+    }
+    return false;
+  }
+  notificacionV19InsertarFilasLogicas_(ctx, 'Auditoria', [{ evento_id: id, fecha_hora: new Date(),
+    usuario: 'SISTEMA_NOTIFICACIONES_V19', entidad: 'NOTIFICACION', entidad_id: entrega.notificacion_id,
+    accion: 'BLOQUEO_ALLOWLIST_CORREO_PRUEBA', valor_anterior: JSON.stringify({ estado: entrega.estado }),
+    valor_nuevo: JSON.stringify(next), motivo: 'Envío bloqueado antes de reservar: destinatario de prueba no autorizado.' }]);
+  return true;
+}
+
+function notificacionV19AuditarBloqueoAllowlistPruebaConLock_(ctx, entrega, motivo) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) notificacionV19Error_('no se pudo adquirir lock para auditar rechazo de correo PRUEBA.');
+  try {
+    ctxInvalidarTablaV18_(ctx, 'Auditoria');
+    return notificacionV19AuditarBloqueoAllowlistPrueba_(ctx, entrega, motivo);
+  } finally { lock.releaseLock(); }
+}
+
+function notificacionV19AuditarRechazosAllowlistPrueba_(ctx, config) {
+  if (!config || config.modo === 'PRODUCCION') return 0;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) notificacionV19Error_('no se pudo adquirir lock para auditar rechazos de correo PRUEBA.');
+  try {
+    ctxInvalidarTablaV18_(ctx, 'Notificaciones'); ctxInvalidarTablaV18_(ctx, 'EventosNotificacion');
+    const events = new Map(ctxLeerTablaV18_(ctx, 'EventosNotificacion').map(event => [event.evento_id, event]));
+    const candidates = ctxLeerTablaV18_(ctx, 'Notificaciones').filter(row => {
+      const event = events.get(row.evento_id);
+      return row.modo === 'PRUEBA' && ['PENDIENTE', 'ERROR'].includes(row.estado) &&
+        Number(row.intentos || 0) < NOTIFICACION_V19_MAX_INTENTOS && event && event.estado === 'PROCESADO' &&
+        ['NEGOCIO', 'ALERTA', 'PRUEBA'].includes(event.origen) && notificacionV19EventoDentroCorte_(event, config.desde) &&
+        (event.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_ || notificacionV19SalidaDespachoHabilitado_(ctx)) &&
+        !notificacionV19CorreoPruebaEntregaPermitida_(row, config);
+    });
+    candidates.forEach(row => notificacionV19AuditarBloqueoAllowlistPrueba_(ctx, row,
+      config.modo !== 'PRUEBA' ? 'MODO_PRUEBA_INVALIDO' :
+        (config.allowlistCorreoPrueba && config.allowlistCorreoPrueba.allowlist_definida
+          ? 'DESTINATARIO_NO_AUTORIZADO' : 'ALLOWLIST_AUSENTE_O_INVALIDA')));
+    return candidates.length;
+  } finally { lock.releaseLock(); }
 }
 
 /** Elección pura de una reserva; mantiene exactamente la política 3:1 del worker. */
@@ -3391,9 +3474,23 @@ function notificacionV19FechaISOValida_(valor) {
   return fecha.getUTCFullYear() === Number(m[1]) && fecha.getUTCMonth() === Number(m[2]) - 1 && fecha.getUTCDate() === Number(m[3]);
 }
 
-function notificacionV19EnviarEmail_(entrega, contenido) {
+function notificacionV19EnviarEmail_(entrega, contenido, ctx) {
   if (!entrega || entrega.canal !== 'EMAIL' || !notificacionV19Email_(entrega.destinatario)) throw new Error('Destino de correo inválido.');
+  if (entrega.modo === 'PRUEBA') {
+    let currentConfig;
+    try { currentConfig = notificacionV19Config_(ctx || ctxCrearV18_()); }
+    catch (_) { throw notificacionV19FalloAllowlist_("No se pudo validar la autorización del correo de prueba."); }
+    if (!notificacionV19CorreoPruebaEntregaPermitida_(entrega, currentConfig)) {
+      throw notificacionV19FalloAllowlist_('El destinatario de prueba no está autorizado.');
+    }
+  }
   MailApp.sendEmail({ to: entrega.destinatario, subject: contenido.subject, body: contenido.textBody });
+}
+
+function notificacionV19FalloAllowlist_(message) {
+  const error = new Error(message);
+  error.notificacionV19KnownFailure = true;
+  return error;
 }
 
 function notificacionV19ResolverEnviosAntiguos_(ctx, ahora) {
@@ -3419,7 +3516,12 @@ function procesarNotificacionesPendientesV19_(opciones) {
   const ctx = opts.ctx || ctxCrearV18_();
   const config = notificacionV19Config_(ctx);
   if (!config.activas) return { disabled: true, enviados: 0, error: '' };
-  if (config.problemas.length) return { disabled: false, configuracion_invalida: true, enviados: 0, problemas: config.problemas };
+  if (config.problemas.length) {
+    if (config.modo !== 'PRODUCCION') {
+      notificacionV19AuditarRechazosAllowlistPrueba_(ctx, config);
+    }
+    return { disabled: false, configuracion_invalida: true, enviados: 0, problemas: config.problemas };
+  }
   const limiteSolicitado = Number(opts.limite || NOTIFICACION_V19_MAX_LOTE);
   const limite = Math.max(1, Math.min(NOTIFICACION_V19_MAX_LOTE, isFinite(limiteSolicitado) ? Math.floor(limiteSolicitado) : NOTIFICACION_V19_MAX_LOTE));
   const permitirPruebas = opts.permitir_pruebas !== false && config.modo === 'PRUEBA';
@@ -3458,7 +3560,18 @@ function procesarNotificacionesPendientesV19_(opciones) {
       continue;
     }
     try {
-      enviar(reserva, contenido);
+      const latestConfig = notificacionV19Config_(ctx);
+      if (reserva.modo === 'PRUEBA' && !notificacionV19CorreoPruebaEntregaPermitida_(reserva, latestConfig)) {
+        try {
+          notificacionV19AuditarBloqueoAllowlistPruebaConLock_(ctx, reserva,
+            latestConfig.allowlistCorreoPrueba && latestConfig.allowlistCorreoPrueba.allowlist_definida
+              ? 'REVALIDACION_DESTINATARIO_NO_AUTORIZADO' : 'REVALIDACION_ALLOWLIST_AUSENTE_O_INVALIDA');
+        } catch (_) {
+          throw notificacionV19FalloAllowlist_('No se pudo auditar el bloqueo del correo PRUEBA; transporte cancelado.');
+        }
+        throw notificacionV19FalloAllowlist_('El envío de prueba fue bloqueado por la allowlist antes del transporte.');
+      }
+      enviar(reserva, contenido, ctx);
     } catch (error) {
       const conocido = notificacionV19EsFalloConocido_(error);
       const resultado = conocido
@@ -3490,7 +3603,13 @@ function notificacionV19ReservarEntrega_(ctx, ahora, modo, permitirPruebas, rach
     const filas = ctxLeerTablaV18_(ctx, 'Notificaciones');
     const eventos = new Map(ctxLeerTablaV18_(ctx, 'EventosNotificacion').map(e => [e.evento_id, e]));
     const config = notificacionV19Config_(ctx);
-    const elegibles = filas.filter(n => notificacionV19EntregaEsCandidataReserva_(ctx, n, eventos.get(n.evento_id), config, permitirPruebas));
+    const baseCandidates = filas.filter(n => notificacionV19EntregaBaseCandidataReserva_(ctx, n, eventos.get(n.evento_id), config, permitirPruebas));
+    const rejected = config.modo === 'PRUEBA'
+      ? baseCandidates.filter(n => !notificacionV19CorreoPruebaEntregaPermitida_(n, config)) : [];
+    rejected.forEach(row => notificacionV19AuditarBloqueoAllowlistPrueba_(ctx, row,
+      config.allowlistCorreoPrueba && config.allowlistCorreoPrueba.allowlist_definida ? 'DESTINATARIO_NO_AUTORIZADO' : 'ALLOWLIST_AUSENTE_O_INVALIDA'));
+    const elegibles = baseCandidates.filter(n => notificacionV19EntregaEsCandidataReserva_(ctx, n,
+      eventos.get(n.evento_id), config, permitirPruebas));
     const urgent = elegibles.filter(row => eventos.get(row.evento_id).evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
     const ordinary = elegibles.filter(row => eventos.get(row.evento_id).evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_);
     const elegible = notificacionV19ElegirSiguienteEntregaCola_(urgent, ordinary, rachaPrioritaria);

@@ -200,6 +200,8 @@ function pruebaEnvioDirigidoPlan_(ctx) {
   const notificationReady = notif.count === 1 && notif.value.toUpperCase() === 'SI';
   const testModeReady = modeRow.count === 1 && modeRow.value.toUpperCase() === 'PRUEBA' &&
     emailTestRow.count === 1 && !!config.emailPrueba && !config.problemas.length;
+  const allowlistState = notificacionV19AllowlistCorreoPruebaEstado_(emailTestRow.value);
+  const testTransportReady = allowlistState.transporte_prueba_habilitado === true;
   const triggers = pruebaEnvioDirigidoContarTriggers_();
   if (!procReady) blockersMaterialize.push('PROCEDIMIENTOS_V19_ACTIVO o barrera de salida efectiva no habilitados.');
   if (!notificationReady) blockersMaterialize.push('NOTIFICACIONES_V19_ACTIVAS no está exactamente en SI.');
@@ -214,10 +216,13 @@ function pruebaEnvioDirigidoPlan_(ctx) {
 
   const testAddress = config.emailPrueba || '';
   const onlyOneTestDelivery = deliveries.length === 1 && deliveries[0].modo === 'PRUEBA' &&
-    notificacionV19Email_(deliveries[0].destinatario) === testAddress && deliveries[0].canal === 'EMAIL';
+    notificacionV19EmailUnicoEstricto_(deliveries[0].destinatario) === notificacionV19EmailUnicoEstricto_(testAddress) &&
+    deliveries[0].canal === 'EMAIL' && !deliveries[0].cc && !deliveries[0].bcc && !deliveries[0].to;
   if (!notificationReady) blockersSend.push('NOTIFICACIONES_V19_ACTIVAS no está exactamente en SI.');
   if (!procReady) blockersSend.push('PROCEDIMIENTOS_V19_ACTIVO o la barrera IT están cerrados.');
   if (!testModeReady || !testAddress) blockersSend.push('No hay una dirección de prueba única configurada en modo PRUEBA.');
+  if (!allowlistState.allowlist_definida) blockersSend.push('La allowlist de correo PRUEBA está ausente o inválida.');
+  else if (!allowlistState.correo_configurado_autorizado) blockersSend.push('El correo PRUEBA configurado no pertenece a la allowlist de código.');
   if (!cutoffValid || !inCut) blockersSend.push('Falta un corte válido que incluya el evento.');
   if (triggers.total !== 0) blockersSend.push('La prueba dirigida exige cero triggers de proyecto.');
   if (!triggers.verificable) blockersSend.push('No se pudo comprobar que el proyecto tenga cero triggers.');
@@ -242,7 +247,11 @@ function pruebaEnvioDirigidoPlan_(ctx) {
     reglas: rules.map(rule => ({ regla_id: rule.regla_id, operacion_id: rule.operacion_id || 'GENERAL', audiencia_id: rule.destinatario_ref, canal: rule.canal })),
     destinatarios_it_autorizados: resolution.destinatarios.map(item => ({ email: item.email, audiencia_id: item.fuente_ref || resolution.audiencia_id || '' })),
     audiencia_id: resolution.audiencia_id || rules[0] && rules[0].destinatario_ref || '', destinatarios_it_total: resolution.destinatarios.length,
-    destinatario_prueba_configurado: testAddress, entregas_proyectadas: config.modo === 'PRUEBA' && testAddress && resolution.destinatarios.length ? 1 : resolution.destinatarios.length,
+    destinatario_prueba_configurado: testAddress, allowlist_prueba: { definida: allowlistState.allowlist_definida,
+      destinatarios_autorizados_cantidad: allowlistState.destinatarios_autorizados_cantidad,
+      correo_configurado_autorizado: allowlistState.correo_configurado_autorizado,
+      transporte_prueba_habilitado: allowlistState.transporte_prueba_habilitado },
+    entregas_proyectadas: config.modo === 'PRUEBA' && testAddress && resolution.destinatarios.length ? 1 : resolution.destinatarios.length,
     id_entrega_determinista_propuesto: pruebaEnvioDirigidoIdEntrega_(),
     modo: modeRow.value || '', flags: { procedimientos: proc.value || 'AUSENTE', notificaciones: notif.value || 'AUSENTE', corte: cutoffRow.value || '' },
     triggers, entregas_existentes: deliveries.map(row => ({ id: row.notificacion_id, estado: row.estado, modo: row.modo, destinatario: row.destinatario, intentos: Number(row.intentos || 0) })),
@@ -452,7 +461,7 @@ function pruebaEnvioDirigidoEnviarInternoV19_(ctx) {
   }
   let resultState = 'INCIERTA';
   try {
-    notificacionV19EnviarEmail_(reservation, content);
+    notificacionV19EnviarEmail_(reservation, content, ctx);
     resultState = 'ENVIADA';
     if (!notificacionV19FinalizarEntrega_(ctx, reservation, 'ENVIADA', '', new Date())) {
       return { ok: false, estado: 'RESULTADO_PENDIENTE_DE_VERIFICACION', estado_fisico: 'ENVIANDO',
@@ -479,10 +488,18 @@ function pruebaEnvioDirigidoRevalidarReserva_(ctx, event, reservation) {
     ctxInvalidarTablaV18_(ctx, 'EventosNotificacion'); ctxInvalidarTablaV18_(ctx, 'Notificaciones');
     const events = ctxLeerTablaV18_(ctx, 'EventosNotificacion').filter(row => row.evento_id === PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_);
     const deliveries = ctxLeerTablaV18_(ctx, 'Notificaciones').filter(row => row.evento_id === PRUEBA_ENVIO_DIRIGIDO_V19_EVENTO_ID_);
+    const currentConfig = notificacionV19Config_(ctx);
+    if (deliveries.length === 1 && deliveries[0].modo === 'PRUEBA' &&
+        !notificacionV19CorreoPruebaEntregaPermitida_(deliveries[0], currentConfig)) {
+      notificacionV19AuditarBloqueoAllowlistPrueba_(ctx, deliveries[0],
+        currentConfig.allowlistCorreoPrueba && currentConfig.allowlistCorreoPrueba.allowlist_definida
+          ? 'DESTINATARIO_NO_AUTORIZADO' : 'ALLOWLIST_AUSENTE_O_INVALIDA');
+      return { ok: false, reason: 'El destinatario dejó de estar autorizado antes del transporte.' };
+    }
     if (events.length !== 1 || deliveries.length !== 1 || events[0].estado !== 'PROCESADO' ||
         events[0].dedupe_key !== NOTIFICACION_V19_SALIDA_DEDUPE_PREFIX_ + PRUEBA_ENVIO_DIRIGIDO_V19_MOVIMIENTO_ID_ ||
         deliveries[0].notificacion_id !== reservation.notificacion_id || deliveries[0].estado !== 'ENVIANDO' || Number(deliveries[0].intentos) !== 1 ||
-        deliveries[0].modo !== 'PRUEBA' || deliveries[0].destinatario !== notificacionV19Config_(ctx).emailPrueba) {
+        deliveries[0].modo !== 'PRUEBA' || deliveries[0].destinatario !== currentConfig.emailPrueba) {
       return { ok: false, reason: 'Evento o reserva cambiaron antes del proveedor.' };
     }
     if (pruebaEnvioDirigidoContarTriggers_().total !== 0) return { ok: false, reason: 'Se instaló un trigger antes del envío dirigido.' };
@@ -494,7 +511,7 @@ function pruebaEnvioDirigidoRevalidarReserva_(ctx, event, reservation) {
     const resolved = notificacionV19ResolverDestinatarios_(ctx, events[0]);
     const config = notificacionV19Config_(ctx);
     const explicitTestDestination = deliveries[0].modo === 'PRUEBA' &&
-      notificacionV19Email_(deliveries[0].destinatario) === config.emailPrueba;
+      notificacionV19CorreoPruebaEntregaPermitida_(deliveries[0], config);
     if (resolved.diagnosticos.length || resolved.destinatarios.length !== 1 || !explicitTestDestination) {
       return { ok: false, reason: 'Regla IT o autorización del destinatario cambió.' };
     }

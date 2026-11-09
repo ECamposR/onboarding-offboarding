@@ -58,7 +58,7 @@ function preflightDespachoV19Resumir_(full) {
     puede_materializar_manual_PRUEBA: scenario.procesamiento_manual.puede_materializar_manual_en_PRUEBA,
     puede_procesar_entregas_manualmente: scenario.procesamiento_manual.puede_ejecutar_ciclo_si_se_invoca,
     automatizacion_disponible: scenario.automatizacion.disponible,
-    bloqueos: cap(scenario.bloqueos)
+    bloqueos: cap(scenario.bloqueos).map(preflightDespachoV19CodigoBloqueo_)
   });
   const eventsByStatus = full.eventos.por_estado || {};
   const deliveriesByStatus = full.entregas.por_estado || {};
@@ -81,13 +81,17 @@ function preflightDespachoV19Resumir_(full) {
   const finalBlockers = [...(full.preflight.bloqueos || [])];
   if (hypothetical.proyeccion_materializacion.proyectados_error > 0) finalBlockers.push('eventos_seleccionados_con_error_de_materializacion');
   const prepared = full.preflight.preparado_para_prueba_controlada && hypothetical.proyeccion_materializacion.proyectados_error === 0;
+  const riskSamples = [...(full.preflight.riesgos || [])];
+  if (!full.allowlist_prueba.correo_configurado_autorizado) riskSamples.push('El correo de prueba configurado no está autorizado por la allowlist de código.');
+  if (full.allowlist_prueba.entregas_prueba_no_autorizadas) riskSamples.push('Hay entregas PRUEBA previas con destinatarios no autorizados; no se reservarán.');
+  if (!full.triggers.own.complete) riskSamples.push('No hay triggers completos; la automatización periódica no está preparada, aunque esto no afecta la integridad del outbox.');
   return {
     solo_lectura: true,
     evaluado_en_utc: full.evaluado_en_utc,
     esquema: full.esquema,
     configuracion: { notificaciones: full.configuracion.notificaciones, modo: full.configuracion.modo, corte: full.configuracion.corte,
       procedimientos: full.configuracion.procedimientos, correo_prueba_formato_valido: full.configuracion.email_prueba.formato_valido,
-      correo_prueba_autorizacion: 'no_verificable_por_codigo; requiere confirmación administrativa',
+      allowlist_prueba: full.allowlist_prueba,
       estados_laborales_auto: full.configuracion.banderas_auxiliares.estados_laborales_v19_auto,
       alertas: full.configuracion.banderas_auxiliares.alertas_v19_activas },
     totales: { eventos: full.eventos.total, eventos_por_estado: eventsByStatus, entregas: full.entregas.total,
@@ -119,20 +123,34 @@ function preflightDespachoV19Resumir_(full) {
           entregas_en_orden_ordinarias: queue.filter(row => row.prioridad === 'ORDINARIA').length }];
       })),
       maximo_por_ciclo: NOTIFICACION_V19_MAX_LOTE, siguiente_ciclo_previsto_minutos: 5, inmediatez_garantizada: false },
-    integridad: { inconsistencias: full.inconsistencias.total_detectado, muestra: cap(issues),
+    integridad: { outbox: full.preflight.integridad_outbox, inconsistencias: full.inconsistencias.total_detectado, muestra: cap(issues),
       errores_total: [...new Set(allErrors)].length, advertencias_total: [...new Set(allWarnings)].length,
       errores: cap([...new Set(allErrors)]), advertencias: cap([...new Set(allWarnings)]) },
     dictamen: prepared ? 'PREPARADO_CONDICIONADO' : 'REQUIERE_REVISION',
     preparado_para_prueba_controlada: prepared,
-    causas: cap([...new Set(finalBlockers)]),
-    riesgos: cap([...(full.preflight.riesgos || []),
-      full.configuracion.email_prueba.autorizacion_para_esta_prueba === 'requiere_confirmacion_administrativa; no hay allowlist en el código'
-        ? 'No existe allowlist explícita de correo de prueba; su autorización requiere confirmación administrativa.' : '']),
-    limitaciones: ['Solo proyecta el primer lote y la primera cola de reservas.',
-      'MailApp, cambios concurrentes y ciclos posteriores no son predecibles.',
-      'La inspección de varias hojas no es una transacción.'],
+    preparacion: { manual_actual: full.preflight.ejecucion_manual.disponible_con_configuracion_actual,
+      manual_si_se_habilita_flag: full.preflight.ejecucion_manual.disponible_si_se_habilita_flag,
+      manual_bloqueos: cap(full.preflight.ejecucion_manual.bloqueos).map(preflightDespachoV19CodigoBloqueo_),
+      automatizacion_disponible: full.preflight.automatizacion_periodica.disponible,
+      automatizacion_bloqueos: cap([...(full.preflight.automatizacion_periodica.bloqueos || []).filter(row => /trigger/i.test(row)),
+        ...(full.preflight.automatizacion_periodica.bloqueos || []).filter(row => !/trigger/i.test(row))].map(preflightDespachoV19CodigoBloqueo_)),
+      triggers: { proyecto: full.triggers.total_proyecto, v19: full.triggers.own.instalados, completos: full.triggers.own.complete } },
+    causas: cap([...new Set(finalBlockers)]).map(preflightDespachoV19CodigoBloqueo_),
+    riesgos: cap(riskSamples).map(preflightDespachoV19CodigoBloqueo_),
+    limitaciones: ['Proyección acotada al primer lote/cola.', 'No predice MailApp ni ciclos futuros.', 'Lecturas de Sheets no son transaccionales.'],
     duracion_ms: full.duracion_ms
   };
+}
+
+function preflightDespachoV19CodigoBloqueo_(value) {
+  const text = String(value || '').toLowerCase();
+  if (text.includes('trigger')) return 'triggers_faltantes';
+  if (text.includes('allowlist') || text.includes('correo prueba')) return 'allowlist_o_correo_prueba';
+  if (text.includes('sin eventos') || text.includes('sin trabajo')) return 'sin_trabajo_elegible';
+  if (text.includes('inconsistencias') || text.includes('ambiguos')) return 'outbox_requiere_revision';
+  if (text.includes('configuración') || text.includes('corte')) return 'configuracion_o_corte';
+  if (text.includes('destinatario')) return 'destinatarios_no_autorizados';
+  return 'revision_requerida';
 }
 
 function preflightDespachoV19ContarResoluciones_(details) {
@@ -287,20 +305,38 @@ function preflightDespachoV19Evaluar_(ctx) {
     alertas: alertConfig.activas ? 'ACTIVO: puede crear o reconciliar alertas/eventos' : 'NO: evaluación diaria devuelve desactivado',
     errores_configuracion: [...(stateConfig.problemas || []), ...(alertConfig.problemas || [])]
   };
-  const blockers = [];
-  if (!configValid) blockers.push('Configuración inválida o duplicada (modo, corte, correo de prueba o flags).');
-  if (baseConfig.modo === 'PRUEBA' && baseConfig.emailPrueba) {
-    blockers.push('El código valida el formato del destinatario PRUEBA, pero su autorización para esta prueba requiere confirmación administrativa.');
+  const allowlistState = notificacionV19AllowlistCorreoPruebaEstado_(testEmailEntry.valor);
+  const unauthorizedTestDeliveries = deliveries.filter(row => row.modo === 'PRUEBA' &&
+    !notificacionV19CorreoPruebaEntregaPermitida_(row, { ...baseConfig, modo: 'PRUEBA', allowlistCorreoPrueba: allowlistState }));
+  const integrityBlockers = [];
+  if (inconsistenciesTotal) integrityBlockers.push('El outbox contiene inconsistencias estructurales que requieren revisión.');
+  const operationalStateBlockers = [];
+  if (eventCounts.por_estado.ERROR || eventCounts.estados_desconocidos || deliveryCounts.ERROR || deliveryCounts.INCIERTA || deliveryCounts.ENVIANDO) {
+    operationalStateBlockers.push('Hay estados fallidos o ambiguos que requieren revisión antes del despacho.');
   }
-  if (eventCounts.por_estado.ERROR || eventCounts.estados_desconocidos || deliveryCounts.INCIERTA || deliveryCounts.ENVIANDO || inconsistencies.length) {
-    blockers.push('Hay estados fallidos, ambiguos o inconsistencias que requieren revisión.');
-  }
-  if (baseConfig.modo === 'PRUEBA' && !baseConfig.emailPrueba) blockers.push('No hay dirección PRUEBA válida.');
+  const manualBlockers = [...integrityBlockers, ...operationalStateBlockers];
+  if (!configValid) manualBlockers.push('Configuración inválida o duplicada (modo, corte, correo de prueba o flags).');
+  if (baseConfig.modo === 'PRUEBA' && !allowlistState.allowlist_definida) manualBlockers.push('Allowlist de prueba ausente o inválida.');
+  if (baseConfig.modo === 'PRUEBA' && !allowlistState.correo_configurado_autorizado) manualBlockers.push('El correo PRUEBA configurado no pertenece a la allowlist.');
+  if (unauthorizedTestDeliveries.length) manualBlockers.push('Hay entregas PRUEBA existentes cuyo destinatario no está autorizado.');
   if (dailyMaintenance.estados_laborales_auto.indexOf('ACTIVO') === 0 || dailyMaintenance.alertas.indexOf('ACTIVO') === 0) {
-    blockers.push('El trigger diario ejecuta mantenimiento ajeno al outbox; revisar esos flags antes de instalar triggers.');
+    manualBlockers.push('El ciclo manual no instala el mantenimiento diario; revise esos flags si prepara automatización.');
   }
-  if (!triggerState.verificable) blockers.push('No se pudo inspeccionar el inventario de triggers.');
-  if (!triggerState.own.complete) blockers.push('Faltan uno o más triggers V1.9 requeridos para automatización.');
+  if (hypotheticalScenario.proyeccion_materializacion.proyectados_error > 0) {
+    manualBlockers.push('La proyección contiene eventos que fallarían durante la materialización.');
+  }
+  const automationBlockers = [...manualBlockers];
+  if (!triggerState.verificable) automationBlockers.push('No se pudo inspeccionar el inventario de triggers.');
+  if (!triggerState.own.complete) automationBlockers.push('Faltan uno o más triggers V1.9 requeridos para automatización.');
+  if (eventCounts.por_estado.ERROR || deliveryCounts.INCIERTA || deliveryCounts.ENVIANDO) {
+    automationBlockers.push('Hay resultados fallidos o ambiguos que requieren revisión antes de automatizar.');
+  }
+  const hasManualCandidate = hypotheticalScenario.eventos_seleccionados_total > 0 ||
+    hypotheticalScenario.reservas.candidatas_actuales > 0;
+  if (!hasManualCandidate) manualBlockers.push('No hay eventos o entregas elegibles para una ejecución manual en este preflight.');
+  const automationCandidate = hasManualCandidate;
+  if (!automationCandidate) automationBlockers.push('No hay trabajo elegible para iniciar la automatización.');
+  const blockers = [...new Set([...manualBlockers, ...automationBlockers])];
 
   return {
     solo_lectura: true, esquema: '1.7.0', encabezados_verificados: true,
@@ -309,7 +345,7 @@ function preflightDespachoV19Evaluar_(ctx) {
       notificaciones: { filas: notifFlag.filas, valor: notifFlag.valor || null }, modo: { filas: modeEntry.filas, valor: modeEntry.valor || null },
       corte: { filas: cutoffEntry.filas, valor: cutoffEntry.valor || null, parseable: !!cutoff },
       email_prueba: { filas: testEmailEntry.filas, valor: baseConfig.emailPrueba || null,
-        formato_valido: !!baseConfig.emailPrueba, autorizacion_para_esta_prueba: 'requiere_confirmacion_administrativa; no hay allowlist en el código' },
+        formato_valido: !!baseConfig.emailPrueba, autorizacion_allowlist: allowlistState.correo_configurado_autorizado },
       banderas_auxiliares: { estados_laborales_v19_auto: stateConfig.automatico, alertas_v19_activas: alertConfig.activas } },
     eventos: { total: events.length, por_tipo_y_estado: eventCounts.por_tipo_y_estado, por_estado: eventCounts.por_estado,
       estados_desconocidos: eventCounts.estados_desconocidos, fuera_de_corte: allAnalysis.filter(row => row.motivos_exclusion.includes('fuera_del_corte')).length,
@@ -329,13 +365,27 @@ function preflightDespachoV19Evaluar_(ctx) {
       reserva_entregas: 'notificacionV19ElegirSiguienteEntregaCola_ compartido con el reservador real (máximo 3 urgentes seguidas si hay ordinarias)',
       racha_prioritaria_maxima: NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_, lote_maximo: NOTIFICACION_V19_MAX_LOTE,
       evento_prioritario: NOTIFICACION_V19_SALIDA_EVENTO_, trigger_ciclo_minutos: 5, inmediatez_garantizada: false },
+    allowlist_prueba: { definida: allowlistState.allowlist_definida,
+      destinatarios_autorizados_cantidad: allowlistState.destinatarios_autorizados_cantidad,
+      correo_configurado_autorizado: allowlistState.correo_configurado_autorizado,
+      transporte_prueba_habilitado: allowlistState.transporte_prueba_habilitado,
+      entregas_prueba_no_autorizadas: unauthorizedTestDeliveries.length,
+      muestra_entregas_no_autorizadas: unauthorizedTestDeliveries.slice(0, 3).map(row => ({ notificacion_id: row.notificacion_id, estado: row.estado })) },
     triggers: triggerState,
     mantenimiento_diario: dailyMaintenance,
     escenarios: { configuracion_actual: actualScenario, activacion_hipotetica: hypotheticalScenario },
     inconsistencias: { total_detectado: inconsistenciesTotal,
       muestras: inconsistencies.slice(0, 20) },
-    preflight: { preparado_para_prueba_controlada: blockers.length === 0 && hypotheticalScenario.configuracion_valida &&
-        hypotheticalScenario.eventos_seleccionados.length > 0 && hypotheticalScenario.automatizacion_disponible,
+    preflight: { integridad_outbox: { correcta: inconsistenciesTotal === 0,
+        inconsistencias: inconsistenciesTotal, estados_fallidos_o_ambiguos: eventCounts.por_estado.ERROR + eventCounts.estados_desconocidos +
+          deliveryCounts.ERROR + deliveryCounts.INCIERTA + deliveryCounts.ENVIANDO },
+      ejecucion_manual: { disponible_con_configuracion_actual: actualScenario.procesamiento_manual.puede_ejecutar_ciclo_si_se_invoca &&
+          actualScenario.eventos_seleccionados_total + actualScenario.reservas.candidatas_actuales > 0 && manualBlockers.length === 0,
+        disponible_si_se_habilita_flag: hasManualCandidate && manualBlockers.length === 0,
+        bloqueos: [...new Set(manualBlockers)] },
+      automatizacion_periodica: { disponible: automationBlockers.length === 0 && hypotheticalScenario.automatizacion.disponible,
+        bloqueos: [...new Set(automationBlockers)] },
+      preparado_para_prueba_controlada: hasManualCandidate && manualBlockers.length === 0,
       bloqueos: [...new Set(blockers)], riesgos: ['El resultado simula estado actual; no garantiza que las filas, reglas, alertas o destinatarios sigan iguales al ejecutar.',
         'Cada MailApp podría retornar, fallar o quedar INCIERTA; la simulación no predice resultados futuros.'],
       condiciones: ['Revisar eventos históricos pendientes y el corte.', 'Revisar mantenimiento diario antes de instalar triggers.',
@@ -404,7 +454,8 @@ function preflightDespachoV19Escenario_(ctx, events, deliveries, eventsById, del
   const reservationSimulation = preflightDespachoV19SimularReservas_(reservationsCandidates, eventMapAfter);
   const manualMaterializer = notificationsEnabled && configReady && config.modo === 'PRUEBA' &&
     !!config.emailPrueba && config.problemas.length === 0;
-  const manualWorker = notificationsEnabled && configReady && config.problemas.length === 0;
+  const testTransportReady = config.modo !== 'PRUEBA' || !!(config.allowlistCorreoPrueba && config.allowlistCorreoPrueba.transporte_prueba_habilitado);
+  const manualWorker = notificationsEnabled && configReady && config.problemas.length === 0 && testTransportReady;
   const automatic = manualWorker && triggerState.verificable && triggerState.own.complete;
   const blockers = [];
   if (!notificationsEnabled) blockers.push('NOTIFICACIONES_V19_ACTIVAS=NO; el ciclo no comienza.');
@@ -414,6 +465,7 @@ function preflightDespachoV19Escenario_(ctx, events, deliveries, eventsById, del
   if (eligible.some(event => event.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_) && !notificacionV19SalidaDespachoHabilitado_(ctx)) {
     blockers.push('La barrera de salida efectiva impide seleccionar esos eventos.');
   }
+  if (config.modo === 'PRUEBA' && !testTransportReady) blockers.push('El transporte PRUEBA está bloqueado por allowlist ausente, inválida o no coincidente.');
   return { escenario: name, NOTIFICACIONES_V19_ACTIVAS: notificationsEnabled ? 'SI_HIPOTETICO' : 'NO_REAL',
     configuracion_valida: configReady, flag_modificado_en_memoria: name === 'ACTIVACION_HIPOTETICA',
     eventos_elegibles_por_estado_origen_corte_y_barrera: eligible.length,

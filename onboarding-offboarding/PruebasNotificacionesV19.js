@@ -15,7 +15,7 @@ function pruebaNotificacionesV19PuraInterna_() {
     MiembrosAudiencia: DB.MiembrosAudiencia, ReglasNotificacion: DB.ReglasNotificacion,
     EventosNotificacion: DB.EventosNotificacion, Configuracion: DB.Configuracion,
     Movimientos: DB.Movimientos, Tareas: DB.Tareas, Personas: DB.Personas, Alertas: DB.Alertas,
-    Notificaciones: DB.Notificaciones
+    Notificaciones: DB.Notificaciones, Auditoria: DB.Auditoria
   };
   const data = {
     Operaciones: [schema.Operaciones, ['SV-SS', 'SV', 'SS', 'UTC', true], ['SV-SA', 'SV', 'SA', 'UTC', true]],
@@ -34,7 +34,7 @@ function pruebaNotificacionesV19PuraInterna_() {
       ['R5', 'ALTA_CREADA', 'AUDIENCIA', 'A-IT', 'SV-SA', 'CHAT', true, '', '', ''],
       ['R6', 'ALTA_CREADA', 'AUDIENCIA', 'A-IT', 'SV-SA', 'EMAIL', false, '', '', '']],
     EventosNotificacion: [schema.EventosNotificacion], Alertas: [schema.Alertas],
-    Notificaciones: [schema.Notificaciones],
+    Notificaciones: [schema.Notificaciones], Auditoria: [schema.Auditoria],
     Configuracion: [schema.Configuracion, ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['NOTIFICACIONES_V19_MODO', 'PRUEBA', ''], ['NOTIFICACIONES_V19_EMAIL_PRUEBA', 'qa@example.test', ''], ['NOTIFICACIONES_V19_DESDE', '2000-01-01T00:00:00Z', '']],
     Movimientos: [schema.Movimientos, ['MOV1', 'C1', 'P1', 'ONBOARDING', 'SV-SS', '', '', '', 'jefe@example.test', 'rrhh@example.test', 'it@example.test', '', '', '', '', '', '', '']],
     Tareas: [schema.Tareas, ['T1', 'MOV1', '', '', '', '', '', '', 'IT', 'it@example.test', true, false, '', 'PENDIENTE', '', '', '', '', '', '']],
@@ -50,6 +50,8 @@ function pruebaNotificacionesV19PuraInterna_() {
   const ctx = ctxCrearV18_({ esquemas: schema, spreadsheetFactory: () => ({ getSheetByName: n => hojas[n] || null }) });
   const afirmar = (ok, mensaje) => { if (!ok) throw new Error('V1.9: ' + mensaje); };
   const invalid = fn => { let failed = false; try { fn(); } catch (_) { failed = true; } afirmar(failed, 'se esperaba rechazo'); };
+
+  pruebaAllowlistCorreoPruebaV19Pura();
 
   afirmar(notificacionV19ValidarAudiencia_(ctx, { codigo: 'Soporte IT', nombre: 'Soporte', activo: true }).codigo === 'SOPORTE_IT', 'normaliza código');
   invalid(() => notificacionV19ValidarAudiencia_(ctx, { codigo: ' it ', nombre: 'Duplicado', activo: true }));
@@ -1675,7 +1677,7 @@ function pruebaOrquestacionNotificacionesV19_(afirmar) {
     Alertas: matrix('Alertas', []), DiasNoLaborales: matrix('DiasNoLaborales', []),
     Configuracion: matrix('Configuracion', [
       { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: 'SI' }, { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRUEBA' },
-      { clave: 'NOTIFICACIONES_V19_EMAIL_PRUEBA', valor: 'qa@example.test' }, { clave: 'NOTIFICACIONES_V19_DESDE', valor: '2000-01-01T00:00:00Z' },
+      { clave: 'NOTIFICACIONES_V19_EMAIL_PRUEBA', valor: 'jaime.campos@prohygiene.com' }, { clave: 'NOTIFICACIONES_V19_DESDE', valor: '2000-01-01T00:00:00Z' },
       { clave: 'ALERTAS_V19_ACTIVAS', valor: 'SI' }, { clave: 'ALERTA_ALTA_ACCESOS_DIAS_HABILES', valor: 2 }, { clave: 'ALERTA_BAJA_ACCESOS_DIAS_HABILES', valor: 1 }
     ]),
     Audiencias: matrix('Audiencias', [{ audiencia_id: 'AUD-IT', codigo: 'IT', nombre: 'IT', activo: true }]),
@@ -1702,11 +1704,11 @@ function pruebaOrquestacionNotificacionesV19_(afirmar) {
     const ciclo = procesarCicloNotificacionesV19({ ctx });
     afirmar(ciclo.materializados === 1 && workerCalled === 1 && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', business.evento.evento_id).estado === 'PROCESADO', 'ciclo procesa evento NEGOCIO posterior al corte');
     afirmar(notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', 'EV-LEGACY').estado === 'PENDIENTE' && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', 'EV-OLD').estado === 'PENDIENTE' && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', sintetico.evento.evento_id).estado === 'PENDIENTE', 'legacy, anteriores al corte y PRUEBA quedan excluidos sin borrarse');
-    afirmar(ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === business.evento.evento_id).length === 1 && ctxLeerTablaV18_(ctx, 'Notificaciones').every(n => n.destinatario === 'qa@example.test'), 'modo PRUEBA crea únicamente una entrega controlada');
+    afirmar(ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === business.evento.evento_id).length === 1 && ctxLeerTablaV18_(ctx, 'Notificaciones').every(n => n.destinatario === 'jaime.campos@prohygiene.com'), 'modo PRUEBA crea únicamente una entrega controlada');
     const manualEvent = notificacionV19CrearEvento_(ctx, { evento_codigo: 'ALTA_CREADA', movimiento_id: 'M1', operacion_id: 'SV-SS', datos_json: {}, dedupe_key: 'NEGOCIO:ALTA:MANUAL', origen: 'NEGOCIO' });
     const manualMaterializado = materializarEventosPendientesManualV19({ ctx });
     afirmar(manualMaterializado.materializados === 1 && !manualMaterializado.worker_ejecutado && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', manualEvent.evento.evento_id).estado === 'PROCESADO', 'entrypoint manual materializa sin invocar worker');
-    afirmar(ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === manualEvent.evento.evento_id).every(n => n.destinatario === 'qa@example.test'), 'materialización manual en PRUEBA solo crea entrega al email controlado');
+    afirmar(ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === manualEvent.evento.evento_id).every(n => n.destinatario === 'jaime.campos@prohygiene.com'), 'materialización manual en PRUEBA solo crea entrega al email controlado');
     ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === manualEvent.evento.evento_id).forEach(n => notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', n.notificacion_id, { estado: 'ENVIADA' }));
 
     const originals = { ctxCrearV18_, perf: perfV18Ejecutar_, attach: perfV18AdjuntarMetricasDB_, profile: authPerfilContextoV18_, createOnboarding: apiCrearOnboardingContextoV18_, createOffboarding: apiCrearOffboarding, detailOffboarding: apiDetalleOffboarding, taskChange: tareaCambiarEstadoContextoV18_, createEvent: notificacionV19CrearEvento_ };
@@ -2075,7 +2077,114 @@ function pruebaNotificacionesV19BPura() {
   MailApp.sendEmail = transporteOriginal;
   afirmar(payloads.length === 1 && payloads[0].to === 'user@example.test' && payloads[0].subject === 'Asunto' && payloads[0].body === 'Texto', 'transporte envuelve MailApp con el payload esperado');
   afirmar(JSON.stringify(NOTIFICACION_V19_ESTADOS) === JSON.stringify(['PENDIENTE', 'ENVIANDO', 'ENVIADA', 'ERROR', 'INCIERTA', 'DESCARTADA']), 'estados explícitos de entrega');
+  afirmar(notificacionV19EmailUnicoEstricto_(' JAIME.CAMPOS@PROHYGIENE.COM ') === 'jaime.campos@prohygiene.com' &&
+    !notificacionV19EmailUnicoEstricto_('jaime.campos@prohygiene.com,other@example.test') &&
+    !notificacionV19EmailUnicoEstricto_('jaime.campos@prohygiene.com;other@example.test'), 'allowlist admite una sola dirección tras normalizar espacios externos y mayúsculas');
   return { ok: true };
+}
+
+function pruebaAllowlistCorreoPruebaV19Pura() {
+  const assert = (condition, message) => { if (!condition) throw new Error('Allowlist PRUEBA V1.9: ' + message); };
+  const approved = 'jaime.campos@prohygiene.com';
+  assert(notificacionV19AllowlistCorreoPruebaEstado_(' JAIME.CAMPOS@PROHYGIENE.COM ').transporte_prueba_habilitado,
+    'correo permitido normaliza mayúsculas y espacios externos');
+  for (const email of ['other@example.test', 'jaime.campos@prohygiene.com,other@example.test',
+    'jaime.campos@prohygiene.com;other@example.test', 'jaime campos@prohygiene.com']) {
+    assert(!notificacionV19AllowlistCorreoPruebaEstado_(email).transporte_prueba_habilitado, 'rechaza dirección o lista no autorizada: ' + email);
+  }
+  assert(!notificacionV19AllowlistCorreoPruebaEstado_(approved, []).transporte_prueba_habilitado &&
+    !notificacionV19AllowlistCorreoPruebaEstado_(approved, ['bad']).allowlist_definida, 'allowlist vacía o inválida cierra el transporte');
+  const config = { modo: 'PRUEBA', emailPrueba: approved,
+    allowlistCorreoPrueba: notificacionV19AllowlistCorreoPruebaEstado_(approved) };
+  assert(notificacionV19CorreoPruebaEntregaPermitida_({ modo: 'PRUEBA', destinatario: ' JAIME.CAMPOS@PROHYGIENE.COM ' }, config),
+    'entrega autorizada coincide con destinatario único');
+  for (const extra of [{ cc: 'other@example.test' }, { bcc: 'other@example.test' }, { to: 'other@example.test' }]) {
+    assert(!notificacionV19CorreoPruebaEntregaPermitida_({ modo: 'PRUEBA', destinatario: approved, ...extra }, config),
+      'rechaza campos de destinatario adicionales');
+  }
+
+  const tableNames = ['Configuracion', 'Notificaciones', 'EventosNotificacion', 'Auditoria'];
+  const schemas = Object.fromEntries(tableNames.map(name => [name, DB[name]]));
+  const makeContext = (email, state = 'PENDIENTE') => {
+    const rows = { Configuracion: [
+      { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: 'SI' }, { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRUEBA' },
+      { clave: 'NOTIFICACIONES_V19_EMAIL_PRUEBA', valor: email }, { clave: 'NOTIFICACIONES_V19_DESDE', valor: '2000-01-01T00:00:00Z' }
+    ], EventosNotificacion: [{ evento_id: 'EV-ALLOW', evento_codigo: 'ALTA_CREADA', movimiento_id: 'MOVE-ALLOW',
+      operacion_id: 'SV-SS', origen: 'NEGOCIO', estado: 'PROCESADO', creado_en: '2026-11-06T00:00:00Z', datos_json: '{}',
+      dedupe_key: 'NEGOCIO:ALTA:MOVE-ALLOW', procesado_en: '2026-11-06T00:01:00Z' }],
+    Notificaciones: [{ notificacion_id: 'DEL-ALLOW', evento_id: 'EV-ALLOW', movimiento_id: 'MOVE-ALLOW', evento_codigo: 'ALTA_CREADA',
+      destinatario: approved, canal: 'EMAIL', modo: 'PRUEBA', estado: state, intentos: 0, creado_at: new Date(),
+      clave_deduplicacion: 'EV-ALLOW|EMAIL|PRUEBA|' + approved }], Auditoria: [] };
+    const sheets = Object.fromEntries(tableNames.map(name => [name, ctxPruebaHojaDBV18_([DB[name],
+      ...rows[name].map(row => DB[name].map(key => row[key] == null ? '' : row[key]))])]));
+    sheets.Auditoria.getRange = (() => {
+      const sheet = sheets.Auditoria, base = sheet.getRange;
+      return (row, col, height, width) => { const range = base(row, col, height, width);
+        range.getFormulas = () => Array.from({ length: height }, () => Array(width).fill(''));
+        return range; };
+    })();
+    return ctxCrearV18_({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+  };
+  const unauthorizedCtx = makeContext('other@example.test');
+  const originalMailSend = MailApp.sendEmail;
+  const transportPayloads = [];
+  try {
+    MailApp.sendEmail = payload => transportPayloads.push(payload);
+    let centralRejected = false;
+    try { notificacionV19EnviarEmail_(ctxLeerTablaV18_(unauthorizedCtx, 'Notificaciones')[0], { subject: 'x', textBody: 'y' }, unauthorizedCtx); }
+    catch (_) { centralRejected = true; }
+    assert(centralRejected && transportPayloads.length === 0, 'el transporte central valida la configuración actual antes de MailApp');
+    const centralAllowedCtx = makeContext(approved);
+    notificacionV19EnviarEmail_(ctxLeerTablaV18_(centralAllowedCtx, 'Notificaciones')[0], { subject: 'x', textBody: 'y' }, centralAllowedCtx);
+    assert(transportPayloads.length === 1 && transportPayloads[0].to === approved && !transportPayloads[0].cc && !transportPayloads[0].bcc,
+      'transporte PRUEBA autorizado emite únicamente To y sin Cc/Bcc');
+  } finally { MailApp.sendEmail = originalMailSend; }
+  const rejectedReservation = notificacionV19ReservarEntrega_(unauthorizedCtx, new Date(), 'PRUEBA', true, 0);
+  const rejected = ctxLeerTablaV18_(unauthorizedCtx, 'Notificaciones')[0];
+  const audit = ctxLeerTablaV18_(unauthorizedCtx, 'Auditoria');
+  assert(!rejectedReservation && rejected.estado === 'PENDIENTE' && rejected.intentos === 0 && audit.length === 1 &&
+    audit[0].accion === 'BLOQUEO_ALLOWLIST_CORREO_PRUEBA' && !JSON.stringify(audit[0]).includes('other@example.test'),
+    'el reservador audita rechazo sin exponer dirección ni dejar ENVIANDO');
+  notificacionV19ReservarEntrega_(unauthorizedCtx, new Date(), 'PRUEBA', true, 0);
+  assert(ctxLeerTablaV18_(unauthorizedCtx, 'Auditoria').length === 1, 'auditoría de bloqueo determinista e idempotente');
+  const workerRejectCtx = makeContext('other@example.test');
+  let unauthorizedWorkerCalls = 0;
+  const unauthorizedWorker = procesarNotificacionesPendientesV19_({ ctx: workerRejectCtx, enviarEmail: () => { unauthorizedWorkerCalls++; } });
+  assert(unauthorizedWorker.enviados === 0 && unauthorizedWorkerCalls === 0 &&
+    ctxLeerTablaV18_(workerRejectCtx, 'Notificaciones')[0].estado === 'PENDIENTE' &&
+    ctxLeerTablaV18_(workerRejectCtx, 'Auditoria').length === 1,
+    'despachador general en PRUEBA bloquea antes de reservar y audita el rechazo');
+  const invalidConfigCtx = makeContext('');
+  const invalidConfigWorker = procesarNotificacionesPendientesV19_({ ctx: invalidConfigCtx, enviarEmail: () => { throw new Error('no debe llegar al transporte'); } });
+  assert(invalidConfigWorker.configuracion_invalida && ctxLeerTablaV18_(invalidConfigCtx, 'Notificaciones')[0].estado === 'PENDIENTE' &&
+    ctxLeerTablaV18_(invalidConfigCtx, 'Auditoria').length === 1,
+    'configuración PRUEBA inválida impide reserva y deja auditoría sin tocar la entrega');
+
+  const reservationCtx = makeContext(approved);
+  const reservation = notificacionV19ReservarEntrega_(reservationCtx, new Date(), 'PRUEBA', true, 0);
+  assert(reservation && reservation.estado === 'ENVIANDO' && reservation.intentos === 1,
+    'una entrega autorizada puede reservarse');
+  const authorizedCtx = makeContext(approved);
+  const originalBuilder = notificacionV19ConstruirEmail_;
+  const oldMail = MailApp.sendEmail;
+  let sends = 0;
+  try {
+    MailApp.sendEmail = () => { sends++; throw new Error('no enviar'); };
+    notificacionV19ConstruirEmail_ = () => {
+      notificacionV19ActualizarFila_(authorizedCtx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_EMAIL_PRUEBA', { valor: 'other@example.test' });
+      return { subject: 'fixture', textBody: 'fixture' };
+    };
+    const result = procesarNotificacionesPendientesV19_({ ctx: authorizedCtx, limite: 1, enviarEmail: () => { sends++; } });
+    const current = ctxLeerTablaV18_(authorizedCtx, 'Notificaciones')[0];
+    assert(result.enviados === 0 && sends === 0 && current.estado === 'ERROR' && current.intentos === 1 &&
+      ctxLeerTablaV18_(authorizedCtx, 'Auditoria').length === 1 &&
+      ctxLeerTablaV18_(authorizedCtx, 'Auditoria')[0].accion === 'BLOQUEO_ALLOWLIST_CORREO_PRUEBA',
+      'revalidación inmediatamente antes del transporte bloquea cambio concurrente sin MailApp ni ENVIANDO persistente');
+  } finally {
+    notificacionV19ConstruirEmail_ = originalBuilder;
+    MailApp.sendEmail = oldMail;
+  }
+  return { ok: true, casos: 12, mailapp: 0 };
 }
 
 function pruebaInstaladorNotificacionesV19_(afirmar) {
@@ -2166,15 +2275,16 @@ function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
     { estado: 'DESCARTADA', error: 'Fixture aislado; no se envió.' }));
 
   config('NOTIFICACIONES_V19_MODO', 'PRUEBA');
+  config('NOTIFICACIONES_V19_EMAIL_PRUEBA', 'jaime.campos@prohygiene.com');
   const testEvent = crear('MOVIMIENTO_CANCELADO', 'TEST');
   const testMaterializado = notificacionV19MaterializarEvento_(ctx, testEvent.evento, { permitir_prueba_manual: true });
   const testDelivery = ctxLeerTablaV18_(ctx, 'Notificaciones').find(n => n.evento_id === testEvent.evento.evento_id);
-  afirmar(testMaterializado.ok && testMaterializado.destinatarios_resueltos === 8 && ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === testEvent.evento.evento_id).length === 1 && testDelivery.destinatario === 'qa@example.test', 'PRUEBA reduce ocho destinatarios a una entrega controlada');
+  afirmar(testMaterializado.ok && testMaterializado.destinatarios_resueltos === 8 && ctxLeerTablaV18_(ctx, 'Notificaciones').filter(n => n.evento_id === testEvent.evento.evento_id).length === 1 && testDelivery.destinatario === 'jaime.campos@prohygiene.com', 'PRUEBA reduce ocho destinatarios a una entrega controlada');
   const realHold = notificacionV19CrearEntregaObjeto_(testEvent.evento, 'real@example.test', 'PRODUCCION');
   ctxInsertarFilasV18_(ctx, 'Notificaciones', [realHold]);
   let pruebaCall;
   const workerTest = procesarNotificacionesPendientesV19_({ ctx, enviarEmail: (entrega, contenido) => { pruebaCall = { entrega, contenido }; } });
-  afirmar(workerTest.enviados === 1 && pruebaCall.entrega.destinatario === 'qa@example.test' && pruebaCall.contenido.subject.startsWith('[PRUEBA]') && pruebaCall.contenido.textBody.includes('Destinatarios que se habrían resuelto: 8') && !/it\d*@example\.test|admin@example\.test|jefe@example\.test|rrhh@example\.test/.test(pruebaCall.contenido.textBody) && notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', realHold.notificacion_id).estado === 'PENDIENTE', 'correo de PRUEBA único, sin emails reales y sin tomar entregas PRODUCCION');
+  afirmar(workerTest.enviados === 1 && pruebaCall.entrega.destinatario === 'jaime.campos@prohygiene.com' && pruebaCall.contenido.subject.startsWith('[PRUEBA]') && pruebaCall.contenido.textBody.includes('Destinatarios que se habrían resuelto: 8') && !/it\d*@example\.test|admin@example\.test|jefe@example\.test|rrhh@example\.test/.test(pruebaCall.contenido.textBody) && notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', realHold.notificacion_id).estado === 'PENDIENTE', 'correo de PRUEBA único, sin emails reales y sin tomar entregas PRODUCCION');
   notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', realHold.notificacion_id, { estado: 'DESCARTADA' });
   const manual = notificacionV19CrearPruebaManual_(ctx);
   afirmar(manual.modo === 'PRUEBA' && manual.entregas_creadas === 1 && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', manual.evento_id).movimiento_id.startsWith('PRUEBA-V19-'), 'función manual solo materializa evento sintético de prueba');
