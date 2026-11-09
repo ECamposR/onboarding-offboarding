@@ -3230,6 +3230,31 @@ function notificacionV19OrdenarEventosCola_(events, limit) {
   return ordered;
 }
 
+/** Predicado común del ciclo y de su preflight para eventos materializables. */
+function notificacionV19EventoCandidatoMaterializacion_(ctx, event, config) {
+  return !!event && event.estado === 'PENDIENTE' && ['NEGOCIO', 'ALERTA'].includes(event.origen) &&
+    notificacionV19EventoDentroCorte_(event, config && config.desde) &&
+    (event.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_ || notificacionV19SalidaDespachoHabilitado_(ctx));
+}
+
+/** Predicado compartido por el worker y los diagnósticos de cola; solo consulta estado. */
+function notificacionV19EntregaEsCandidataReserva_(ctx, entrega, evento, config, permitirPruebas) {
+  if (!entrega || entrega.modo !== config.modo || !['PENDIENTE', 'ERROR'].includes(entrega.estado) ||
+      Number(entrega.intentos || 0) >= NOTIFICACION_V19_MAX_INTENTOS) return false;
+  if (!evento || evento.estado !== 'PROCESADO') return false;
+  if (evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ &&
+      (!notificacionV19SalidaDespachoHabilitado_(ctx) || !notificacionV19EntregaSalidaDestinatarioAutorizado_(ctx, evento, entrega))) return false;
+  const sourceAllowed = ['NEGOCIO', 'ALERTA'].includes(evento.origen) ||
+    (permitirPruebas === true && evento.origen === 'PRUEBA' && config.modo === 'PRUEBA');
+  return sourceAllowed && notificacionV19EventoDentroCorte_(evento, config.desde);
+}
+
+/** Elección pura de una reserva; mantiene exactamente la política 3:1 del worker. */
+function notificacionV19ElegirSiguienteEntregaCola_(urgent, ordinary, rachaPrioritaria) {
+  const urgentAllowed = Number(rachaPrioritaria || 0) < NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_;
+  return urgent.length && (urgentAllowed || !ordinary.length) ? urgent[0] : ordinary[0] || urgent[0] || null;
+}
+
 function notificacionV19RevalidarAlertaEvento_(ctx, evento) {
   if (!evento.alerta_id) return { vigente: true };
   const alerta = notificacionV19PorId_(ctx, 'Alertas', 'alerta_id', evento.alerta_id);
@@ -3465,21 +3490,10 @@ function notificacionV19ReservarEntrega_(ctx, ahora, modo, permitirPruebas, rach
     const filas = ctxLeerTablaV18_(ctx, 'Notificaciones');
     const eventos = new Map(ctxLeerTablaV18_(ctx, 'EventosNotificacion').map(e => [e.evento_id, e]));
     const config = notificacionV19Config_(ctx);
-    const elegibles = filas.filter(n => {
-      if (n.modo !== modo || !['PENDIENTE', 'ERROR'].includes(n.estado) || Number(n.intentos || 0) >= NOTIFICACION_V19_MAX_INTENTOS) return false;
-      const e = eventos.get(n.evento_id);
-      if (!e || e.estado !== 'PROCESADO') return false;
-      if (e.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_) {
-        if (!notificacionV19SalidaDespachoHabilitado_(ctx)) return false;
-        if (!notificacionV19EntregaSalidaDestinatarioAutorizado_(ctx, e, n)) return false;
-      }
-      const origenOk = e && (['NEGOCIO', 'ALERTA'].includes(e.origen) || (permitirPruebas === true && e.origen === 'PRUEBA' && modo === 'PRUEBA'));
-      return origenOk && notificacionV19EventoDentroCorte_(e, config.desde);
-    });
+    const elegibles = filas.filter(n => notificacionV19EntregaEsCandidataReserva_(ctx, n, eventos.get(n.evento_id), config, permitirPruebas));
     const urgent = elegibles.filter(row => eventos.get(row.evento_id).evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_);
     const ordinary = elegibles.filter(row => eventos.get(row.evento_id).evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_);
-    const urgentAllowed = Number(rachaPrioritaria || 0) < NOTIFICACION_V19_SALIDA_MAX_RACHA_PRIORITARIA_;
-    const elegible = urgent.length && (urgentAllowed || !ordinary.length) ? urgent[0] : ordinary[0] || urgent[0];
+    const elegible = notificacionV19ElegirSiguienteEntregaCola_(urgent, ordinary, rachaPrioritaria);
     if (!elegible) return null;
     const priority = eventos.get(elegible.evento_id).evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_;
     const cambios = { estado: 'ENVIANDO', intentos: Number(elegible.intentos || 0) + 1, procesando_at: ahora, error: '' };
@@ -3581,8 +3595,7 @@ function procesarCicloNotificacionesV19(opciones) {
   if (config.problemas.length) return { disabled: false, configuracion_invalida: true, problemas: config.problemas, eventos: 0, entregas: 0 };
   if (!notificacionV19FechaDesde_(config.desde)) return { disabled: false, configuracion_invalida: true, problemas: ['NOTIFICACIONES_V19_DESDE debe contener fecha/hora de corte.'], eventos: 0, entregas: 0 };
   const pendientesCandidatos = ctxLeerTablaV18_(ctx, 'EventosNotificacion')
-    .filter(e => e.estado === 'PENDIENTE' && ['NEGOCIO', 'ALERTA'].includes(e.origen) && notificacionV19EventoDentroCorte_(e, config.desde))
-    .filter(e => e.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_ || notificacionV19SalidaDespachoHabilitado_(ctx));
+    .filter(e => notificacionV19EventoCandidatoMaterializacion_(ctx, e, config));
   const pendientes = notificacionV19OrdenarEventosCola_(pendientesCandidatos, NOTIFICACION_V19_MAX_LOTE);
   const resumen = { disabled: false, eventos_seleccionados: pendientes.length, materializados: 0, descartados: 0, errores: 0, sin_destinatarios: 0, entregas: null, problemas: [] };
   pendientes.forEach(e => {
@@ -3613,8 +3626,7 @@ function materializarEventosPendientesManualV19(opciones) {
   const corte = notificacionV19FechaDesde_(config.desde);
   if (!corte) throw new Error('Configure NOTIFICACIONES_V19_DESDE antes de materializar.');
   const pendientesCandidatos = ctxLeerTablaV18_(ctx, 'EventosNotificacion')
-    .filter(e => e.estado === 'PENDIENTE' && ['NEGOCIO', 'ALERTA'].includes(e.origen) && notificacionV19EventoDentroCorte_(e, config.desde))
-    .filter(e => e.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_ || notificacionV19SalidaDespachoHabilitado_(ctx));
+    .filter(e => notificacionV19EventoCandidatoMaterializacion_(ctx, e, config));
   const pendientes = notificacionV19OrdenarEventosCola_(pendientesCandidatos, NOTIFICACION_V19_MAX_LOTE);
   const resultado = { modo: 'PRUEBA', eventos_seleccionados: pendientes.length, materializados: 0, descartados: 0, errores: 0, entregas_creadas: 0, worker_ejecutado: false };
   pendientes.forEach(e => {
