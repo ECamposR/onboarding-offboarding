@@ -3374,6 +3374,9 @@ function notificacionV19CrearEntregaObjeto_(evento, destinatario, modo, notifica
 }
 
 function notificacionV19ConstruirEmail_(ctx, evento, entrega) {
+  if (evento && evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_) {
+    return notificacionV19ConstruirCorreoSalidaEfectiva_(ctx, evento, entrega);
+  }
   const movimiento = evento.movimiento_id ? notificacionV19PorId_(ctx, 'Movimientos', 'movimiento_id', evento.movimiento_id) : null;
   const persona = movimiento && movimiento.persona_id ? notificacionV19PorId_(ctx, 'Personas', 'persona_id', movimiento.persona_id) : null;
   const operacion = evento.operacion_id ? notificacionV19PorId_(ctx, 'Operaciones', 'operacion_id', evento.operacion_id) : null;
@@ -3454,6 +3457,167 @@ function notificacionV19ConstruirEmail_(ctx, evento, entrega) {
   return { subject, textBody: lineas.join('\n') };
 }
 
+function notificacionV19ConstruirCorreoSalidaEfectiva_(ctx, evento, entrega) {
+  const datos = notificacionV19DatosEvento_(evento);
+  const movimiento = evento.movimiento_id ? notificacionV19PorId_(ctx, 'Movimientos', 'movimiento_id', evento.movimiento_id) : null;
+  const persona = movimiento && movimiento.persona_id ? notificacionV19PorId_(ctx, 'Personas', 'persona_id', movimiento.persona_id) : null;
+  const operacion = evento.operacion_id ? notificacionV19PorId_(ctx, 'Operaciones', 'operacion_id', evento.operacion_id) : null;
+  const nombre = notificacionV19CorreoTextoSeguro_(persona && persona.nombre_completo);
+  const codigo = notificacionV19CorreoTextoSeguro_(movimiento && movimiento.codigo);
+  const operacionId = notificacionV19CorreoTextoSeguro_(evento.operacion_id);
+  const nombreOperacion = notificacionV19CorreoTextoSeguro_(operacion && operacion.nombre) || operacionId;
+  const tipo = notificacionV19CorreoTextoSeguro_(movimiento && movimiento.tipo);
+  const fechaSalida = notificacionV19CorreoFechaCompleta_(datos.fecha_salida_real, operacion);
+  const modo = entrega && entrega.modo === 'PRUEBA' ? 'PRUEBA' : 'PRODUCCION';
+  const subjectParts = [modo === 'PRUEBA' ? '[PRUEBA][IT]' : '[IT]', 'Salida confirmada', codigo, nombreOperacion]
+    .map(notificacionV19CorreoTextoSeguro_).filter(Boolean);
+  const subject = notificacionV19CorreoAsunto_(subjectParts.join(' · '), 160);
+  const puesto = notificacionV19CorreoCatalogo_(ctx, 'PUESTO', movimiento && movimiento.puesto_id);
+  const departamento = notificacionV19CorreoCatalogo_(ctx, 'DEPARTAMENTO', movimiento && movimiento.departamento_id);
+  const momentoTareas = new Date();
+  const tareas = notificacionV19CorreoEstadoTareas_(ctx, evento.movimiento_id, operacion, momentoTareas);
+  const avisos = [];
+  if (!nombre) avisos.push('nombre_colaborador_no_disponible');
+  if (!codigo) avisos.push('codigo_movimiento_no_disponible');
+  if (!nombreOperacion) avisos.push('operacion_no_disponible');
+  if (!fechaSalida) avisos.push('fecha_real_confirmada_no_disponible');
+  if (!tareas.disponible) avisos.push('estado_tareas_no_verificable_omitido');
+  const plain = [
+    'ONBOARDING / OFFBOARDING',
+    'SALIDA EFECTIVA CONFIRMADA',
+    'Se requiere atención de IT.',
+    modo === 'PRUEBA' ? 'PRUEBA: mensaje de validación dirigido a un destinatario autorizado para pruebas; no se usa la audiencia real de producción.' : '',
+    '',
+    'INFORMACIÓN DEL MOVIMIENTO',
+    nombre ? 'Colaborador: ' + nombre : '',
+    codigo ? 'Movimiento: ' + codigo : '',
+    nombreOperacion ? 'Operación: ' + nombreOperacion + (operacionId && operacionId !== nombreOperacion ? ' (' + operacionId + ')' : '') : '',
+    tipo ? 'Tipo: ' + (tipo === 'OFFBOARDING' ? 'Baja (OFFBOARDING)' : tipo) : '',
+    fechaSalida ? 'Fecha real de salida confirmada: ' + fechaSalida : '',
+    puesto ? 'Puesto: ' + puesto : '',
+    departamento ? 'Departamento: ' + departamento : '',
+    tareas.disponible ? '' : '',
+    tareas.disponible ? 'ESTADO DE TAREAS AL GENERAR ESTE MENSAJE (' + tareas.consultado_en + ')' : '',
+    tareas.disponible ? 'Tareas pendientes o en proceso: ' + tareas.pendientes : '',
+    tareas.disponible ? 'Tareas bloqueadas: ' + tareas.bloqueadas : '',
+    tareas.disponible && tareas.it.length ? 'TAREAS IT PENDIENTES' : '',
+    ...(tareas.disponible ? tareas.it.map(task => '- ' + task.codigo + (task.descripcion ? ' · ' + task.descripcion : '') + ' [' + task.estado_etiqueta + ']') : []),
+    '',
+    'ATENCIÓN DE IT',
+    'La salida laboral fue confirmada. Revisá y registrá las medidas técnicas de acceso que correspondan.',
+    'La salida laboral fue confirmada, pero esto no demuestra que los accesos estén desactivados ni que las acciones técnicas estén terminadas.',
+    'Consultá Onboarding / Offboarding y buscá el movimiento por su código para registrar el resultado técnico.',
+    '',
+    'El estado de tareas, si se muestra, corresponde a la consulta realizada al generar este mensaje; puede cambiar después.'
+  ].filter(line => line !== '');
+  const e = notificacionV19CorreoEscaparHtml_;
+  const rows = [
+    ['Colaborador', nombre], ['Código del movimiento', codigo], ['Operación', nombreOperacion],
+    ['Tipo', tipo === 'OFFBOARDING' ? 'Baja (OFFBOARDING)' : tipo], ['Fecha real confirmada', fechaSalida],
+    ['Puesto', puesto], ['Departamento', departamento]
+  ].filter(row => row[1]).map(row => '<tr><th style="padding:9px 12px;text-align:left;color:#475569;border-bottom:1px solid #e2e8f0;font-weight:600;vertical-align:top">' + e(row[0]) +
+    '</th><td style="padding:9px 12px;color:#0f172a;border-bottom:1px solid #e2e8f0;vertical-align:top;word-break:break-word">' + e(row[1]) + '</td></tr>').join('');
+  const taskHtml = tareas.disponible ? '<section style="margin-top:22px;padding:16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">' +
+    '<h2 style="margin:0 0 8px;font-size:16px;color:#0f172a">Estado de tareas al generar el mensaje</h2>' +
+    '<p style="margin:0 0 10px;color:#334155">Consulta: ' + e(tareas.consultado_en) + '. Pendientes o en proceso: <strong>' + tareas.pendientes +
+    '</strong>. Bloqueadas: <strong>' + tareas.bloqueadas + '</strong>.</p>' +
+    (tareas.it.length ? '<p style="margin:10px 0 6px;font-weight:600;color:#0f172a">Tareas IT pendientes</p><ul style="margin:0;padding-left:20px;color:#334155">' +
+      tareas.it.map(task => '<li style="margin:5px 0"><strong>' + e(task.codigo) + '</strong>' + (task.descripcion ? ' · ' + e(task.descripcion) : '') +
+        ' <span>(' + e(task.estado_etiqueta) + ')</span></li>').join('') + '</ul>' : '') +
+    '<p style="margin:10px 0 0;color:#64748b;font-size:12px">Este estado puede cambiar después de la consulta.</p></section>' : '';
+  const htmlBody = '<!doctype html><html lang="es"><body style="margin:0;padding:16px;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a">' +
+    '<div style="max-width:680px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden">' +
+    '<div style="padding:20px 22px;background:#0f2747;color:#ffffff"><div style="font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#cbd5e1">Onboarding / Offboarding</div>' +
+    '<h1 style="margin:8px 0 0;font-size:22px;line-height:1.3">Salida efectiva confirmada</h1>' + (modo === 'PRUEBA' ? '<span style="display:inline-block;margin-top:10px;padding:4px 8px;border-radius:12px;background:#fef3c7;color:#854d0e;font-size:12px;font-weight:700">PRUEBA</span>' : '') +
+    '</div><main style="padding:20px 22px"><p style="margin:0 0 16px;color:#334155;font-size:15px">Se requiere atención de IT para revisar y registrar las medidas técnicas aplicables.</p>' +
+    '<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:14px"><tbody>' + rows + '</tbody></table>' + taskHtml +
+    '<section style="margin-top:22px;padding:16px;border-left:4px solid #b45309;background:#fffbeb;border-radius:4px"><h2 style="margin:0 0 8px;font-size:16px;color:#78350f">Atención de IT</h2>' +
+    '<p style="margin:0 0 8px;color:#422006">La salida laboral fue confirmada. Revisá y registrá las medidas técnicas de acceso que correspondan.</p>' +
+    '<p style="margin:0;color:#422006"><strong>La salida laboral fue confirmada, pero esto no demuestra que los accesos estén desactivados ni que las acciones técnicas estén terminadas.</strong></p></section>' +
+    '<p style="margin:20px 0 0;color:#334155">Abrí Onboarding / Offboarding y buscá el movimiento por su código para registrar el resultado técnico.</p></main>' +
+    '<footer style="padding:14px 22px;border-top:1px solid #e2e8f0;color:#64748b;font-size:12px">La confirmación laboral, la ejecución técnica y el cierre administrativo son pasos separados.</footer>' +
+    '</div></body></html>';
+  return { subject, textBody: plain.join('\n'), htmlBody, contentMeta: {
+    campos_incluidos: ['codigo', 'operacion', 'tipo', 'fecha_salida_real_confirmada'].concat(nombre ? ['nombre_colaborador'] : [])
+      .concat(puesto ? ['puesto'] : []).concat(departamento ? ['departamento'] : []).concat(tareas.disponible ? ['estado_tareas_consultado_en_generacion'] : []),
+    tareas_disponibles: tareas.disponible, tareas_consultado_en: tareas.consultado_en || '', avisos
+  } };
+}
+
+function notificacionV19CorreoTextoSeguro_(value) {
+  return String(value == null ? '' : value).replace(/[\r\n\t\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function notificacionV19CorreoAsunto_(value, maxLength) {
+  const clean = notificacionV19CorreoTextoSeguro_(value);
+  return clean.length <= maxLength ? clean : clean.slice(0, maxLength).replace(/[\s·]+$/g, '');
+}
+
+function notificacionV19CorreoEscaparHtml_(value) {
+  return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function notificacionV19CorreoCatalogo_(ctx, tipo, codigo) {
+  const key = notificacionV19CorreoTextoSeguro_(codigo);
+  if (!key) return '';
+  try {
+    const matches = ctxLeerTablaV18_(ctx, 'Catalogos').filter(row => row.tipo === tipo && String(row.codigo || '') === key);
+    return matches.length === 1 ? notificacionV19CorreoTextoSeguro_(matches[0].nombre) : '';
+  } catch (_) { return ''; }
+}
+
+function notificacionV19CorreoFechaCompleta_(value, operacion) {
+  let iso = '';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    if (!notificacionV19FechaISOValida_(value)) return '';
+    iso = value;
+  }
+  else if (value instanceof Date && !isNaN(value.getTime())) {
+    try {
+      const zone = operacion && operacion.zona_horaria || Session.getScriptTimeZone();
+      iso = Utilities.formatDate(value, zone, 'yyyy-MM-dd');
+    } catch (_) { iso = value.toISOString().slice(0, 10); }
+  } else if (value) {
+    const parsed = new Date(value);
+    if (!isNaN(parsed.getTime())) {
+      try { iso = Utilities.formatDate(parsed, operacion && operacion.zona_horaria || Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
+      catch (_) { iso = parsed.toISOString().slice(0, 10); }
+    }
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m || !notificacionV19FechaISOValida_(iso)) return '';
+  const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  return Number(m[3]) + ' de ' + months[Number(m[2]) - 1] + ' de ' + m[1];
+}
+
+function notificacionV19CorreoFechaHoraZona_(date, operacion) {
+  try {
+    const zone = operacion && operacion.zona_horaria || Session.getScriptTimeZone();
+    return Utilities.formatDate(date, zone, 'dd/MM/yyyy HH:mm');
+  } catch (_) { return date.toISOString(); }
+}
+
+function notificacionV19CorreoEstadoTareas_(ctx, movimientoId, operacion, consultado) {
+  const validStates = ['PENDIENTE', 'EN_PROCESO', 'BLOQUEADA', 'COMPLETADA', 'NO_APLICA'];
+  try {
+    const rows = ctxLeerTablaV18_(ctx, 'Tareas').filter(task => String(task.movimiento_id || '') === String(movimientoId || ''));
+    const ids = new Set();
+    for (const task of rows) {
+      const id = String(task.tarea_id || '');
+      if (!id || ids.has(id) || !validStates.includes(String(task.estado || ''))) return { disponible: false, it: [] };
+      ids.add(id);
+    }
+    const pendientes = rows.filter(task => ['PENDIENTE', 'EN_PROCESO'].includes(task.estado)).length;
+    const bloqueadas = rows.filter(task => task.estado === 'BLOQUEADA').length;
+    const it = rows.filter(task => task.responsable_rol === 'IT' && ['PENDIENTE', 'EN_PROCESO', 'BLOQUEADA'].includes(task.estado))
+      .slice(0, 8).map(task => ({ codigo: notificacionV19CorreoTextoSeguro_(task.codigo_catalogo || task.tarea_id),
+        descripcion: notificacionV19CorreoTextoSeguro_(task.descripcion).slice(0, 140), estado_etiqueta: task.estado === 'BLOQUEADA' ? 'bloqueada' :
+          task.estado === 'EN_PROCESO' ? 'en proceso' : 'pendiente' }));
+    return { disponible: true, pendientes, bloqueadas, it, consultado_en: notificacionV19CorreoFechaHoraZona_(consultado, operacion) };
+  } catch (_) { return { disponible: false, it: [] }; }
+}
+
 function notificacionV19DatosEvento_(evento) {
   try { return typeof evento.datos_json === 'string' ? JSON.parse(evento.datos_json || '{}') : evento.datos_json || {}; }
   catch (_) { return {}; }
@@ -3484,7 +3648,9 @@ function notificacionV19EnviarEmail_(entrega, contenido, ctx) {
       throw notificacionV19FalloAllowlist_('El destinatario de prueba no está autorizado.');
     }
   }
-  MailApp.sendEmail({ to: entrega.destinatario, subject: contenido.subject, body: contenido.textBody });
+  const message = { to: entrega.destinatario, subject: contenido.subject, body: contenido.textBody };
+  if (contenido.htmlBody) message.htmlBody = contenido.htmlBody;
+  MailApp.sendEmail(message);
 }
 
 function notificacionV19FalloAllowlist_(message) {

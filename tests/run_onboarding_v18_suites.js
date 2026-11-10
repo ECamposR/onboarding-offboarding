@@ -121,6 +121,8 @@ const files = [
   'EstadosFechaV19.js',
   'PruebaEnvioDirigidoV19.js',
   'PruebasEnvioDirigidoV19.js',
+  'PrevisualizacionCorreoV19.js',
+  'PruebasPrevisualizacionCorreoV19.js',
   'PruebasNotificacionesV19.js',
   'PruebasCalendarioAlertasV19.js',
   'PruebasEstadosFechaV19.js',
@@ -165,6 +167,7 @@ const suites = [
   'pruebaSalidaEfectivaV19EstadoUIYWebAdapterPura',
   'pruebaIntegracionCircuitoSalidaEfectivaV19Pura',
   'pruebaNotificacionesV19Pura',
+  'pruebaCorreoSalidaEfectivaV19Pura',
   'pruebaNotificacionesV19BPura',
   'pruebaCalendarioAlertasV19Pura',
   'pruebaSincronizacionEstadosV19Pura',
@@ -198,6 +201,17 @@ for (const suite of suitesToRun) {
   context[suite]();
   console.log('PASS ' + suite);
 }
+
+const sampleHtml = context.notificacionV19CorreoMuestraFixture_();
+const samplePath = path.join(root, 'docs/muestras/correo-salida-efectiva-v19.html');
+if (process.env.ONB_WRITE_EMAIL_SAMPLE === '1') {
+  fs.mkdirSync(path.dirname(samplePath), { recursive: true });
+  fs.writeFileSync(samplePath, sampleHtml + '\n');
+} else if (fs.existsSync(samplePath) && fs.readFileSync(samplePath, 'utf8') !== sampleHtml + '\n') {
+  throw new Error('Static email sample differs from the shared renderer fixture.');
+}
+if (!fs.existsSync(samplePath)) throw new Error('Static email sample is missing.');
+console.log('PASS static sample matches the shared renderer fixture');
 
 const html = fs.readFileSync(path.join(root, 'Index.html'), 'utf8');
 for (const actionName of ['confirmArrivalV19', 'noShowArrivalV19', 'rescheduleArrivalV19', 'cancelArrivalV19', 'resolveCancelAccessV19', 'resolveCancelAssetV19']) {

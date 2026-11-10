@@ -114,7 +114,7 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
     let mockMailCalls = 0;
     procesarNotificacionesPendientesV19_ = options => saved.worker({ ...options,
       enviarEmail: (delivery, content) => { mockMailCalls++; assert(delivery.destinatario === 'it@example.test' &&
-        content.textBody.includes('no confirma que los accesos hayan sido bloqueados'), 'mensaje simulado a IT mantiene el alcance'); } });
+        content.textBody.includes('no demuestra que los accesos estén desactivados'), 'mensaje simulado a IT mantiene el alcance'); } });
     const partialCycle = procesarCicloNotificacionesV19({ ctx });
     notificacionV19InsertarFilasLogicas_ = saved.insert;
     assert(partialCycle.errores === 1 && ctxPorIndiceV18_(ctx, 'EventosNotificacion', 'evento_id', event.evento_id).estado === 'ERROR' &&
