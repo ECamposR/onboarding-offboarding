@@ -119,6 +119,8 @@ const files = [
   'OnboardingLifecycleV19.js',
   'CalendarioAlertasV19.js',
   'EstadosFechaV19.js',
+  'PruebaEnvioDirigidoV19.js',
+  'PruebasEnvioDirigidoV19.js',
   'PruebasNotificacionesV19.js',
   'PruebasCalendarioAlertasV19.js',
   'PruebasEstadosFechaV19.js',

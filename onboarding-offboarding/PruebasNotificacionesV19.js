@@ -900,7 +900,7 @@ function pruebaColaPrioritariaSalidaV19_(afirmar) {
   const cycleSchemas = Object.fromEntries(Object.keys(cycleData).map(name => [name, DB[name]]));
   const cycleSheets = Object.fromEntries(Object.entries(cycleData).map(([name, matrix]) => [name, ctxPruebaHojaDBV18_(matrix)]));
   const cycleCtx = ctxCrearV18_({ esquemas: cycleSchemas, spreadsheetFactory: () => ({ getSheetByName: name => cycleSheets[name] || null }) });
-  const saved = { gate: notificacionV19SalidaDespachoHabilitado_, materialize: notificacionV19MaterializarEvento_, worker: procesarNotificacionesPendientesV19_ };
+  const saved = { gate: notificacionV19SalidaDespachoHabilitado_, materialize: notificacionV19MaterializarEvento_, worker: procesarNotificacionesPendientesV19_, createContext: ctxCrearV18_ };
   try {
     notificacionV19SalidaDespachoHabilitado_ = () => true;
     const selected = [];
@@ -910,10 +910,26 @@ function pruebaColaPrioritariaSalidaV19_(afirmar) {
     afirmar(JSON.stringify(selected) === JSON.stringify(['EV-U1', 'EV-U2', 'EV-U3', 'EV-O1', 'EV-U4']) &&
       cycle.materializados === 5 && cycle.eventos_seleccionados === 5,
       'el ciclo selecciona desde toda la cola y pondera prioridad antes de materializar; las ordinarias progresan');
+    afirmar(cycle.resumen_ciclo && cycle.resumen_ciclo.tipo === 'RESUMEN_CICLO_NOTIFICACIONES_V19' &&
+      cycle.resumen_ciclo.eventos.examinados === 5 && cycle.resumen_ciclo.eventos.seleccionados === 5 &&
+      cycle.resumen_ciclo.eventos.seleccionados_prioritarios === 4 && cycle.resumen_ciclo.eventos.seleccionados_ordinarios === 1 &&
+      cycle.resumen_ciclo.eventos.materializados === 5 && cycle.resumen_ciclo.modo === 'PRODUCCION' &&
+      cycle.resumen_ciclo.flag_activo === true && cycle.resumen_ciclo.entregas.recepcion_confirmada === false,
+      'resumen del ciclo expone correlación, configuración, conteos y distingue retorno de transporte de recepción');
+    afirmar(typeof cycle.resumen_ciclo.correlacion_id === 'string' && cycle.resumen_ciclo.correlacion_id &&
+      Number.isFinite(cycle.resumen_ciclo.duracion_ms) && cycle.resumen_ciclo.inicio_utc.endsWith('Z') &&
+      cycle.resumen_ciclo.fin_utc.endsWith('Z') && cycle.resumen_ciclo.eventos.verificacion_fisica_posterior === false,
+      'resumen incluye timestamps UTC, duración y declara que no hubo verificación física adicional');
+    ctxCrearV18_ = () => cycleCtx;
+    const triggerStyleCycle = procesarCicloNotificacionesV19();
+    afirmar(triggerStyleCycle.resumen_ciclo && triggerStyleCycle.resumen_ciclo.modo === 'PRODUCCION' &&
+      triggerStyleCycle.resumen_ciclo.flag_activo === true && triggerStyleCycle.resumen_ciclo.resultado_final === 'COMPLETADO',
+      'misma entrada sin argumentos produce resumen compatible con invocación de trigger');
   } finally {
     notificacionV19SalidaDespachoHabilitado_ = saved.gate;
     notificacionV19MaterializarEvento_ = saved.materialize;
     procesarNotificacionesPendientesV19_ = saved.worker;
+    ctxCrearV18_ = saved.createContext;
   }
 
   const originals = { gate: notificacionV19SalidaDespachoHabilitado_, recipient: notificacionV19EntregaSalidaDestinatarioAutorizado_ };
@@ -2242,6 +2258,9 @@ function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
   let llamadas = [];
   const lote1 = procesarNotificacionesPendientesV19_({ ctx, limite: 3, enviarEmail: (entrega, contenido) => llamadas.push({ entrega, contenido }) });
   afirmar(lote1.enviados === 3 && llamadas.length === 3 && llamadas.every(x => x.entrega.estado === 'ENVIANDO' && x.contenido.subject), 'worker reserva y envía lote limitado');
+  afirmar(lote1.reservadas === 3 && lote1.reservas_ordinarias === 3 && lote1.intentos_transporte === 3 &&
+    lote1.transportes_retorno_correcto === 3 && lote1.finalizaciones_no_confirmadas === 0 && lote1.inciertas === 0,
+    'métricas del worker distinguen reserva, intento, retorno del transporte y cierre persistido');
   let limiteCalls = 0;
   const lote2 = procesarNotificacionesPendientesV19_({ ctx, limite: 100, enviarEmail: () => { limiteCalls++; } });
   afirmar(lote2.enviados === 5 && limiteCalls === 5, 'worker termina entregas pendientes y limita lote máximo');
@@ -2285,6 +2304,9 @@ function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
   let pruebaCall;
   const workerTest = procesarNotificacionesPendientesV19_({ ctx, enviarEmail: (entrega, contenido) => { pruebaCall = { entrega, contenido }; } });
   afirmar(workerTest.enviados === 1 && pruebaCall.entrega.destinatario === 'jaime.campos@prohygiene.com' && pruebaCall.contenido.subject.startsWith('[PRUEBA]') && pruebaCall.contenido.textBody.includes('Destinatarios que se habrían resuelto: 8') && !/it\d*@example\.test|admin@example\.test|jefe@example\.test|rrhh@example\.test/.test(pruebaCall.contenido.textBody) && notificacionV19PorIndice_(ctx, 'Notificaciones', 'notificacion_id', realHold.notificacion_id).estado === 'PENDIENTE', 'correo de PRUEBA único, sin emails reales y sin tomar entregas PRODUCCION');
+  afirmar(workerTest.reservadas === 1 && workerTest.reservas_ordinarias === 1 && workerTest.intentos_transporte === 1 &&
+    workerTest.transportes_retorno_correcto === 1 && workerTest.enviados === 1 && workerTest.inciertas === 0,
+    'worker refleja un transporte retornado y una ENVIADA sin afirmar recepción');
   notificacionV19ActualizarFila_(ctx, 'Notificaciones', 'notificacion_id', realHold.notificacion_id, { estado: 'DESCARTADA' });
   const manual = notificacionV19CrearPruebaManual_(ctx);
   afirmar(manual.modo === 'PRUEBA' && manual.entregas_creadas === 1 && notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', manual.evento_id).movimiento_id.startsWith('PRUEBA-V19-'), 'función manual solo materializa evento sintético de prueba');

@@ -3515,25 +3515,29 @@ function procesarNotificacionesPendientesV19_(opciones) {
   const opts = opciones || {};
   const ctx = opts.ctx || ctxCrearV18_();
   const config = notificacionV19Config_(ctx);
-  if (!config.activas) return { disabled: true, enviados: 0, error: '' };
+  if (!config.activas) return { disabled: true, enviados: 0, error: '', reservadas: 0, reservas_prioritarias: 0,
+    reservas_ordinarias: 0, intentos_transporte: 0, transportes_retorno_correcto: 0, inciertas: 0 };
   if (config.problemas.length) {
     if (config.modo !== 'PRODUCCION') {
       notificacionV19AuditarRechazosAllowlistPrueba_(ctx, config);
     }
-    return { disabled: false, configuracion_invalida: true, enviados: 0, problemas: config.problemas };
+    return { disabled: false, configuracion_invalida: true, enviados: 0, problemas: config.problemas, reservadas: 0,
+      reservas_prioritarias: 0, reservas_ordinarias: 0, intentos_transporte: 0, transportes_retorno_correcto: 0, inciertas: 0 };
   }
   const limiteSolicitado = Number(opts.limite || NOTIFICACION_V19_MAX_LOTE);
   const limite = Math.max(1, Math.min(NOTIFICACION_V19_MAX_LOTE, isFinite(limiteSolicitado) ? Math.floor(limiteSolicitado) : NOTIFICACION_V19_MAX_LOTE));
   const permitirPruebas = opts.permitir_pruebas !== false && config.modo === 'PRUEBA';
   const recuperar = notificacionV19ResolverEnviosAntiguos_(ctx, new Date());
-  let enviados = 0, errores = 0, descartadas = 0, salidasPrioritarias = 0;
+  let enviados = 0, errores = 0, descartadas = 0, inciertas = 0, reservadas = 0, reservasOrdinarias = 0;
+  let intentosTransporte = 0, transportesRetornoCorrecto = 0, finalizacionesNoConfirmadas = 0, salidasPrioritarias = 0;
   let rachaPrioritaria = 0;
   const enviar = typeof opts.enviarEmail === 'function' ? opts.enviarEmail : notificacionV19EnviarEmail_;
   for (let i = 0; i < limite; i++) {
     const reserva = notificacionV19ReservarEntrega_(ctx, new Date(), config.modo, permitirPruebas, rachaPrioritaria);
     if (!reserva) break;
+    reservadas++;
     if (reserva.prioridad_salida_efectiva) { rachaPrioritaria++; salidasPrioritarias++; }
-    else rachaPrioritaria = 0;
+    else { reservasOrdinarias++; rachaPrioritaria = 0; }
     let contenido;
     try {
       const evento = notificacionV19PorId_(ctx, 'EventosNotificacion', 'evento_id', reserva.evento_id);
@@ -3571,12 +3575,16 @@ function procesarNotificacionesPendientesV19_(opciones) {
         }
         throw notificacionV19FalloAllowlist_('El envío de prueba fue bloqueado por la allowlist antes del transporte.');
       }
+      intentosTransporte++;
       enviar(reserva, contenido, ctx);
+      transportesRetornoCorrecto++;
     } catch (error) {
       const conocido = notificacionV19EsFalloConocido_(error);
       const resultado = conocido
         ? notificacionV19FinalizarFallo_(ctx, reserva, error, new Date(), true)
         : notificacionV19FinalizarEntrega_(ctx, reserva, 'INCIERTA', notificacionV19SanitizarError_(error), new Date()) ? 'INCIERTA' : '';
+      if (!resultado) finalizacionesNoConfirmadas++;
+      if (resultado === 'INCIERTA') inciertas++;
       if (resultado === 'DESCARTADA') descartadas++;
       else if (resultado === 'ERROR') errores++;
       continue;
@@ -3587,12 +3595,17 @@ function procesarNotificacionesPendientesV19_(opciones) {
     try {
       const confirmado = notificacionV19FinalizarEntrega_(ctx, reserva, 'ENVIADA', '', new Date());
       if (confirmado) enviados++;
+      else finalizacionesNoConfirmadas++;
     } catch (_) {
       // Conserva ENVIANDO para recuperación segura como INCIERTA.
+      finalizacionesNoConfirmadas++;
     }
   }
-  return { disabled: false, limite, enviados, errores, descartadas, salidas_prioritarias: salidasPrioritarias,
-    enviando_antiguas_resueltas: recuperar.resueltos || 0 };
+  return { disabled: false, limite, enviados, errores, descartadas, inciertas, reservadas,
+    reservas_prioritarias: salidasPrioritarias, reservas_ordinarias: reservasOrdinarias,
+    intentos_transporte: intentosTransporte, transportes_retorno_correcto: transportesRetornoCorrecto,
+    finalizaciones_no_confirmadas: finalizacionesNoConfirmadas,
+    salidas_prioritarias: salidasPrioritarias, enviando_antiguas_resueltas: recuperar.resueltos || 0 };
 }
 
 function notificacionV19ReservarEntrega_(ctx, ahora, modo, permitirPruebas, rachaPrioritaria) {
@@ -3708,27 +3721,111 @@ const NOTIFICACION_V19_TRIGGER_DIARIO = 'mantenimientoDiarioV19';
 const NOTIFICACION_V19_TZ_TRIGGER = 'America/El_Salvador';
 
 function procesarCicloNotificacionesV19(opciones) {
+  const inicio = new Date();
+  const correlacion = notificacionV19IdCiclo_();
+  let resultado;
+  try {
+    resultado = procesarCicloNotificacionesV19Interno_(opciones);
+    const resumen = notificacionV19ResumenCiclo_(resultado, opciones, correlacion, inicio, new Date(), 'COMPLETADO');
+    resultado.resumen_ciclo = resumen;
+    if (typeof Logger !== 'undefined' && Logger.log) Logger.log(JSON.stringify(resumen));
+    return resultado;
+  } catch (error) {
+    const fallo = { disabled: false, error: notificacionV19SanitizarError_(error) };
+    const resumen = notificacionV19ResumenCiclo_(fallo, opciones, correlacion, inicio, new Date(), 'ERROR_CRITICO');
+    if (typeof Logger !== 'undefined' && Logger.log) Logger.log(JSON.stringify(resumen));
+    throw error;
+  }
+}
+
+function notificacionV19IdCiclo_() {
+  try {
+    if (typeof Utilities !== 'undefined' && Utilities.getUuid) return 'CICLO-V19:' + Utilities.getUuid();
+  } catch (_) {}
+  return 'CICLO-V19:' + Date.now().toString(36) + ':' + Math.random().toString(36).slice(2, 10);
+}
+
+function notificacionV19ResumenCiclo_(resultado, opciones, correlacion, inicio, fin, estado) {
+  const result = resultado || {};
+  const internal = result.observabilidad || {};
+  const config = internal.configuracion || (opciones && opciones.ctx ? notificacionV19Config_(opciones.ctx) : null);
+  const worker = result.entregas || {};
+  const final = result.error ? 'ERROR_CRITICO' : result.configuracion_invalida ? 'CONFIGURACION_INVALIDA' :
+    result.disabled || result.motor_desactivado ? 'DESACTIVADO' :
+      (Number(result.errores || 0) + Number(worker.errores || 0) + Number(worker.inciertas || 0) > 0 ? 'COMPLETADO_CON_ERRORES' :
+        (Number(result.eventos_seleccionados || 0) === 0 && Number(worker.reservadas || 0) === 0 ? 'SIN_TRABAJO' : estado));
+  return {
+    tipo: 'RESUMEN_CICLO_NOTIFICACIONES_V19', correlacion_id: correlacion,
+    inicio_utc: inicio.toISOString(), fin_utc: fin.toISOString(), duracion_ms: Math.max(0, fin.getTime() - inicio.getTime()),
+    modo: config ? config.modo : '', flag_activo: config ? config.activas : null,
+    resultado_final: final,
+    eventos: {
+      examinados: Number(internal.eventos_examinados || 0), candidatos: Number(internal.eventos_candidatos || 0),
+      seleccionados: Number(result.eventos_seleccionados || 0), seleccionados_prioritarios: Number(internal.seleccionados_prioritarios || 0),
+      seleccionados_ordinarios: Number(internal.seleccionados_ordinarios || 0), intentos_materializacion: Number(internal.intentos_materializacion || 0),
+      materializados: Number(result.materializados || 0), llamadas_materializador_exitosas: Number(result.materializados || 0),
+      materializaciones_nuevas: Number(internal.materializaciones_nuevas || 0),
+      ya_materializados: Number(internal.ya_materializados || 0), entregas_creadas: Number(internal.entregas_creadas || 0),
+      descartados: Number(result.descartados || 0), errores: Number(result.errores || 0),
+      sin_destinatarios: Number(result.sin_destinatarios || 0), verificacion_fisica_posterior: false,
+      omitidos: internal.omitidos || {}, muestras: internal.muestras || {}
+    },
+    entregas: {
+      reservadas: Number(worker.reservadas || 0), prioritarias: Number(worker.reservas_prioritarias || worker.salidas_prioritarias || 0),
+      ordinarias: Number(worker.reservas_ordinarias || 0), intentos_transporte: Number(worker.intentos_transporte || 0),
+      transporte_retorno_correcto: Number(worker.transportes_retorno_correcto || 0), enviadas: Number(worker.enviados || 0),
+      errores: Number(worker.errores || 0), inciertas: Number(worker.inciertas || 0), descartadas: Number(worker.descartadas || 0),
+      finalizaciones_no_confirmadas: Number(worker.finalizaciones_no_confirmadas || 0),
+      enviando_antiguas_resueltas: Number(worker.enviando_antiguas_resueltas || 0), recepcion_confirmada: false
+    },
+    errores_relevantes: (result.problemas || []).slice(0, 3), error_critico: result.error || ''
+  };
+}
+
+function procesarCicloNotificacionesV19Interno_(opciones) {
   const ctx = opciones && opciones.ctx || ctxCrearV18_();
   const config = notificacionV19Config_(ctx);
-  if (!config.activas) return { disabled: true, eventos: 0, entregas: 0 };
-  if (config.problemas.length) return { disabled: false, configuracion_invalida: true, problemas: config.problemas, eventos: 0, entregas: 0 };
-  if (!notificacionV19FechaDesde_(config.desde)) return { disabled: false, configuracion_invalida: true, problemas: ['NOTIFICACIONES_V19_DESDE debe contener fecha/hora de corte.'], eventos: 0, entregas: 0 };
-  const pendientesCandidatos = ctxLeerTablaV18_(ctx, 'EventosNotificacion')
-    .filter(e => notificacionV19EventoCandidatoMaterializacion_(ctx, e, config));
+  const observabilidadInicial = { configuracion: { modo: config.modo, activas: config.activas } };
+  if (!config.activas) return { disabled: true, eventos: 0, entregas: { enviados: 0 }, observabilidad: observabilidadInicial };
+  if (config.problemas.length) return { disabled: false, configuracion_invalida: true, problemas: config.problemas, eventos: 0, entregas: { enviados: 0 }, observabilidad: observabilidadInicial };
+  if (!notificacionV19FechaDesde_(config.desde)) return { disabled: false, configuracion_invalida: true, problemas: ['NOTIFICACIONES_V19_DESDE debe contener fecha/hora de corte.'], eventos: 0, entregas: { enviados: 0 }, observabilidad: observabilidadInicial };
+  const todosEventos = ctxLeerTablaV18_(ctx, 'EventosNotificacion');
+  const pendientesCandidatos = todosEventos.filter(e => notificacionV19EventoCandidatoMaterializacion_(ctx, e, config));
   const pendientes = notificacionV19OrdenarEventosCola_(pendientesCandidatos, NOTIFICACION_V19_MAX_LOTE);
-  const resumen = { disabled: false, eventos_seleccionados: pendientes.length, materializados: 0, descartados: 0, errores: 0, sin_destinatarios: 0, entregas: null, problemas: [] };
+  const omitidos = { no_pendientes: 0, origen_no_elegible: 0, fuera_de_corte: 0, barrera_salida_cerrada: 0, fuera_de_lote: Math.max(0, pendientesCandidatos.length - pendientes.length) };
+  todosEventos.forEach(evento => {
+    if (evento.estado !== 'PENDIENTE') { omitidos.no_pendientes++; return; }
+    if (!['NEGOCIO', 'ALERTA'].includes(evento.origen)) { omitidos.origen_no_elegible++; return; }
+    if (!notificacionV19EventoDentroCorte_(evento, config.desde)) { omitidos.fuera_de_corte++; return; }
+    if (evento.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_ && !notificacionV19SalidaDespachoHabilitado_(ctx)) omitidos.barrera_salida_cerrada++;
+  });
+  const resumen = { disabled: false, eventos_seleccionados: pendientes.length, materializados: 0, descartados: 0, errores: 0, sin_destinatarios: 0, entregas: null, problemas: [],
+    observabilidad: { ...observabilidadInicial, eventos_examinados: todosEventos.length, eventos_candidatos: pendientesCandidatos.length,
+      seleccionados_prioritarios: pendientes.filter(e => e.evento_codigo === NOTIFICACION_V19_SALIDA_EVENTO_).length,
+      seleccionados_ordinarios: pendientes.filter(e => e.evento_codigo !== NOTIFICACION_V19_SALIDA_EVENTO_).length,
+      intentos_materializacion: pendientes.length, materializaciones_nuevas: 0, ya_materializados: 0, entregas_creadas: 0,
+      omitidos, muestras: { materializados: [], descartados: [], errores: [] } } };
   pendientes.forEach(e => {
     try {
       const r = notificacionV19MaterializarEvento_(ctx, e.evento_id);
       if (r.ok) {
         resumen.materializados++;
+        if (r.ya_materializado) resumen.observabilidad.ya_materializados++;
+        else resumen.observabilidad.materializaciones_nuevas++;
+        resumen.observabilidad.entregas_creadas += Number(r.creadas || 0);
         if (r.destinatarios_resueltos === 0) resumen.sin_destinatarios++;
+        if (r.ok && resumen.observabilidad.muestras.materializados.length < 3) resumen.observabilidad.muestras.materializados.push(e.evento_id);
         (r.diagnosticos || []).forEach(d => resumen.problemas.push({ evento_id: e.evento_id, tipo: d.tipo }));
-      } else if (r.descartado) resumen.descartados++;
-      else resumen.errores++;
+      } else if (r.descartado) {
+        resumen.descartados++;
+        if (resumen.observabilidad.muestras.descartados.length < 3) resumen.observabilidad.muestras.descartados.push({ evento_id: e.evento_id, motivo: r.error || 'descartado' });
+      } else {
+        resumen.errores++;
+        if (resumen.observabilidad.muestras.errores.length < 3) resumen.observabilidad.muestras.errores.push({ evento_id: e.evento_id, motivo: r.error || 'error_materializacion' });
+      }
     } catch (error) {
       resumen.errores++;
-      Logger.log('Notificaciones V1.9: ciclo no pudo materializar un evento (' + notificacionV19SanitizarError_(error) + ').');
+      if (resumen.observabilidad.muestras.errores.length < 3) resumen.observabilidad.muestras.errores.push({ evento_id: e.evento_id, motivo: notificacionV19SanitizarError_(error) });
     }
   });
   resumen.entregas = procesarNotificacionesPendientesV19_({ ctx, limite: NOTIFICACION_V19_MAX_LOTE, permitir_pruebas: false });
