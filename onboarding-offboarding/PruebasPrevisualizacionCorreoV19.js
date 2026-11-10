@@ -45,9 +45,20 @@ function pruebaCorreoSalidaEfectivaV19Pura() {
     assert(content.subject.startsWith('[PRUEBA][IT] · Salida confirmada · OFF-2026-0002 · San Salvador'), 'asunto de prueba, código y operación: ' + content.subject);
     assert(content.subject.length < 100 && !/[\r\n]/.test(content.subject), 'asunto corto y sin inyección de encabezados');
     assert(content.textBody.includes('8 de noviembre de 2026') && content.htmlBody.includes('8 de noviembre de 2026'), 'fecha completa y equivalente');
-    assert(content.textBody.includes('Tareas bloqueadas: 1') && content.textBody.includes('Tareas pendientes o en proceso: 1'), 'estado de tareas pendiente y bloqueada');
+    assert(content.textBody.includes('Por resolver: 2') && content.textBody.includes('Pendientes: 1 · En proceso: 0 · Bloqueadas: 1') &&
+      content.textBody.includes('Completadas: 0'), 'total por resolver y desglose incluye bloqueadas cuando los otros estados son cero');
+    assert(content.textBody.indexOf('ACCIÓN REQUERIDA POR IT') < content.textBody.indexOf('INFORMACIÓN DEL MOVIMIENTO') &&
+      content.textBody.indexOf('TAREAS AL CONSULTAR') < content.textBody.indexOf('TAREAS IT POR RESOLVER'), 'acción aparece antes de la ficha y del listado');
+    assert(content.textBody.includes('TAREAS AL CONSULTAR (') && content.textBody.includes('(America/El_Salvador)'), 'hora de consulta es legible y muestra la zona operativa');
+    assert(notificacionV19CorreoFechaHoraZona_(new Date('2026-11-10T12:00:00.000Z'), tables.Operaciones[0]) ===
+      '10 de noviembre de 2026, 06:00 (America/El_Salvador)', 'fecha/hora fija usa correctamente la zona de El Salvador');
+    assert(content.htmlBody.includes('table-layout:fixed') && content.htmlBody.includes('overflow-wrap:anywhere') &&
+      content.htmlBody.includes('word-break:break-word'), 'ficha y textos dinámicos pueden envolver en móvil');
     assert(content.htmlBody.includes('&lt;script&gt;') && !content.htmlBody.includes('<script>'), 'escape de contenido HTML');
     assert(content.htmlBody.includes('PRUEBA') && content.textBody.includes('no se usa la audiencia real'), 'aviso de modo prueba');
+    assert(content.textBody.includes('Revise los accesos asociados') && content.htmlBody.includes('Revise los accesos asociados') &&
+      (content.textBody.match(/Revise los accesos asociados/g) || []).length === 1 && (content.htmlBody.match(/Revise los accesos asociados/g) || []).length === 1,
+      'texto y HTML mantienen una única instrucción de IT');
     assert(!content.textBody.includes('Fuentes:') && !content.htmlBody.includes('Fuentes:') && !content.textBody.includes('UUID'), 'sin metadatos internos');
     const originalCode = movement.codigo, originalName = tables.Personas[0].nombre_completo;
     movement.codigo = 'OFF-2026-0002\r\nBcc: attacker@example.test';
@@ -55,6 +66,8 @@ function pruebaCorreoSalidaEfectivaV19Pura() {
     const longContent = notificacionV19ConstruirCorreoSalidaEfectiva_({}, event, { modo: 'PRUEBA' });
     assert(!/[\r\n]/.test(longContent.subject) && longContent.subject.length <= 160,
       'nombre largo no alarga asunto y datos del código no inyectan encabezados');
+    assert(longContent.htmlBody.includes('NombreLargo') && longContent.htmlBody.includes('overflow-wrap:anywhere') &&
+      longContent.textBody.includes('NombreLargo'), 'nombre extenso se conserva y el HTML ofrece ajuste de línea');
     movement.codigo = originalCode; tables.Personas[0].nombre_completo = originalName;
     const prod = notificacionV19ConstruirCorreoSalidaEfectiva_({}, event, { modo: 'PRODUCCION' });
     assert(prod.subject.startsWith('[IT] ') && !prod.subject.includes('[PRUEBA]'), 'asunto de producción sin prefijo de prueba');
@@ -78,7 +91,8 @@ function pruebaCorreoSalidaEfectivaV19Pura() {
     notificacionV19SalidaCoincideEvento_ = () => true;
     const preview = previsualizarCorreoSalidaEfectivaV19();
     assert(preview.solo_lectura && preview.mailapp_invocado === false && preview.errores.length === 0, 'preview completes read-only');
-    assert(preview.texto_plano.includes('Tareas bloqueadas: 1') && preview.html_tamano_caracteres > 0 && preview.url_disponible === false, 'preview includes requested summary');
+    assert(preview.texto_plano.includes('Por resolver: 2') && preview.texto_plano.includes('Bloqueadas: 1') &&
+      preview.html_tamano_caracteres > 0 && preview.url_disponible === false, 'preview includes requested summary');
     assert(adminChecks === 1 && logs === 1 && writes === 0 && mailCalls === mailCountBeforePreview, 'admin check, one compact log, zero preview writes or mail');
     authExigirAdminGlobal_ = () => { throw new Error('ADMIN requerido'); };
     let denied = false; try { previsualizarCorreoSalidaEfectivaV19(); } catch (_) { denied = true; }
@@ -99,8 +113,8 @@ function pruebaCorreoSalidaEfectivaV19Pura() {
 
 function notificacionV19CorreoMuestraFixture_() {
   const sampleCtx = {};
-  const event = { evento_id: 'EV19:SALIDA_EFECTIVA:DEMO', evento_codigo: 'SALIDA_EFECTIVA_CONFIRMADA', movimiento_id: 'M-DEMO', operacion_id: 'MX-01',
-    datos_json: JSON.stringify({ fecha_salida_real: '2026-11-08' }) };
+  const event = { evento_id: 'EV19:SALIDA_EFECTIVA:DEMO', evento_codigo: 'SALIDA_EFECTIVA_CONFIRMADA', movimiento_id: 'M-DEMO', operacion_id: 'SV-SS',
+    datos_json: JSON.stringify({ fecha_salida_real: '2026-10-27' }) };
   const originalRows = ctxLeerTablaV18_, originalById = notificacionV19PorId_, originalDate = Date;
   try {
     const NativeDate = Date;
@@ -109,11 +123,11 @@ function notificacionV19CorreoMuestraFixture_() {
       static now() { return NativeDate.parse('2026-11-10T12:00:00.000Z'); }
     };
     const records = { Movimientos: [{ movimiento_id: 'M-DEMO', codigo: 'OFF-2026-0002', persona_id: 'P-DEMO', tipo: 'OFFBOARDING',
-      operacion_id: 'MX-01', puesto_id: 'P-DEMO', departamento_id: 'D-DEMO' }],
+      operacion_id: 'SV-SS', puesto_id: 'P-DEMO', departamento_id: 'D-DEMO' }],
       Personas: [{ persona_id: 'P-DEMO', nombre_completo: 'Persona Sintética de Muestra' }],
-      Operaciones: [{ operacion_id: 'MX-01', nombre: 'México Central', zona_horaria: 'America/Mexico_City' }],
+      Operaciones: [{ operacion_id: 'SV-SS', nombre: 'San Salvador', zona_horaria: 'America/El_Salvador' }],
       Catalogos: [{ tipo: 'PUESTO', codigo: 'P-DEMO', nombre: 'Analista de soporte' }, { tipo: 'DEPARTAMENTO', codigo: 'D-DEMO', nombre: 'Tecnología' }],
-      Tareas: [{ tarea_id: 'T-DEMO', movimiento_id: 'M-DEMO', codigo_catalogo: 'OFF-017', descripcion: 'Verificar accesos pendientes', responsable_rol: 'IT', estado: 'PENDIENTE' }] };
+      Tareas: [{ tarea_id: 'T-DEMO', movimiento_id: 'M-DEMO', codigo_catalogo: 'OFF-017', descripcion: 'Verificar accesos pendientes', responsable_rol: 'IT', estado: 'BLOQUEADA' }] };
     ctxLeerTablaV18_ = (_ctx, table) => records[table] || [];
     notificacionV19PorId_ = (_ctx, table, field, value) => (records[table] || []).find(row => row[field] === value) || null;
     return notificacionV19ConstruirCorreoSalidaEfectiva_(sampleCtx, event, { modo: 'PRUEBA' }).htmlBody;

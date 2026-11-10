@@ -114,7 +114,7 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
     let mockMailCalls = 0;
     procesarNotificacionesPendientesV19_ = options => saved.worker({ ...options,
       enviarEmail: (delivery, content) => { mockMailCalls++; assert(delivery.destinatario === 'it@example.test' &&
-        content.textBody.includes('no demuestra que los accesos estén desactivados'), 'mensaje simulado a IT mantiene el alcance'); } });
+        content.textBody.includes('no acredita que las cuentas estén desactivadas'), 'mensaje simulado a IT mantiene el alcance'); } });
     const partialCycle = procesarCicloNotificacionesV19({ ctx });
     notificacionV19InsertarFilasLogicas_ = saved.insert;
     assert(partialCycle.errores === 1 && ctxPorIndiceV18_(ctx, 'EventosNotificacion', 'evento_id', event.evento_id).estado === 'ERROR' &&
@@ -135,7 +135,8 @@ function pruebaIntegracionCircuitoSalidaEfectivaV19Pura() {
     notificacionV19ActualizarFila_(ctx, 'Configuracion', 'clave', 'NOTIFICACIONES_V19_ACTIVAS', { valor: 'SI' });
     const cycle = procesarCicloNotificacionesV19({ ctx });
     assert(cycle.materializados === 0 && cycle.entregas.enviados === 1 && mockMailCalls === 1 &&
-      ctxLeerTablaV18_(ctx, 'Notificaciones').length === 1, 'ciclo real recuperado despacha una entrega deduplicada tras recuperación ERROR');
+      ctxLeerTablaV18_(ctx, 'Notificaciones').length === 1, 'ciclo real recuperado despacha una entrega deduplicada tras recuperación ERROR: ' +
+      JSON.stringify({ cycle, mockMailCalls, deliveries: ctxLeerTablaV18_(ctx, 'Notificaciones') }));
     assert(ctxPorIndiceV18_(ctx, 'EventosNotificacion', 'evento_id', event.evento_id).estado === 'PROCESADO',
       'PROCESADO representa materialización');
     assert(ctxPorIndiceV18_(ctx, 'Notificaciones', 'notificacion_id', ctxLeerTablaV18_(ctx, 'Notificaciones')[0].notificacion_id).estado === 'ENVIADA',

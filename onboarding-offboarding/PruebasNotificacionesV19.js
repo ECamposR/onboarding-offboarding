@@ -2380,7 +2380,7 @@ function pruebaPipelineNotificacionesV19_(ctx, afirmar, invalid) {
   const exitNotice = notificacionV19ConstruirEmail_(ctx, { ...templateEvent, evento_codigo: NOTIFICACION_V19_SALIDA_EVENTO_,
     datos_json: JSON.stringify({ fecha_salida_real: '2026-10-30', confirmado_at: '2026-10-30T16:00:00Z' }) }, null);
   afirmar(exitNotice.subject.startsWith('[IT] · Salida confirmada') && exitNotice.textBody.includes('Fecha real de salida confirmada: 30 de octubre de 2026') &&
-    exitNotice.textBody.includes('no demuestra que los accesos estén desactivados') && !exitNotice.textBody.includes('Fecha efectiva: 14 oct'),
+    exitNotice.textBody.includes('no acredita que las cuentas estén desactivadas') && !exitNotice.textBody.includes('Fecha efectiva: 14 oct'),
     'aviso de salida usa fecha confirmada y distingue el aviso del trabajo técnico');
   ['INGRESO_NO_REALIZADO', 'CANCELACION_INICIADA', 'INGRESO_CONFIRMADO', 'ALTA_CREADA', 'BAJA_CREADA', 'MOVIMIENTO_CANCELADO', 'MOVIMIENTO_BLOQUEADO_CRITICO', 'ALTA_PROXIMA_ACCESOS_PENDIENTES', 'BAJA_PROXIMA_ACCESOS_ACTIVOS', 'TAREA_OBLIGATORIA_VENCIDA'].forEach(code => {
     const built = notificacionV19ConstruirEmail_(ctx, { ...templateEvent, evento_codigo: code }, null);

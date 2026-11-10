@@ -204,6 +204,12 @@ for (const suite of suitesToRun) {
 
 const sampleHtml = context.notificacionV19CorreoMuestraFixture_();
 const samplePath = path.join(root, 'docs/muestras/correo-salida-efectiva-v19.html');
+if (!sampleHtml.includes('OFF-2026-0002') || !sampleHtml.includes('San Salvador') ||
+    !sampleHtml.includes('27 de octubre de 2026') ||
+    !sampleHtml.includes('Por resolver: <strong>1</strong> · Pendientes: 0 · En proceso: 0 · Bloqueadas: 1 · Completadas: 0') ||
+    !sampleHtml.includes('OFF-017') || !sampleHtml.includes('(bloqueada)')) {
+  throw new Error('Static sample fixture does not represent the approved OFF-2026-0002 case.');
+}
 if (process.env.ONB_WRITE_EMAIL_SAMPLE === '1') {
   fs.mkdirSync(path.dirname(samplePath), { recursive: true });
   fs.writeFileSync(samplePath, sampleHtml + '\n');
