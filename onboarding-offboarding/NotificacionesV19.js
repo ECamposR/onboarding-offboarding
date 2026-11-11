@@ -3689,24 +3689,26 @@ function procesarNotificacionesPendientesV19_(opciones) {
   const ctx = opts.ctx || ctxCrearV18_();
   const config = notificacionV19Config_(ctx);
   if (!config.activas) return { disabled: true, enviados: 0, error: '', reservadas: 0, reservas_prioritarias: 0,
-    reservas_ordinarias: 0, intentos_transporte: 0, transportes_retorno_correcto: 0, inciertas: 0 };
+    reservas_ordinarias: 0, intentos_transporte: 0, transportes_retorno_correcto: 0, inciertas: 0, bloqueos_lock: 0 };
   if (config.problemas.length) {
     if (config.modo !== 'PRODUCCION') {
       notificacionV19AuditarRechazosAllowlistPrueba_(ctx, config);
     }
     return { disabled: false, configuracion_invalida: true, enviados: 0, problemas: config.problemas, reservadas: 0,
-      reservas_prioritarias: 0, reservas_ordinarias: 0, intentos_transporte: 0, transportes_retorno_correcto: 0, inciertas: 0 };
+      reservas_prioritarias: 0, reservas_ordinarias: 0, intentos_transporte: 0, transportes_retorno_correcto: 0, inciertas: 0, bloqueos_lock: 0 };
   }
   const limiteSolicitado = Number(opts.limite || NOTIFICACION_V19_MAX_LOTE);
   const limite = Math.max(1, Math.min(NOTIFICACION_V19_MAX_LOTE, isFinite(limiteSolicitado) ? Math.floor(limiteSolicitado) : NOTIFICACION_V19_MAX_LOTE));
   const permitirPruebas = opts.permitir_pruebas !== false && config.modo === 'PRUEBA';
   const recuperar = notificacionV19ResolverEnviosAntiguos_(ctx, new Date());
   let enviados = 0, errores = 0, descartadas = 0, inciertas = 0, reservadas = 0, reservasOrdinarias = 0;
+  let bloqueosLock = recuperar.lock_no_disponible ? 1 : 0;
   let intentosTransporte = 0, transportesRetornoCorrecto = 0, finalizacionesNoConfirmadas = 0, salidasPrioritarias = 0;
   let rachaPrioritaria = 0;
   const enviar = typeof opts.enviarEmail === 'function' ? opts.enviarEmail : notificacionV19EnviarEmail_;
   for (let i = 0; i < limite; i++) {
     const reserva = notificacionV19ReservarEntrega_(ctx, new Date(), config.modo, permitirPruebas, rachaPrioritaria);
+    if (reserva && reserva.lock_no_disponible) { bloqueosLock++; break; }
     if (!reserva) break;
     reservadas++;
     if (reserva.prioridad_salida_efectiva) { rachaPrioritaria++; salidasPrioritarias++; }
@@ -3778,12 +3780,13 @@ function procesarNotificacionesPendientesV19_(opciones) {
     reservas_prioritarias: salidasPrioritarias, reservas_ordinarias: reservasOrdinarias,
     intentos_transporte: intentosTransporte, transportes_retorno_correcto: transportesRetornoCorrecto,
     finalizaciones_no_confirmadas: finalizacionesNoConfirmadas,
-    salidas_prioritarias: salidasPrioritarias, enviando_antiguas_resueltas: recuperar.resueltos || 0 };
+    salidas_prioritarias: salidasPrioritarias, enviando_antiguas_resueltas: recuperar.resueltos || 0,
+    bloqueos_lock: bloqueosLock };
 }
 
 function notificacionV19ReservarEntrega_(ctx, ahora, modo, permitirPruebas, rachaPrioritaria) {
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(30000)) return null;
+  if (!lock.tryLock(30000)) return { lock_no_disponible: true };
   try {
     ctxInvalidarTablaV18_(ctx, 'Notificaciones');
     const filas = ctxLeerTablaV18_(ctx, 'Notificaciones');
@@ -3925,7 +3928,7 @@ function notificacionV19ResumenCiclo_(resultado, opciones, correlacion, inicio, 
   const worker = result.entregas || {};
   const final = result.error ? 'ERROR_CRITICO' : result.configuracion_invalida ? 'CONFIGURACION_INVALIDA' :
     result.disabled || result.motor_desactivado ? 'DESACTIVADO' :
-      (Number(result.errores || 0) + Number(worker.errores || 0) + Number(worker.inciertas || 0) > 0 ? 'COMPLETADO_CON_ERRORES' :
+      (Number(result.errores || 0) + Number(worker.errores || 0) + Number(worker.inciertas || 0) + Number(worker.bloqueos_lock || 0) > 0 ? 'COMPLETADO_CON_ERRORES' :
         (Number(result.eventos_seleccionados || 0) === 0 && Number(worker.reservadas || 0) === 0 ? 'SIN_TRABAJO' : estado));
   return {
     tipo: 'RESUMEN_CICLO_NOTIFICACIONES_V19', correlacion_id: correlacion,
@@ -3949,7 +3952,8 @@ function notificacionV19ResumenCiclo_(resultado, opciones, correlacion, inicio, 
       transporte_retorno_correcto: Number(worker.transportes_retorno_correcto || 0), enviadas: Number(worker.enviados || 0),
       errores: Number(worker.errores || 0), inciertas: Number(worker.inciertas || 0), descartadas: Number(worker.descartadas || 0),
       finalizaciones_no_confirmadas: Number(worker.finalizaciones_no_confirmadas || 0),
-      enviando_antiguas_resueltas: Number(worker.enviando_antiguas_resueltas || 0), recepcion_confirmada: false
+      enviando_antiguas_resueltas: Number(worker.enviando_antiguas_resueltas || 0), bloqueos_lock: Number(worker.bloqueos_lock || 0),
+      recepcion_confirmada: false
     },
     errores_relevantes: (result.problemas || []).slice(0, 3), error_critico: result.error || ''
   };

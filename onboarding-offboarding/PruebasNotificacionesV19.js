@@ -2099,6 +2099,105 @@ function pruebaNotificacionesV19BPura() {
   return { ok: true };
 }
 
+/** Pruebas focalizadas de contención del lock y aceptación del transporte sin persistencia. */
+function pruebaRobustezDespachadorV19Pura() {
+  const assert = (condition, message) => { if (!condition) throw new Error('Robustez despachador V1.9: ' + message); };
+  const schemas = { Configuracion: DB.Configuracion, EventosNotificacion: DB.EventosNotificacion,
+    Notificaciones: DB.Notificaciones, Auditoria: DB.Auditoria };
+  const configRows = [
+    { clave: 'NOTIFICACIONES_V19_ACTIVAS', valor: 'SI' },
+    { clave: 'NOTIFICACIONES_V19_MODO', valor: 'PRODUCCION' },
+    { clave: 'NOTIFICACIONES_V19_DESDE', valor: '2000-01-01T00:00:00Z' }
+  ];
+  const event = { evento_id: 'EV-ROBUST-LOCK', evento_codigo: 'ALTA_CREADA', movimiento_id: 'M-ROBUST',
+    operacion_id: 'SV-SS', origen: 'NEGOCIO', estado: 'PROCESADO', creado_en: new Date('2026-11-01T00:00:00Z'),
+    datos_json: '{}', dedupe_key: 'NEGOCIO:ALTA:M-ROBUST' };
+  const delivery = { ...notificacionV19CrearEntregaObjeto_(event, 'test@example.test', 'PRODUCCION'),
+    notificacion_id: 'DEL-ROBUST-LOCK', estado: 'PENDIENTE', intentos: 0, creado_at: new Date('2026-11-01T00:00:00Z') };
+  const makeContext = () => {
+    const records = { Configuracion: configRows, EventosNotificacion: [event], Notificaciones: [delivery], Auditoria: [] };
+    const sheets = Object.fromEntries(Object.keys(schemas).map(name => [name, ctxPruebaHojaDBV18_(
+      [schemas[name], ...records[name].map(row => schemas[name].map(key => row[key] == null ? '' : row[key]))])]));
+    return ctxCrearV18_({ esquemas: schemas, spreadsheetFactory: () => ({ getSheetByName: name => sheets[name] || null }) });
+  };
+  const originalLock = LockService.getScriptLock;
+  const originalUpdate = notificacionV19ActualizarFila_;
+  const originalBuilder = notificacionV19ConstruirEmail_;
+  const originalLogger = Logger.log;
+  const originalMail = MailApp.sendEmail;
+  try {
+    // Una contención no debe confundirse con una cola vacía ni con ciclo exitoso.
+    const lockCtx = makeContext();
+    let mailCalls = 0;
+    LockService.getScriptLock = () => ({ tryLock: () => false, releaseLock: () => {} });
+    MailApp.sendEmail = () => { mailCalls++; throw new Error('MailApp no debe ser alcanzado'); };
+    const lockCycle = procesarCicloNotificacionesV19({ ctx: lockCtx });
+    const lockedDelivery = ctxPorIndiceV18_(lockCtx, 'Notificaciones', 'notificacion_id', delivery.notificacion_id);
+    assert(lockCycle.resumen_ciclo.resultado_final === 'COMPLETADO_CON_ERRORES' &&
+      lockCycle.resumen_ciclo.entregas.bloqueos_lock >= 1 && lockedDelivery.estado === 'PENDIENTE' &&
+      lockedDelivery.intentos === 0 && mailCalls === 0,
+      'ScriptLock no disponible queda reportado, conserva entrega sin reservar y no llama transporte');
+
+    // MailApp retorna (aceptación simulada) pero falla la escritura de ENVIADA.
+    // El envío queda ENVIANDO y el mantenimiento lo convierte en INCIERTA, nunca se repite.
+    const transportCtx = makeContext();
+    let acceptedCalls = 0;
+    LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => {} });
+    Logger.log = () => {};
+    notificacionV19ConstruirEmail_ = () => ({ subject: 'Fixture', textBody: 'Fixture' });
+    notificacionV19ActualizarFila_ = function(ctx, table, key, value, changes) {
+      if (table === 'Notificaciones' && changes && changes.estado === 'ENVIADA') {
+        throw new Error('fixture: interrupción antes de persistir ENVIADA');
+      }
+      return originalUpdate(ctx, table, key, value, changes);
+    };
+    const first = procesarNotificacionesPendientesV19_({ ctx: transportCtx, limite: 1,
+      enviarEmail: () => { acceptedCalls++; } });
+    let sending = ctxPorIndiceV18_(transportCtx, 'Notificaciones', 'notificacion_id', delivery.notificacion_id);
+    assert(acceptedCalls === 1 && first.transportes_retorno_correcto === 1 && first.enviados === 0 &&
+      first.finalizaciones_no_confirmadas === 1 && sending.estado === 'ENVIANDO',
+      'retorno normal del transporte no se confunde con persistencia de ENVIADA');
+    notificacionV19ActualizarFila_ = originalUpdate;
+    notificacionV19ConstruirEmail_ = originalBuilder;
+    notificacionV19ActualizarFila_(transportCtx, 'Notificaciones', 'notificacion_id', delivery.notificacion_id,
+      { procesando_at: new Date(Date.now() - NOTIFICACION_V19_UMBRAL_INCIERTA_MS - 1000) });
+    const next = procesarNotificacionesPendientesV19_({ ctx: transportCtx, limite: 1,
+      enviarEmail: () => { acceptedCalls++; } });
+    sending = ctxPorIndiceV18_(transportCtx, 'Notificaciones', 'notificacion_id', delivery.notificacion_id);
+    assert(next.inciertas === 0 && sending.estado === 'INCIERTA' && acceptedCalls === 1,
+      'reserva envejecida pasa a INCIERTA sin reenvío automático');
+
+    // El estado físico puede quedar ENVIADA aunque el cliente observe una excepción posterior.
+    const committedCtx = makeContext();
+    let committedCalls = 0;
+    notificacionV19ConstruirEmail_ = () => ({ subject: 'Fixture', textBody: 'Fixture' });
+    notificacionV19ActualizarFila_ = function(ctx, table, key, value, changes) {
+      const result = originalUpdate(ctx, table, key, value, changes);
+      if (table === 'Notificaciones' && changes && changes.estado === 'ENVIADA') {
+        throw new Error('fixture: error después de persistir ENVIADA');
+      }
+      return result;
+    };
+    const committedFirst = procesarNotificacionesPendientesV19_({ ctx: committedCtx, limite: 1,
+      enviarEmail: () => { committedCalls++; } });
+    notificacionV19ActualizarFila_ = originalUpdate;
+    const committedSecond = procesarNotificacionesPendientesV19_({ ctx: committedCtx, limite: 1,
+      enviarEmail: () => { committedCalls++; } });
+    assert(committedFirst.finalizaciones_no_confirmadas === 1 &&
+      ctxPorIndiceV18_(committedCtx, 'Notificaciones', 'notificacion_id', delivery.notificacion_id).estado === 'ENVIADA' &&
+      committedSecond.enviados === 0 && committedCalls === 1,
+      'error observado después de persistir ENVIADA no causa un segundo transporte ' + JSON.stringify({ committedFirst, committedSecond, committedCalls,
+        estado: ctxPorIndiceV18_(committedCtx, 'Notificaciones', 'notificacion_id', delivery.notificacion_id).estado }));
+  } finally {
+    LockService.getScriptLock = originalLock;
+    notificacionV19ActualizarFila_ = originalUpdate;
+    notificacionV19ConstruirEmail_ = originalBuilder;
+    Logger.log = originalLogger;
+    MailApp.sendEmail = originalMail;
+  }
+  return { ok: true, casos: 3, llamadas_mailapp_reales: 0 };
+}
+
 function pruebaAllowlistCorreoPruebaV19Pura() {
   const assert = (condition, message) => { if (!condition) throw new Error('Allowlist PRUEBA V1.9: ' + message); };
   const approved = 'jaime.campos@prohygiene.com';

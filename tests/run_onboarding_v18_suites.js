@@ -169,6 +169,7 @@ const suites = [
   'pruebaNotificacionesV19Pura',
   'pruebaCorreoSalidaEfectivaV19Pura',
   'pruebaNotificacionesV19BPura',
+  'pruebaRobustezDespachadorV19Pura',
   'pruebaCalendarioAlertasV19Pura',
   'pruebaSincronizacionEstadosV19Pura',
   'pruebaLimpiezaDatosV19Pura',
