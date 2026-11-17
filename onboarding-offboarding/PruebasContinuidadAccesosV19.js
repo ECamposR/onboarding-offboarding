@@ -1,6 +1,6 @@
 function pruebaContinuidadAccesosV19Pura() {
   const assert = (condition, message) => { if (!condition) throw new Error('Continuidad V1.9: ' + message); };
-  const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxFilasPorIndiceV18_', 'ctxCabecerasV18_', 'ctxEscribirRangoV18_', 'ctxInsertarFilasV18_', 'authPerfilContextoV18_', 'authTienePermisoContextoV18_', 'authConstruirPerfilContextoV18_', 'authExigirAdminGlobal_', 'procedimientosV19ResolverResponsableContexto_', 'procedimientosV19FlagActivo_', 'procedimientosV19ValidarInstaladorPreflight_', 'dbNuevoId_'];
+  const names = ['ctxCrearV18_', 'ctxLeerTablaV18_', 'ctxPorIndiceV18_', 'ctxFilasPorIndiceV18_', 'ctxCabecerasV18_', 'ctxEscribirRangoV18_', 'ctxInsertarFilasV18_', 'authPerfilContextoV18_', 'authTienePermisoContextoV18_', 'authConstruirPerfilContextoV18_', 'authExigirAdminGlobal_', 'procedimientosV19ResolverResponsableContexto_', 'procedimientosV19FlagActivo_', 'procedimientosV19ValidarInstaladorPreflight_', 'dbNuevoId_', 'calendarioV19HoyOperacion_'];
   const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
   const oldLock = LockService.getScriptLock;
   const oldMail = MailApp.sendEmail;
@@ -82,6 +82,8 @@ function pruebaContinuidadAccesosV19Pura() {
     }, operation, action);
     procedimientosV19FlagActivo_ = () => state.flag;
     authExigirAdminGlobal_ = () => ({ email: 'admin@example.test', roles: ['ADMIN'], permisos: [{ rol: 'ADMIN', operacion_id: '*' }] });
+    // Keep date validation deterministic as wall-clock time advances.
+    calendarioV19HoyOperacion_ = () => '2026-10-02';
     Logger.log = () => {};
     dbNuevoId_ = () => 'CONT-' + (++state.id);
     LockService.getScriptLock = () => ({ tryLock: () => state.lock, releaseLock: () => {} });
@@ -226,12 +228,20 @@ function pruebaContinuidadAccesosV19Pura() {
       'no se registra el aseguramiento técnico sin evidencia');
 
     state.actor = 'rrhh@example.test'; state.roles = ['RRHH'];
-    let invalidBatch = '';
-    try { continuidadV19SolicitarLote_('OFF-1', [
-      { acceso_id: 'A-1', custodio_email: 'it@example.test', justificacion: 'Continuidad', proxima_revision: '2026-11-15' },
-      { acceso_id: 'NO-EXISTE', custodio_email: 'it@example.test', justificacion: 'Continuidad', proxima_revision: '2026-11-15' }
-    ]); } catch (error) { invalidBatch = error.message; }
-    assert(invalidBatch.includes('no existe') && state.tables.ContinuidadAccesos.length === 1, 'un elemento inválido bloquea el lote antes de escribir');
+    const validRequest = accessId => ({ acceso_id: accessId, custodio_email: 'it@example.test', justificacion: 'Continuidad', proxima_revision: '2026-11-15' });
+    const invalidBatchCases = [
+      [validRequest('NO-EXISTE'), validRequest('A-2')],
+      [validRequest('A-1'), validRequest('NO-EXISTE'), validRequest('A-2')],
+      [validRequest('A-1'), validRequest('NO-EXISTE')]
+    ];
+    invalidBatchCases.forEach((requests, index) => {
+      const ledgerBefore = JSON.stringify(state.tables.ContinuidadAccesos);
+      const auditBefore = JSON.stringify(state.tables.Auditoria);
+      let invalidBatch = '';
+      try { continuidadV19SolicitarLote_('OFF-1', requests); } catch (error) { invalidBatch = error.message; }
+      assert(invalidBatch.includes('no existe') && JSON.stringify(state.tables.ContinuidadAccesos) === ledgerBefore && JSON.stringify(state.tables.Auditoria) === auditBefore,
+        'elemento inválido en posición ' + (index === 0 ? 'inicial' : index === 1 ? 'intermedia' : 'final') + ' bloquea el lote antes de escribir');
+    });
 
     const batchRequest = ['A-1', 'A-2'].map(id => ({ acceso_id: id, custodio_email: 'it@example.test', justificacion: 'Continuidad operativa de la cuenta', proxima_revision: '2026-11-15' }));
     state.ledgerFailOnce = true;
