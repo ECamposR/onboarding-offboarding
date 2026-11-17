@@ -17,7 +17,8 @@ Los triggers previstos por código son `procesarCicloNotificacionesV19` cada 5 m
 - [ ] Aprobar explícitamente que se habilitará automatización en el proyecto de desarrollo; todavía no se autoriza en este documento.
 - [ ] Confirmar HEAD/rama/proyecto Apps Script y que no se trabaja contra otro proyecto.
 - [ ] Designar una sola cuenta propietaria de ambos triggers; confirmar que esa cuenta puede autorizar los scopes necesarios y permanecer activa.
-- [ ] Confirmar acceso de editores. El instalador/desinstalador no verifica `authExigirAdminGlobal_`; restringir ejecución a la cuenta editora designada o implementar y probar un control adicional antes de habilitar.
+- [ ] Confirmar que la cuenta designada puede autenticarse como usuario activo y tiene permiso `ADMIN` global (`operacion_id='*'`). El instalador/desinstalador rechaza identidad ausente/no verificable, errores de resolución y cualquier permiso insuficiente antes de llamar a `ScriptApp`.
+- [ ] Confirmar que `Session.getActiveUser().getEmail()` está disponible para la cuenta desde el editor. Si devuelve vacío, la operación debe fallar cerrada; no sustituir por `getEffectiveUser()` para autorizar al instalador.
 - [ ] Revisar con `resumirPreflightDespachoAutomaticoV19()` y `previsualizarOutboxGeneralV19()` inmediatamente antes de la fase autorizada.
 - [ ] Resolver toda inconsistencia, duplicado, evento `ERROR` inesperado, estado `PROCESANDO`, entrega `INCIERTA` o `ENVIANDO` antigua. No resetear esos estados para pasar el checklist.
 - [ ] Entender el alcance completo del corte. Mantener excluidos los 15 históricos fuera de corte salvo decisión expresa; cambiar `NOTIFICACIONES_V19_DESDE` puede hacerlos elegibles.
@@ -72,7 +73,7 @@ Los triggers previstos por código son `procesarCicloNotificacionesV19` cada 5 m
 
 1. Ejecutar diagnóstico actual de Sheets: la evidencia de 18 eventos es previa y no debe tratarse como estado actual.
 2. Resolver o aceptar formalmente el alcance de los 15 eventos históricos fuera del corte, sin modificarlos de manera implícita.
-3. Decidir control de acceso para `instalarTriggersNotificacionesV19()` y `desinstalarTriggersNotificacionesV19()`, que hoy no exigen rol ADMIN de la aplicación.
+3. Verificar con la cuenta dueña que el guard ADMIN global de `instalarTriggersNotificacionesV19()` y `desinstalarTriggersNotificacionesV19()` resuelve su identidad activa y permiso correctamente.
 4. Designar un único dueño y comprobar triggers de cuentas con permiso de instalación; `getProjectTriggers()` solo representa triggers de la cuenta actual.
 5. Mantener como riesgo pendiente la ausencia de una prueba con dos despachadores completos concurrentes; la prueba real previa solo confirmó contención/liberación de `ScriptLock`.
 6. Confirmar flags auxiliares del mantenimiento diario. `NOTIFICACIONES_V19_ACTIVAS=NO` no apaga por sí solo automatización de estados laborales ni evaluación de alertas.
@@ -83,4 +84,3 @@ Los triggers previstos por código son `procesarCicloNotificacionesV19` cada 5 m
 - [Installable triggers de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable)
 - [Autorización de servicios](https://developers.google.com/apps-script/guides/services/authorization)
 - [OAuth scopes](https://developers.google.com/apps-script/concepts/scopes)
-

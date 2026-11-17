@@ -4051,6 +4051,7 @@ function verificarTriggersNotificacionesV19() {
 }
 
 function instalarTriggersNotificacionesV19() {
+  authExigirAdminGlobal_();
   if (typeof ScriptApp === 'undefined') throw new Error('ScriptApp no está disponible.');
   const antes = verificarTriggersNotificacionesV19();
   const handlers = [NOTIFICACION_V19_TRIGGER_CICLO, NOTIFICACION_V19_TRIGGER_DIARIO];
@@ -4068,6 +4069,7 @@ function instalarTriggersNotificacionesV19() {
 }
 
 function desinstalarTriggersNotificacionesV19() {
+  authExigirAdminGlobal_();
   if (typeof ScriptApp === 'undefined') throw new Error('ScriptApp no está disponible.');
   let eliminados = 0;
   ScriptApp.getProjectTriggers().forEach(t => {

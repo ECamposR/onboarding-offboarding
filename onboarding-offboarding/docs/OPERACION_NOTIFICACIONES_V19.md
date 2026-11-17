@@ -25,8 +25,8 @@ La prioridad de diagnóstico es conservar evidencia y no tocar estados. `PROCESA
 | `procesarNotificacionesManualV19()` | No exige ADMIN global | Ejecuta worker global, hasta el límite del motor | **Sí** | **Sí** | No ejecutar como diagnóstico |
 | `materializarEventosPendientesManualV19(opciones)` | No exige ADMIN global; exige flag y configuración PRUEBA | Materializa lote elegible, sin worker | No | **Sí** | No |
 | `mantenimientoDiarioV19(opciones)` | Trigger/editor; no exige ADMIN global | Sincroniza estados laborales si su flag está SI; evalúa alertas | No | **Puede escribir** estados, auditorías, alertas y eventos según flags | No asumir que es inocuo por `NOTIFICACIONES=NO` |
-| `instalarTriggersNotificacionesV19()` | Editor del proyecto; no guard ADMIN de aplicación | Crea o normaliza los triggers exactos de V1.9 | No directamente | **Sí: modifica triggers** | No |
-| `desinstalarTriggersNotificacionesV19()` | Editor del proyecto; no guard ADMIN de aplicación | Elimina los triggers V1.9 visibles para la cuenta actual | No | **Sí: modifica triggers** | No |
+| `instalarTriggersNotificacionesV19()` | ADMIN global autenticado por `Session.getActiveUser()` | Crea o normaliza los triggers exactos de V1.9 | No directamente | **Sí: modifica triggers** | No |
+| `desinstalarTriggersNotificacionesV19()` | ADMIN global autenticado por `Session.getActiveUser()` | Elimina los triggers V1.9 visibles para la cuenta actual | No | **Sí: modifica triggers** | No |
 | `notificacionV19RecuperarEventoErrorSalidaInterno_()` | Privada; exige ADMIN y lock | Recuperación individual de evento ERROR `SALIDA_EFECTIVA_CONFIRMADA` | No; no ejecuta worker | **Sí** | No; no hay wrapper público de escritura autorizado |
 
 No se debe ejecutar `procesarCicloNotificacionesV19`, `procesarNotificacionesManualV19`, materializadores, mantenimiento, instaladores ni desinstaladores para “ver qué pasaría”. El preflight y el diagnóstico del outbox son las lecturas adecuadas.
@@ -130,7 +130,11 @@ Seguir `CHECKLIST_AUTOMATIZACION_V19.md`. Empezar por lecturas; resolver errores
 
 Apps Script no permite que una cuenta vea los triggers instalables creados por otra. Elegir un único dueño, revisar UI → Triggers con las cuentas que tengan capacidad de instalación y no ejecutar desde otra cuenta para “completar” el conteo. Si el horario no coincide, inspección administrativa antes de instalar/desinstalar.
 
-**Control pendiente:** `instalarTriggersNotificacionesV19()` y `desinstalarTriggersNotificacionesV19()` no tienen una comprobación explícita de ADMIN de la aplicación. Requieren acceso editor al proyecto, pero antes de automatizar debe restringirse el editor a operadores autorizados y ejecutar estas funciones únicamente por la cuenta designada. Si ese control de acceso no basta para el gobierno del proyecto, implementar guardia administrativa y probarla en una fase previa; no se corrigió aquí.
+Ambas funciones llaman a `authExigirAdminGlobal_()` antes de consultar o modificar `ScriptApp`. El helper identifica al operador con `Session.getActiveUser().getEmail()` vía `authEmailActual_()`; si el correo está vacío/no verificable, el usuario no existe o está inactivo, falla la resolución de permisos, o no hay permiso `ADMIN` con alcance `*`, la operación se rechaza antes de cualquier llamada a `ScriptApp`. No se usa `Session.getEffectiveUser()` para autorizar al operador porque esa identidad puede ser la cuenta que ejecuta bajo el trigger, no quien inició una operación manual.
+
+En Apps Script, la disponibilidad de `getActiveUser().getEmail()` depende del contexto y de las políticas del dominio. La documentación indica que generalmente está disponible cuando el desarrollador ejecuta el script o los usuarios pertenecen al mismo dominio; no es una garantía universal. Si el editor devuelve identidad vacía, el comportamiento deliberado es denegar. El administrador debe ejecutar estas operaciones desde una cuenta Workspace reconocida por la aplicación y con permiso ADMIN global.
+
+Los handlers `procesarCicloNotificacionesV19` y `mantenimientoDiarioV19` no llaman a `authExigirAdminGlobal_()`: son entradas automáticas y no deben depender de una sesión interactiva. Apps Script ejecuta un trigger instalable bajo la autorización de quien lo creó. La cuenta dueña debe autorizar scopes y conservar acceso. Esto es distinto del permiso ADMIN que se exige al instalar o retirar triggers.
 
 ### I. Evidencias a conservar
 
@@ -155,5 +159,5 @@ En el worker, `notificacionV19ResolverEnviosAntiguos_()` aplica el umbral de 20 
 ## Fuentes oficiales sobre triggers y permisos
 
 - [Installable triggers](https://developers.google.com/apps-script/guides/triggers/installable): los triggers ejecutan como la cuenta creadora; cada cuenta mantiene sus propios triggers; frecuencia horaria puede ajustarse; errores y logs se revisan en Ejecuciones.
+- [Session](https://developers.google.com/apps-script/reference/base/session): `getActiveUser()` identifica al usuario actual cuando la política lo permite; `getEffectiveUser()` devuelve la identidad bajo cuya autorización se ejecuta el script (en un trigger, su creador).
 - [Autorización de Apps Script](https://developers.google.com/apps-script/guides/services/authorization) y [scopes](https://developers.google.com/apps-script/concepts/scopes): revisar autorización/scopes de la cuenta que instalaría los triggers.
-

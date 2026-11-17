@@ -1682,6 +1682,7 @@ function pruebaValidacionEventoSalidaV19_(afirmar, invalid) {
 }
 
 function pruebaOrquestacionNotificacionesV19_(afirmar) {
+  const invalid = fn => { let failed = false; try { fn(); } catch (_) { failed = true; } afirmar(failed, 'operación debía rechazarse'); };
   const tablas = ['Operaciones', 'Personas', 'Movimientos', 'Tareas', 'Accesos', 'Auditoria', 'Alertas', 'DiasNoLaborales', 'Configuracion', 'Audiencias', 'MiembrosAudiencia', 'ReglasNotificacion', 'EventosNotificacion', 'Notificaciones'];
   const esquemas = Object.fromEntries(tablas.map(t => [t, DB[t]]));
   const matrix = (tabla, rows) => [DB[tabla], ...rows.map(o => DB[tabla].map(k => o[k] == null ? '' : o[k]))];
@@ -1793,22 +1794,54 @@ function pruebaOrquestacionNotificacionesV19_(afirmar) {
   } finally { procesarNotificacionesPendientesV19_ = oldWorker; }
 
   const originalScriptApp = typeof ScriptApp === 'undefined' ? null : ScriptApp;
+  const originalTriggerAuth = authExigirAdminGlobal_;
   const triggers = [{ getHandlerFunction: () => 'handlerAjeno' }];
+  let authMode = 'ADMIN', authCalls = 0, triggerReads = 0, triggerMutations = 0;
   const mockScriptApp = {
-    getProjectTriggers: () => triggers.slice(),
-    deleteTrigger: t => { const i = triggers.indexOf(t); if (i >= 0) triggers.splice(i, 1); },
+    getProjectTriggers: () => { triggerReads++; return triggers.slice(); },
+    deleteTrigger: t => { triggerMutations++; const i = triggers.indexOf(t); if (i >= 0) triggers.splice(i, 1); },
     newTrigger: handler => {
       const spec = { handler, every: null, hour: null, timezone: null };
-      const builder = { timeBased() { return this; }, everyMinutes(n) { spec.every = n; return this; }, atHour(h) { spec.hour = h; return this; }, everyDays(n) { spec.days = n; return this; }, inTimezone(z) { spec.timezone = z; return this; }, create() { const t = { spec, getHandlerFunction: () => spec.handler }; triggers.push(t); return t; } };
+      const builder = { timeBased() { return this; }, everyMinutes(n) { spec.every = n; return this; }, atHour(h) { spec.hour = h; return this; }, everyDays(n) { spec.days = n; return this; }, inTimezone(z) { spec.timezone = z; return this; }, create() { triggerMutations++; const t = { spec, getHandlerFunction: () => spec.handler }; triggers.push(t); return t; } };
       return builder;
     }
   };
+  authExigirAdminGlobal_ = () => {
+    authCalls++;
+    if (authMode !== 'ADMIN') throw new Error(authMode === 'NO_ADMIN' ? 'Esta operación requiere ADMIN global.' :
+      authMode === 'IDENTIDAD_AUSENTE' ? 'No fue posible identificar la cuenta activa.' : 'Falló la resolución de permisos.');
+    return { email: 'admin@example.test', usuario_id: 'U-ADMIN', permisos: [{ rol: 'ADMIN', operacion_id: '*' }] };
+  };
   globalThis.ScriptApp = mockScriptApp;
   try {
-    afirmar(instalarTriggersNotificacionesV19().completo && instalarTriggersNotificacionesV19().completo && triggers.length === 3, 'instalación de triggers idempotente y preserva ajenos');
+    afirmar(instalarTriggersNotificacionesV19().completo && instalarTriggersNotificacionesV19().completo && triggers.length === 3, 'ADMIN instala idempotentemente y preserva triggers ajenos');
     afirmar(verificarTriggersNotificacionesV19().por_handler[NOTIFICACION_V19_TRIGGER_CICLO] === 1 && triggers.find(t => t.spec && t.spec.handler === NOTIFICACION_V19_TRIGGER_CICLO).spec.every === 5 && triggers.find(t => t.spec && t.spec.handler === NOTIFICACION_V19_TRIGGER_DIARIO).spec.timezone === 'America/El_Salvador', 'verificación reconoce ciclo y rutina diaria a las 7 a. m.');
-    afirmar(desinstalarTriggersNotificacionesV19().eliminados === 2 && triggers.length === 1 && triggers[0].getHandlerFunction() === 'handlerAjeno', 'desinstalación elimina solo triggers V1.9');
-  } finally { if (originalScriptApp == null) delete globalThis.ScriptApp; else globalThis.ScriptApp = originalScriptApp; }
+    triggers.push({ getHandlerFunction: () => NOTIFICACION_V19_TRIGGER_CICLO });
+    afirmar(instalarTriggersNotificacionesV19().completo && triggers.length === 3 && triggers.filter(t => t.getHandlerFunction() === NOTIFICACION_V19_TRIGGER_CICLO).length === 1,
+      'reinstalación ADMIN normaliza duplicados visibles y conserva trigger ajeno');
+    const readsBeforeDenial = triggerReads, mutationsBeforeDenial = triggerMutations;
+    ['NO_ADMIN', 'IDENTIDAD_AUSENTE', 'ERROR_RESOLUCION'].forEach(mode => {
+      authMode = mode;
+      invalid(() => instalarTriggersNotificacionesV19());
+      invalid(() => desinstalarTriggersNotificacionesV19());
+      afirmar(triggerReads === readsBeforeDenial && triggerMutations === mutationsBeforeDenial, mode + ' se rechaza antes de consultar o modificar ScriptApp');
+    });
+    authMode = 'IDENTIDAD_AUSENTE';
+    const beforeHandlerAuth = authCalls;
+    const disabledConfig = ctxPruebaHojaDBV18_([DB.Configuracion,
+      ['NOTIFICACIONES_V19_ACTIVAS', 'NO', ''], ['ESTADOS_LABORALES_V19_AUTO', 'NO', ''], ['ALERTAS_V19_ACTIVAS', 'NO', '']]);
+    const disabledCtx = ctxCrearV18_({ esquemas: DB, spreadsheetFactory: () => ({ getSheetByName: name => name === 'Configuracion' ? disabledConfig : null }) });
+    const autoCycle = procesarCicloNotificacionesV19({ ctx: disabledCtx });
+    const daily = mantenimientoDiarioV19({ ctx: disabledCtx });
+    afirmar(autoCycle.disabled === true && daily.estados_laborales.disabled === true && daily.alertas.disabled === true && authCalls === beforeHandlerAuth,
+      'handlers automáticos no exigen identidad interactiva y siguen ejecutándose con flags desactivados');
+    authMode = 'ADMIN';
+    afirmar(desinstalarTriggersNotificacionesV19().eliminados === 2 && triggers.length === 1 && triggers[0].getHandlerFunction() === 'handlerAjeno', 'desinstalación ADMIN elimina solo triggers V1.9');
+    afirmar(desinstalarTriggersNotificacionesV19().eliminados === 0 && triggers.length === 1 && authCalls >= 8, 'desinstalación repetida es idempotente y cada mutación vuelve a exigir ADMIN');
+  } finally {
+    authExigirAdminGlobal_ = originalTriggerAuth;
+    if (originalScriptApp == null) delete globalThis.ScriptApp; else globalThis.ScriptApp = originalScriptApp;
+  }
 }
 
 function notificacionV19InsertarFilasV18_Test_(ctx, tabla, filas) {
