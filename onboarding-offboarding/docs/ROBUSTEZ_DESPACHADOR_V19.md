@@ -39,7 +39,8 @@ Sheets no comparte una transacción con MailApp ni ofrece atomicidad entre filas
 | Persistencia de ENVIADA ocurre y luego el cliente ve una excepción | La fila física ENVIADA se conserva; el siguiente ciclo no vuelve a llamar al transporte. | VALIDADO_CON_FIXTURE |
 | Entrega ENVIADA o INCIERTA | No satisface el predicado de reserva automática. No existe reenvío automático de INCIERTA. | VALIDADO_CON_FIXTURE |
 | Auditoría posterior a envío | El worker registra la transición en `Notificaciones`; no se encontró auditoría nominativa por transporte general. Una falla en el Logger del resumen puede hacer fallar la invocación tras los efectos, pero la entrega ENVIADA evita un envío repetido. | LIMITACION_CONOCIDA |
-| Dos ejecuciones manual y trigger simultáneas | Ambas usan el mismo ScriptLock del proyecto para reservar; una debe observar el estado persistido por la otra. La simulación secuencial no demuestra la semántica de contención/visibilidad real de Google Sheets. | REQUIERE_PRUEBA_REAL |
+| Dos ejecuciones intentan adquirir el mismo ScriptLock | Prueba real en el proyecto Apps Script: una ejecución mantuvo el lock; una segunda ejecución solapada no pudo adquirirlo y no inició trabajo; una tercera ejecución posterior sí lo adquirió y liberó. Esto valida la exclusión mutua y la liberación del lock. | VALIDADO_EN_APPS_SCRIPT_REAL |
+| Dos workers completos (manual y trigger) ejecutan simultáneamente el ciclo | La prueba real anterior no inició el despachador; tampoco verificó visibilidad concurrente de cambios en Sheets ni intercalaciones de materialización, reserva y transporte entre dos ciclos completos. | REQUIERE_PRUEBA_REAL |
 
 ## Idempotencia y estados
 
@@ -59,9 +60,11 @@ La racha vuelve a cero al iniciar cada ciclo. Con el lote del worker configurado
 
 Eventos fuera de `NOTIFICACIONES_V19_DESDE`, de origen no autorizado o no PENDIENTE no se seleccionan para materialización. Entregas ENVIANDO, ENVIADA, INCIERTA, DESCARTADA, fuera del corte, modo distinto o que superaron intentos no son candidatas de reserva.
 
-## Límites de lo demostrado
+## Prueba real del lock y límites de lo demostrado
 
-`LockService.getScriptLock()` es un lock del proyecto, no una transacción distribuida sobre Sheets y MailApp. Los fixtures prueban orden y efectos de fallos inyectados, pero no prueban la visibilidad de escrituras concurrentes de Google Sheets ni una carrera real entre ejecución manual y trigger.
+El 17/11/2026 se validó la contención real de `LockService.getScriptLock()` en dos ejecuciones manuales del mismo proyecto. La ejecución que mantenía el lock comenzó a las `2026-11-17T15:10:01.946Z` y lo liberó a las `2026-11-17T15:10:17.098Z` (15152 ms). Una ejecución concurrente, iniciada a las `2026-11-17T15:10:08.661Z`, terminó a las `2026-11-17T15:10:10.720Z` (2059 ms) con `CONTENCION_CONFIRMADA`, sin adquirir el lock y sin iniciar trabajo. Después de la liberación, una tercera ejecución lo adquirió y liberó en 313 ms. Las tres informaron cero escrituras en Sheets y cero llamadas a MailApp. Los detalles constan en [PRUEBA_SCRIPTLOCK_REAL_V19.md](PRUEBA_SCRIPTLOCK_REAL_V19.md).
+
+Esto confirma la exclusión mutua del lock del proyecto y que otra ejecución puede adquirirlo tras la liberación. No equivale a una prueba de dos workers ejecutando simultáneamente el ciclo completo de notificaciones: no se ejecutaron selección, materialización, reserva ni transporte concurrentes. Tampoco es una transacción distribuida sobre Sheets y MailApp. Los fixtures prueban orden y efectos de fallos inyectados, pero no prueban visibilidad de escrituras concurrentes en Sheets ni carreras reales entre ciclos completos manuales y por trigger.
 
 No puede garantizarse exactamente una entrega de correo. Si MailApp acepta el mensaje y la persistencia posterior falla, el estado acaba INCIERTA para evitar duplicación automática; un administrador debe contrastar evidencia externa antes de decidir un reintento. Tampoco se garantiza recepción solo por el retorno normal de MailApp.
 
@@ -73,6 +76,6 @@ La selección de lotes y la revalidación de destinatario se probaron con las fu
 2. Revisar preflight y estados físicos antes de cada ejecución; no usar un ciclo global si hay trabajo ajeno al caso de prueba.
 3. Ejecutar manualmente una sola vez, conservar el resumen estructurado y cotejar estado de entrega con Gmail.
 4. Para cualquier ENVIANDO antiguo o INCIERTA, detener nuevos intentos y realizar conciliación administrativa; no reintentar hasta aclarar el resultado.
-5. Probar por separado concurrencia real y disponibilidad/cuotas de Apps Script en una ventana controlada. No instalar triggers como parte de estas pruebas.
+5. La contención del ScriptLock ya fue probada en Apps Script real. Si se requiere evidencia adicional, evaluar por separado una prueba controlada de dos ciclos completos y disponibilidad/cuotas; la prueba del lock por sí sola no cubre ese recorrido. No instalar triggers como parte de estas pruebas.
 
 No se requiere ejecutar funciones reales adicionales para esta auditoría. Los estados productivos/de desarrollo y los tres envíos históricos indicados por el administrador no se modificaron.
